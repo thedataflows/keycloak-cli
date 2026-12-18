@@ -208,3 +208,35 @@ func TestMcpHTTPHandshake(t *testing.T) {
 		t.Errorf("startup guide on stderr must name the HTTP endpoint, got: %s", stderr.String())
 	}
 }
+
+// The HTTP transport has no authentication: a listen address that is not
+// loopback needs --allow-remote.
+func TestMcpCmdRun_HTTPRefusesRemoteAddressWithoutAllowRemote(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:8081"} {
+		cmd := &McpCmd{Transport: "http", HTTPAddr: addr}
+		err := cmd.Run(nil, &CLI{Globals: Globals{SpecPath: mcpSpecFlag(t)}})
+		if err == nil || !strings.Contains(err.Error(), "no authentication") {
+			t.Errorf("addr %q: want an error that says the transport has no authentication, got %v", addr, err)
+		}
+	}
+}
+
+func TestCheckHTTPAddr(t *testing.T) {
+	tests := []struct {
+		addr        string
+		allowRemote bool
+		wantErr     bool
+	}{
+		{"127.0.0.1:8081", false, false},
+		{"[::1]:8081", false, false},
+		{"localhost:8081", false, false},
+		{"0.0.0.0:8081", false, true},
+		{"0.0.0.0:8081", true, false},
+	}
+	for _, tt := range tests {
+		err := checkHTTPAddr(tt.addr, tt.allowRemote)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("checkHTTPAddr(%q, %v) = %v, wantErr %v", tt.addr, tt.allowRemote, err, tt.wantErr)
+		}
+	}
+}

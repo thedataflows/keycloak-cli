@@ -20,6 +20,22 @@ historical context. Deviations from the design as actually built:
   (`KEYCLOAK_ACCESS_TOKEN`/`KEYCLOAK_REFRESH_TOKEN`) exactly as the CLI's `.env` flow does.
   Programmatic token sourcing goes through `Config.Auth` (`auth.Service`;
   kcapi only calls its `AccessToken` method).
+- `ListAll` pages only when the operation declares both `first` and `max`. Otherwise it sends
+  one request. A body that is not a JSON array is an error.
+- A response larger than 10 MiB is an error.
+- Path values are URL-escaped. A path value that is empty, `.` or `..` is an error, and no
+  request is sent.
+- Relationship kinds match spec paths on the literal segments, so a spec that gives the path
+  parameters different names still works. `client-role-composite` is discovered.
+  `{name: X, disabled: true}` in `relationship-overrides.yaml` fully disables a kind.
+- DELETE resolves for `clientscope`, `identityprovider`, `authenticationflow` and `realm`.
+- The identifier of a group and of an organization is its `id`. The `{org-id}` path value is
+  the id, not the alias. `Resolve` works for `roles` and `client-scopes`.
+- Volatile fields are stripped at every depth of resource data, but not in the `attributes`
+  and `config` maps. `removeVolatile` in
+  `field-overrides.yaml` sets these fields.
+- Token refresh uses `KEYCLOAK_REALM` (default `master`). `.env` is written with mode `0600`.
+  Tokens and passwords are not written to the debug log.
 - The MCP server was **not started**; it is deferred to its own future plan.
 
 ## Context

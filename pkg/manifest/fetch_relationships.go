@@ -2,6 +2,8 @@ package manifest
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
@@ -15,7 +17,8 @@ func (s *service) fetchRelationships(ctx context.Context, realms []string, paren
 	var failures []FetchFailure
 
 	for _, realm := range realms {
-		realmRelationships, err := s.fetchRelationshipsForRealm(ctx, realm, parentTypes)
+		realmRelationships, realmFailures, err := s.fetchRelationshipsForRealm(ctx, realm, parentTypes)
+		failures = append(failures, realmFailures...)
 		if err != nil {
 			failures = append(failures, FetchFailure{Resource: "relationships", Detail: realm, Err: err})
 			continue
@@ -30,18 +33,19 @@ func (s *service) fetchRelationships(ctx context.Context, realms []string, paren
 	return results, failures
 }
 
-func (s *service) fetchRelationshipsForRealm(ctx context.Context, realm string, parentTypes map[string]struct{}) ([]RelationshipOperation, error) {
+func (s *service) fetchRelationshipsForRealm(ctx context.Context, realm string, parentTypes map[string]struct{}) ([]RelationshipOperation, []FetchFailure, error) {
 	patterns, err := s.Spec().DiscoverRelationshipPatterns()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	placeholderMap, err := s.Spec().PlaceholderToResourceType()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var results []RelationshipOperation
+	var failures []FetchFailure
 
 	for _, pattern := range patterns {
 		if len(parentTypes) > 0 {
@@ -52,25 +56,38 @@ func (s *service) fetchRelationshipsForRealm(ctx context.Context, realm string, 
 
 		parentTypesList, err := pattern.ParentResourceTypes(placeholderMap)
 		if err != nil {
+			failures = append(failures, relationshipFetchFailure(realm+" "+pattern.Kind, err)...)
 			continue
 		}
 
 		parentIndexes, err := s.buildParentIndexes(ctx, realm, parentTypesList)
 		if err != nil {
+			failures = append(failures, relationshipFetchFailure(realm+" "+pattern.Kind+" parents", err)...)
 			continue
 		}
 		if len(parentTypesList) > 0 && len(parentIndexes) == 0 {
 			continue
 		}
 
-		patternResults, patternErr := s.fetchRelationshipsForPattern(ctx, realm, pattern, parentIndexes, placeholderMap)
-		if patternErr != nil {
-			continue
-		}
+		patternResults, patternFailures := s.fetchRelationshipsForPattern(ctx, realm, pattern, parentIndexes, placeholderMap)
+		failures = append(failures, patternFailures...)
 		results = append(results, patternResults...)
 	}
 
-	return results, nil
+	return results, failures, nil
+}
+
+// relationshipFetchFailure records err as a failure. A 404 means the parent or
+// the collection is absent, so it yields nothing, as before.
+// shortcut: only failures on the wire are recorded. A request that is rejected
+// locally is still dropped, because patterns with two placeholders of one type
+// ({client-uuid} and {client}) never get the second one filled and would report
+// a failure for each parent. Record them all when that iteration is fixed.
+func relationshipFetchFailure(detail string, err error) []FetchFailure {
+	if isNotFound(err) || !isLookupFailure(err) {
+		return nil
+	}
+	return []FetchFailure{fetchFailure("relationships", detail, err)}
 }
 
 // fetchRelationshipsForResources fetches relationship kinds whose ResourceA is in
@@ -81,7 +98,8 @@ func (s *service) fetchRelationshipsForResources(ctx context.Context, realms []s
 	var failures []FetchFailure
 
 	for _, realm := range realms {
-		realmRelationships, err := s.fetchRelationshipsForRealmFromResources(ctx, realm, parentTypes, resources)
+		realmRelationships, realmFailures, err := s.fetchRelationshipsForRealmFromResources(ctx, realm, parentTypes, resources)
+		failures = append(failures, realmFailures...)
 		if err != nil {
 			failures = append(failures, FetchFailure{Resource: "relationships", Detail: realm, Err: err})
 			continue
@@ -96,19 +114,20 @@ func (s *service) fetchRelationshipsForResources(ctx context.Context, realms []s
 	return results, failures
 }
 
-func (s *service) fetchRelationshipsForRealmFromResources(ctx context.Context, realm string, parentTypes map[string]struct{}, resources []Resource) ([]RelationshipOperation, error) {
+func (s *service) fetchRelationshipsForRealmFromResources(ctx context.Context, realm string, parentTypes map[string]struct{}, resources []Resource) ([]RelationshipOperation, []FetchFailure, error) {
 	patterns, err := s.Spec().DiscoverRelationshipPatterns()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	placeholderMap, err := s.Spec().PlaceholderToResourceType()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	index := indexResourcesByTypeRealm(resources)
 	var results []RelationshipOperation
+	var failures []FetchFailure
 
 	for _, pattern := range patterns {
 		if _, ok := parentTypes[pattern.ResourceA]; !ok {
@@ -117,6 +136,7 @@ func (s *service) fetchRelationshipsForRealmFromResources(ctx context.Context, r
 
 		parentTypesList, err := pattern.ParentResourceTypes(placeholderMap)
 		if err != nil {
+			failures = append(failures, relationshipFetchFailure(realm+" "+pattern.Kind, err)...)
 			continue
 		}
 
@@ -125,14 +145,12 @@ func (s *service) fetchRelationshipsForRealmFromResources(ctx context.Context, r
 			continue
 		}
 
-		patternResults, patternErr := s.fetchRelationshipsForPattern(ctx, realm, pattern, parentIndexes, placeholderMap)
-		if patternErr != nil {
-			continue
-		}
+		patternResults, patternFailures := s.fetchRelationshipsForPattern(ctx, realm, pattern, parentIndexes, placeholderMap)
+		failures = append(failures, patternFailures...)
 		results = append(results, patternResults...)
 	}
 
-	return results, nil
+	return results, failures, nil
 }
 
 func buildParentIndexesFromResources(index map[string]map[string][]Resource, realm string, parentTypes []string) []map[string]Resource {
@@ -167,15 +185,27 @@ func (s *service) buildParentIndexes(ctx context.Context, realm string, parentTy
 	return indexes, nil
 }
 
-func (s *service) fetchRelationshipsForPattern(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, parentIndexes []map[string]Resource, placeholderMap map[string]string) ([]RelationshipOperation, error) {
+func (s *service) fetchRelationshipsForPattern(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, parentIndexes []map[string]Resource, placeholderMap map[string]string) ([]RelationshipOperation, []FetchFailure) {
 	var results []RelationshipOperation
+	var failures []FetchFailure
+
+	// shortcut: client role composites are not fetched; the role index holds realm roles only, so every client x realm role request finds nothing. Fetch them when the index has client roles.
+	if pattern.Kind == "client-role-composite" {
+		return nil, nil
+	}
 
 	parentTypes, _ := pattern.ParentResourceTypes(placeholderMap)
 
 	var iterate func(depth int, params map[string]string)
 	iterate = func(depth int, params map[string]string) {
 		if depth == len(parentIndexes) {
-			results = append(results, s.fetchRelationshipsForPatternInstance(ctx, realm, pattern, params)...)
+			instanceResults, err := s.fetchRelationshipsForPatternInstance(ctx, realm, pattern, params)
+			// shortcut: with more than one parent a 400 is dropped like a 404, because the parents are a cross product and Keycloak answers 400 for an organization and a group that do not belong together; this also hides other 400s of those patterns, record them when the iteration follows real parents.
+			var httpErr *kcapi.Error
+			if err != nil && !(len(parentIndexes) > 1 && errors.As(err, &httpErr) && httpErr.Status == http.StatusBadRequest) {
+				failures = append(failures, relationshipFetchFailure(kcapi.RenderPath(pattern.Path, params), err)...)
+			}
+			results = append(results, instanceResults...)
 			return
 		}
 		paramName := paramNameForResourceType(pattern.PathParams, parentTypes[depth])
@@ -189,7 +219,7 @@ func (s *service) fetchRelationshipsForPattern(ctx context.Context, realm string
 	}
 
 	iterate(0, map[string]string{"realm": realm})
-	return results, nil
+	return results, failures
 }
 
 var paramNameByResourceType = map[string][]string{
@@ -233,23 +263,23 @@ func resolveParentParamValue(paramName, identifier string, resource Resource) st
 	return identifier
 }
 
-func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, params map[string]string) []RelationshipOperation {
+func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, params map[string]string) ([]RelationshipOperation, error) {
 	var results []RelationshipOperation
 
 	payload, err := s.specClient.FetchPathCollection(ctx, pattern.Path, params)
 	if err != nil {
-		return results
+		return nil, err
 	}
 
 	if pattern.BulkPayload {
 		if len(payload) == 0 {
-			return results
+			return results, nil
 		}
 		rel := s.buildRelationship(pattern, params, params, payload)
 		if rel != nil {
 			results = append(results, *rel)
 		}
-		return results
+		return results, nil
 	}
 
 	for _, item := range payload {
@@ -271,7 +301,7 @@ func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, real
 		}
 	}
 
-	return results
+	return results, nil
 }
 
 func (s *service) buildRelationship(pattern kcapi.RelationshipOperationPattern, baseParams, itemParams map[string]string, data interface{}) *RelationshipOperation {

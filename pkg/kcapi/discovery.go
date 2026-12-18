@@ -1,6 +1,7 @@
 package kcapi
 
 import (
+	"slices"
 	"strings"
 
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
@@ -116,7 +117,7 @@ func matchOp(f OpFilter, o Operation) bool {
 	if f.Method != "" && o.Verb != f.Method {
 		return false
 	}
-	if f.Tag != "" && !containsString(o.Tags, f.Tag) {
+	if f.Tag != "" && !slices.Contains(o.Tags, f.Tag) {
 		return false
 	}
 	if f.Search != "" {

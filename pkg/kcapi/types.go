@@ -89,14 +89,10 @@ func rawFirstStringField(data map[string]interface{}, keys []string) string {
 	return ""
 }
 
+// buildActualRelationshipPath fills the template with URL-path-escaped
+// values, so the result is safe to join into a request URL as it is.
 func buildActualRelationshipPath(template string, params map[string]string) string {
-	resolved := template
-	for key, value := range params {
-		placeholder := fmt.Sprintf("{%s}", key)
-		resolved = strings.ReplaceAll(resolved, placeholder, value)
-	}
-	resolved = strings.TrimPrefix(resolved, "/")
-	return resolved
+	return strings.TrimPrefix(RenderPath(template, params), "/")
 }
 
 // NewRelationshipOperation is moved verbatim from pkg/manifest/manifest.go (it

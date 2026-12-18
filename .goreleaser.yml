@@ -22,7 +22,7 @@ builds:
       - amd64
       # - arm64
     flags:
-      - -mod=readonly
+      - -mod=vendor
       - -trimpath
     ldflags:
       - -s

@@ -1,13 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
-	"github.com/rs/zerolog/log"
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 	"github.com/thedataflows/keycloak-cli/pkg/output"
@@ -17,8 +17,8 @@ type CompareCmd struct {
 	InputFiles []string `arg:"" help:"Input JSON/YAML files to compare against Keycloak state"`
 	Realm      string   `short:"r" help:"Realm to compare. If not provided, infer it from the manifests."`
 	Format     string   `short:"f" default:"table" enum:"table,json,yaml" help:"Output format"`
-	Output     string   `short:"o" help:"Output file or directory for comparison report (ends with / for directory)"`
-	Force      bool     `help:"Force overwrite of output file" default:"false"`
+	Output     string   `short:"o" help:"Output file for comparison report"`
+	Force      bool     `help:"Force overwrite of output file" default:"false" env:"-"`
 }
 
 func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
@@ -31,15 +31,9 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
-
 	loaded, err := manifest.LoadPaths(c.InputFiles)
 	if err != nil {
 		return err
-	}
-	for _, skipped := range loaded.Skipped {
-		log.Logger.Warn().Str("pkg", PKG_CMD).Msgf("skipping %s: %s", skipped.Path, skipped.Reason)
 	}
 	if len(loaded.Resources) == 0 && len(loaded.Relationships) == 0 {
 		return fmt.Errorf("no manifests loaded")
@@ -53,7 +47,11 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	fetched, err := svc.Fetch(commandCtx, manifest.FetchQuery{
+	if err := output.CheckDestination(c.Output, c.Force); err != nil {
+		return err
+	}
+
+	fetched, err := svc.Fetch(context.Background(), manifest.FetchQuery{
 		Realm:                realm,
 		Resources:            compareFetchResources(loaded),
 		IncludeRelationships: len(loaded.Relationships) > 0,

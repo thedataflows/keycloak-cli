@@ -29,3 +29,9 @@ Thumbs.db
 *.tmp
 *.temp
 *.log
+
+# Local secrets and tool data
+.env
+.*.env
+tmp/
+graft/

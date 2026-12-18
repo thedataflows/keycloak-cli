@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,12 +45,6 @@ type ComparisonReport struct {
 type LoadResult struct {
 	Resources     []Resource
 	Relationships []RelationshipOperation
-	Skipped       []SkippedFile
-}
-
-type SkippedFile struct {
-	Path   string
-	Reason string
 }
 
 // ParseResources decodes a resource manifest from JSON or YAML.
@@ -121,10 +116,13 @@ func LoadPaths(paths []string) (LoadResult, error) {
 			return LoadResult{}, err
 		}
 
+		if ext := strings.ToLower(filepath.Ext(path)); (ext == ".yaml" || ext == ".yml") && isMultiDocumentYAML(data) {
+			return LoadResult{}, fmt.Errorf("%s: multi-document YAML is not supported; use one file per document", path)
+		}
+
 		resources, relationships, err := parseManifestData(data)
 		if err != nil {
-			result.Skipped = append(result.Skipped, SkippedFile{Path: path, Reason: err.Error()})
-			continue
+			return LoadResult{}, fmt.Errorf("%s: %w", path, err)
 		}
 
 		result.Resources = append(result.Resources, resources...)
@@ -132,6 +130,14 @@ func LoadPaths(paths []string) (LoadResult, error) {
 	}
 
 	return result, nil
+}
+
+// isMultiDocumentYAML reports whether data holds a second YAML document.
+// yaml.Unmarshal reads only the first one, so the rest would be lost.
+func isMultiDocumentYAML(data []byte) bool {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var document interface{}
+	return decoder.Decode(&document) == nil && decoder.Decode(&document) == nil
 }
 
 // NewRelationshipOperation is owned by pkg/kcapi (it constructs the
@@ -319,15 +325,6 @@ func parseSingleResource(data []byte, unmarshal unmarshalFunc) ([]Resource, bool
 	return []Resource{resource}, true, "", nil
 }
 
-func stringField(data map[string]interface{}, key string) string {
-	if data == nil {
-		return ""
-	}
-
-	value, _ := data[key].(string)
-	return value
-}
-
 type resourceIndex map[string]map[string]string
 
 func isBuiltinResource(resource Resource) bool {
@@ -389,7 +386,7 @@ func normalizeRelationshipsForRoundTrip(relationships []RelationshipOperation, i
 		if len(relationship.PathParams) > 0 {
 			clone.PathParams = normalizeRelationshipPathParams(relationship, index)
 			if clone.Template != "" {
-				clone.Path = buildActualRelationshipPath(clone.Template, clone.PathParams)
+				clone.RebuildPath()
 			}
 		}
 		if len(relationship.Data) > 0 {
@@ -451,7 +448,7 @@ func collectReferencedIDs(resources []Resource) map[string]struct{} {
 func collectReferencedIDsFromValue(value interface{}, ids map[string]struct{}) {
 	switch typed := value.(type) {
 	case string:
-		if isUUID(typed) {
+		if looksLikeUUID(typed) {
 			ids[typed] = struct{}{}
 		}
 	case map[string]interface{}:
@@ -465,16 +462,9 @@ func collectReferencedIDsFromValue(value interface{}, ids map[string]struct{}) {
 	}
 }
 
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	return s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-'
-}
-
 func resourceLookupKeys(resource Resource) []string {
 	id := strings.TrimSpace(resource.Identifier())
-	dataID := strings.TrimSpace(stringField(resource.Data, "id"))
+	dataID := strings.TrimSpace(stringID(resource.Data, "id"))
 	if id == "" {
 		if dataID != "" {
 			return []string{dataID}
@@ -689,16 +679,6 @@ func normalizeRelationshipPath(path string) string {
 	return trimmed
 }
 
-func buildActualRelationshipPath(template string, params map[string]string) string {
-	resolved := template
-	for key, value := range params {
-		placeholder := fmt.Sprintf("{%s}", key)
-		resolved = strings.ReplaceAll(resolved, placeholder, value)
-	}
-	resolved = strings.TrimPrefix(resolved, "/")
-	return resolved
-}
-
 func collectManifestFiles(paths []string) ([]string, error) {
 	var files []string
 	for _, input := range paths {
@@ -722,9 +702,10 @@ func collectManifestFiles(paths []string) ([]string, error) {
 			continue
 		}
 
-		if supportedManifestPath(input) {
-			files = append(files, input)
+		if !supportedManifestPath(input) {
+			return nil, fmt.Errorf("%s: unsupported manifest file extension (supported: .json, .yaml, .yml)", input)
 		}
+		files = append(files, input)
 	}
 
 	sort.Strings(files)

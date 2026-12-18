@@ -14,12 +14,14 @@ adapter: every tool is one kcapi call; no business logic lives here.
   `pkg/mcpserver`.
 - Transport: **stdio** (default) or **streamable HTTP** via
   `--transport=http`; `--http-addr` sets the listen address (default
-  `127.0.0.1:8081`). The HTTP surface has no authentication — the loopback
-  default plus the SDK's DNS-rebinding protection are the safety net; do not
-  expose it without adding auth. stdio's stdout carries only protocol frames;
+  `127.0.0.1:8081`). The HTTP surface has no authentication. The command
+  refuses an `--http-addr` that is not a loopback address unless
+  `--allow-remote` is set. The loopback check plus the SDK's DNS-rebinding
+  protection are the safety net; do not expose it without adding auth. stdio's stdout carries only protocol frames;
   all logging goes to stderr.
 - Config reuses the existing globals: `--base-url`/env, `--spec-path`
-  (required, no default), `--timeout`. Credentials resolve from the
+  (required, no default), `--timeout` (applies to each request, not to the
+  full tool call). Credentials resolve from the
   environment at request time (kcapi's as-built flow); the server never takes
   a secret on its command line.
 - One `kcapi.Client` is constructed at startup and shared by all tools; the
@@ -54,6 +56,15 @@ adapter: every tool is one kcapi call; no business logic lives here.
 `kc_neighbors` walks the edge's **collection prefix**: for a parent it lists
 child collections (e.g. an organization yields its `groups` collection), it
 does not instantiate single-child item paths. Tool descriptions say so.
+
+`kc_list` pages only when the operation declares both `first` and `max`;
+otherwise it sends one request. A body that is not a JSON array is an error.
+
+`kc_fetch` includes relationship fetch errors in `failures`.
+
+`kc_apply` without `reconcile` never removes relationships. With `reconcile`,
+it removes relationships that the input does not list, only for the same kind
+under a parent that the input names. It applies additions before removals.
 
 ## Safety model (as chosen)
 

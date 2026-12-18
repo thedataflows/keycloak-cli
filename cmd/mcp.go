@@ -21,9 +21,32 @@ type McpCmd struct {
 	// HTTPAddr only applies to --transport=http. The HTTP surface has no
 	// authentication, so the default stays on loopback.
 	HTTPAddr string `help:"Listen address for --transport=http" default:"127.0.0.1:8081"`
+	// AllowRemote lets --http-addr name a host that is not loopback.
+	AllowRemote bool `help:"Allow an --http-addr that is not a loopback address. The HTTP transport has no authentication" default:"false" env:"-"`
+}
+
+// checkHTTPAddr refuses a listen address whose host is not loopback, unless
+// allowRemote is set: every client that reaches the address can call the tools.
+func checkHTTPAddr(addr string, allowRemote bool) error {
+	if allowRemote {
+		return nil
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid --http-addr %q: %w", addr, err)
+	}
+	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+	return fmt.Errorf("--http-addr %q is not a loopback address and the HTTP transport has no authentication; use --allow-remote to accept this", addr)
 }
 
 func (c *McpCmd) Run(ctx *kong.Context, cli *CLI) error {
+	if c.Transport == "http" {
+		if err := checkHTTPAddr(c.HTTPAddr, c.AllowRemote); err != nil {
+			return err
+		}
+	}
 	client, err := cli.Kcapi()
 	if err != nil {
 		return err

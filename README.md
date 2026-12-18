@@ -13,6 +13,8 @@ The tool loads manifest files (JSON or YAML), validates them against the Keycloa
 5. **Relationship extraction** — The CLI can fetch and export relationships (user-group memberships, role composites, client scopes, etc.) by walking the live API state.
 6. **Round-trip comparison** — The `compare` command canonicalizes both local manifests and fetched state (stripping server-managed fields) and performs subset-based comparison.
 
+Not all knowledge comes from the spec. The relationship kinds, the identity field hints and the built-in names are a table of Keycloak knowledge in the code. The CLI matches this table against the spec, and you can change it with the override files (`relationship-overrides.yaml`, `field-overrides.yaml`).
+
 ## Features
 
 - **Spec-aware validation** — Resources and relationships are validated against the Keycloak OpenAPI spec before apply.
@@ -48,10 +50,12 @@ Every command accepts the same global flags:
 | Flag                  | Short | Default                          | Description                               |
 | --------------------- | ----- | -------------------------------- | ----------------------------------------- |
 | `--keycloak-base-url` | `-u`  | `http://localhost:8080`          | Keycloak base URL                         |
-| `--timeout`           | `-t`  | `5s`                             | Request timeout                           |
+| `--timeout`           | `-t`  | `5s`                             | Timeout for each request                  |
 | `--spec-path`         |       | *(required)*                     | Path to the OpenAPI spec                  |
 | `--log-level`         |       | `info`                           | `trace`, `debug`, `info`, `warn`, `error` |
 | `--log-format`        |       | `console`                        | `console` or `json`                       |
+
+`--timeout` applies to each request, not to the full command. A value below one second is used as given.
 
 ### `fetch`
 
@@ -93,16 +97,21 @@ Flags:
 | `--resources`      | (arg) | `realm,user,client,group,role` | Comma-separated resource types                                    |
 | `--filter`         | (arg) |                                | Filter fetched resources by exact name or id (case-insensitive)   |
 | `--search`         | `-s`  |                                | Search filter for collection endpoints                            |
-| `--max`            |       | `0`                            | Maximum results to return                                         |
+| `--max`            |       | `0`                            | Maximum results to return (`0` returns all items)                 |
 | `--depth`          |       | `1`                            | Fetch child resources up to N levels deep                         |
 | `--parent`         | `-p`  |                                | Parent resource identifier for nested resources                   |
 | `--relationships`  |       | `false`                        | Fetch supported relationship state                                |
+| `--full-representation` |  | `false`                        | Request the complete representation on collection fetches (`briefRepresentation=false`), so attributes are returned for users, groups and organizations |
 | `--canonicalize`   |       | `false`                        | Strip server-managed fields for re-apply                          |
 | `--format`         | `-f`  | `table`                        | `table`, `json`, `yaml`, `toml`                                   |
 | `--output`         | `-o`  |                                | Write output to a file or directory (ends with `/` for directory) |
 | `--force`          |       | `false`                        | Overwrite existing output file                                    |
 | `--exclude-fields` | `-e`  | `containerId`                  | Comma-separated fields to exclude                                 |
 | `--long`           | `-l`  | `false`                        | Show detailed information                                         |
+
+A collection fetch without `--max` returns all items. When the spec declares `first` and `max` for the operation, the CLI gets 100 items for each request.
+
+`fetch` writes the output first. Then it exits non-zero if a failure occurred that is not "not found". Relationship fetch errors are included in the fetch failures.
 
 ### `upload`
 
@@ -120,18 +129,34 @@ keycloak-cli upload generated/ --continue-on-error
 
 # Force delete behavior
 keycloak-cli upload generated/ --delete
+
+# Remove relationships that the manifest does not list
+keycloak-cli upload generated/ --reconcile
 ```
 
 Flags:
 
-| Flag                  | Default | Description                                  |
-| --------------------- | ------- | -------------------------------------------- |
-| `--dry-run`           | `false` | Validate without sending changes             |
-| `--continue-on-error` | `false` | Keep applying after individual failures      |
-| `--delete`            | `false` | Force delete behavior for uploaded resources |
-| `--format`            |         | `table`                                      | `table`, `json`, `yaml`                                            |
-| `--output`            |         |                                              | Write results to a file or directory (ends with `/` for directory) |
-| `--force`             | `false` | Overwrite existing output file               |
+| Flag                  | Short | Default | Description                                            |
+| --------------------- | ----- | ------- | ------------------------------------------------------ |
+| `--dry-run`           |       | `false` | Validate without sending changes                       |
+| `--continue-on-error` |       | `false` | Keep applying after individual failures                |
+| `--delete`            |       | `false` | Force delete behavior for uploaded resources           |
+| `--reconcile`         |       | `false` | Remove relationships that the manifest does not list   |
+| `--format`            | `-f`  | `table` | `table`, `json`, `yaml`                                |
+| `--output`            | `-o`  |         | Write results to a file                                |
+| `--force`             |       | `false` | Overwrite existing output file                         |
+
+Relationships:
+
+- Without `--reconcile`, `upload` never removes relationships.
+- With `--reconcile`, `upload` removes relationships that the manifest does not list. It does this only for the same relationship kind under a parent that the manifest names. It applies additions before removals.
+
+Apply order and results:
+
+- `upload` applies realm flow bindings and `defaultRole` in a second realm update, after all other resources.
+- If a lookup for an existing resource fails with an error that is not a 404, the result for that resource is a failure.
+- `upload` exits non-zero when a resource failed. This is also true with `--continue-on-error`. It writes the results first.
+- If the `--output` file exists and `--force` is not set, `upload` fails before it sends a request.
 
 ### `generate`
 
@@ -191,7 +216,7 @@ Flags:
 | ---------- | ----- | ------- | ----------------------------------------------------------------- |
 | `--realm`  | `-r`  |         | Target realm (inferred from manifests if omitted)                 |
 | `--format` | `-f`  | `table` | `table`, `json`, `yaml`                                           |
-| `--output` | `-o`  |         | Write report to a file or directory (ends with `/` for directory) |
+| `--output` | `-o`  |         | Write report to a file                                            |
 | `--force`  |       | `false` | Overwrite existing output file                                    |
 
 ### `invoke`
@@ -296,6 +321,8 @@ Flags:
 
 Access tokens expire; you normally never need to run `admin-token` by hand. Every command resolves its token through the same path: `KEYCLOAK_ACCESS_TOKEN` is used as long as it parses and is unexpired, then renewed via `KEYCLOAK_REFRESH_TOKEN`. When neither works — missing, expired, or rejected refresh — the CLI automatically requests a fresh token with the same password grant `admin-token` runs, using `KEYCLOAK_USERNAME`/`KEYCLOAK_PASSWORD` (or `KC_BOOTSTRAP_ADMIN_USERNAME`/`KC_BOOTSTRAP_ADMIN_PASSWORD`, default `admin`/`admin`) and `KEYCLOAK_REALM` (default `master`), and writes both tokens back to the environment and `.env` exactly like `admin-token --set-env`. If that grant is also rejected, the command fails with the underlying error and a hint to run `admin-token` manually.
 
+Token refresh uses the realm in `KEYCLOAK_REALM` (default `master`). The CLI writes `.env` with file mode `0600`. The CLI does not write tokens or passwords to the debug log.
+
 ### `version`
 
 Print the version.
@@ -306,7 +333,7 @@ keycloak-cli version
 
 ### `mcp`
 
-Serve the same capabilities to LLM agents as an MCP (Model Context Protocol) server — nine tools: `kc_operations`, `kc_invoke`, `kc_list`, `kc_resolve`, `kc_neighbors`, `kc_edges`, `kc_fetch`, `kc_apply`, `kc_reload` — over stdio (for locally-launched agents) or streamable HTTP (for remote ones). The HTTP transport implements the [2026-07-28](https://blog.modelcontextprotocol.io/posts/2026-07-28/) stateless core: no initialize handshake, no sessions — point a harness at the URL and POST. `kc_list` is GET-only by construction; state-changing work (`kc_invoke` non-GET verbs, every `kc_apply`) always requires an explicit `confirm: true` tool argument. On startup the server prints a quick guide to stderr: the tool list, the safety rule, and wiring snippets for Claude Code and generic `mcp.json` harnesses. See [docs/design/mcp-server.md](docs/design/mcp-server.md) for the full design.
+Serve the same capabilities to LLM agents as an MCP (Model Context Protocol) server — nine tools: `kc_operations`, `kc_invoke`, `kc_list`, `kc_resolve`, `kc_neighbors`, `kc_edges`, `kc_fetch`, `kc_apply`, `kc_reload` — over stdio or streamable HTTP. The HTTP transport has no authentication, so it is for agents on the same host. `mcp --transport http` refuses an `--http-addr` that is not a loopback address unless you set `--allow-remote`. The HTTP transport implements the [2026-07-28](https://blog.modelcontextprotocol.io/posts/2026-07-28/) stateless core: no initialize handshake, no sessions — point a harness at the URL and POST. `kc_list` is GET-only by construction; state-changing work (`kc_invoke` non-GET verbs, every `kc_apply`) always requires an explicit `confirm: true` tool argument. On startup the server prints a quick guide to stderr: the tool list, the safety rule, and wiring snippets for Claude Code and generic `mcp.json` harnesses. See [docs/design/mcp-server.md](docs/design/mcp-server.md) for the full design.
 
 ```bash
 # stdio (default; stdout carries protocol frames, the startup guide and logging go to stderr)
@@ -342,7 +369,7 @@ client, err := kcapi.New(kcapi.Config{
 })
 ```
 
-Tokens resolve exactly as they do for the CLI: `KEYCLOAK_ACCESS_TOKEN` from the environment (refreshed via `KEYCLOAK_REFRESH_TOKEN`), so the same `.env` file works. When no valid token remains, the default auth service automatically falls back to the password grant (see [Token lifetime](#token-lifetime)). `Config.Credentials` validates which grant shape you intend (password pair vs client secret), but the secret values themselves come from the environment; set `Config.Auth` to your own `auth.Service` to source tokens programmatically (kcapi only calls its `AccessToken` method).
+Tokens resolve exactly as they do for the CLI: `KEYCLOAK_ACCESS_TOKEN` from the environment (refreshed via `KEYCLOAK_REFRESH_TOKEN`), so the same `.env` file works. When no valid token remains, the default auth service automatically falls back to the password grant (see [Token lifetime](#token-lifetime)). `Config.Credentials` values are only validated (password pair vs client secret). The secrets come from the environment or from `Config.Auth`; set `Config.Auth` to your own `auth.Service` to source tokens programmatically (kcapi only calls its `AccessToken` method).
 
 ```go
 // Discovery: list the spec's operations matching a filter (zero fields match everything).
@@ -358,7 +385,9 @@ user, err := client.Invoke(ctx, kcapi.Call{
     Params:   kcapi.P{"user-id": "59b0..."}, // path placeholders first; the rest go to the query string
 })
 
-// Page through a collection operation via first/max (kcapi.DefaultPageSize, 100, per page).
+// Get all items of a collection. ListAll pages via first/max (kcapi.DefaultPageSize, 100, per page)
+// only when the operation declares both; otherwise it sends one request.
+// A body that is not a JSON array is an error.
 all, err := client.ListAll(ctx, kcapi.Call{Resource: "users", Verb: kcapi.Get, Realm: "demo"})
 
 // Graph queries. Types speak the same plural path-segment vocabulary as Call.Resource.
@@ -370,7 +399,7 @@ edges := client.Edges() // every parent→child edge the spec implies (230 edges
 err = client.Reload(ctx)
 ```
 
-Failed calls return `*kcapi.Error{Kind, Op, Status, Body, Err}`; match failures with `errors.Is` against the `kcapi.ErrNotFound`, `ErrConflict`, `ErrValidation`, and `ErrAuth` sentinels. The declarative `fetch`/`upload`/`compare` flows live in [`pkg/manifest`](pkg/manifest/), built on the same client.
+Failed calls return `*kcapi.Error{Kind, Op, Status, Body, Err}`; match failures with `errors.Is` against the `kcapi.ErrNotFound`, `ErrConflict`, `ErrValidation`, and `ErrAuth` sentinels. A response larger than 10 MiB is an error. Path values are URL-escaped. A path value that is empty, `.` or `..` is an error, and no request is sent. The declarative `fetch`/`upload`/`compare` flows live in [`pkg/manifest`](pkg/manifest/), built on the same client.
 
 ## Supported resources
 
@@ -387,7 +416,7 @@ Resource types are discovered dynamically from the OpenAPI spec. The CLI does no
 | `component`               | GET, POST, PUT, DELETE |
 | `identityprovider`        | GET, POST, PUT, DELETE |
 | `organization`            | GET, POST, PUT, DELETE |
-| `authenticationflow`      | GET, POST, PUT         |
+| `authenticationflow`      | GET, POST, PUT, DELETE |
 | `authenticationexecution` | GET                    |
 | `protocolmapper`          | GET, POST, PUT         |
 | `identityprovidermapper`  | GET, POST, PUT         |
@@ -398,6 +427,10 @@ Resource types are discovered dynamically from the OpenAPI spec. The CLI does no
 | `workflow`                | GET, POST, PUT, DELETE |
 
 Additional types—such as `resource`, `scope`, `policy`, `credential`, `event`, and any new types introduced in a future spec—are supported automatically through dynamic operation mapping.
+
+The identity field hints and the built-in names are a table in the code that the CLI matches against the spec. `removeVolatile` in a `field-overrides.yaml` file next to the spec sets the server-managed fields to strip. The CLI strips these fields at every depth of the resource data, but not in the `attributes` and `config` maps.
+
+The identifier of a `group` and of an `organization` is its `id`. The `{org-id}` path value is the organization id, not the alias.
 
 ## Supported relationships
 
@@ -425,7 +458,9 @@ Relationship families are inferred from the admin API contract by scanning relat
 | `organization-member`              | Organization member assignments      |
 | `organization-identity-provider`   | Organization identity provider links |
 
-New relationship patterns that appear in a different Keycloak spec can be picked up automatically or customized with a `relationship-overrides.yaml` file next to the spec.
+New relationship patterns that appear in a different Keycloak spec can be picked up automatically or customized with a `relationship-overrides.yaml` file next to the spec. An entry `{name: X, disabled: true}` in that file fully disables the kind `X`.
+
+The CLI matches a relationship kind against the spec paths on the literal path segments. A spec that gives the path parameters different names still works.
 
 ## Manifest format
 
@@ -509,12 +544,18 @@ Manifests can be loaded from files or directories. The CLI accepts both JSON and
 # Single file
 keycloak-cli upload realm.json
 
-# Directory (loads all `.json` and `.yaml` files)
+# Directory (loads all `.json`, `.yaml` and `.yml` files)
 keycloak-cli upload generated/
 
 # Multiple files
 keycloak-cli upload realm.json relationships.json
 ```
+
+Rules:
+
+- A file that you name on the command line must end in `.json`, `.yaml` or `.yml`.
+- A file that does not parse stops the load with an error.
+- Multi-document YAML is not supported.
 
 ## Environment setup
 
@@ -533,7 +574,9 @@ Useful variables:
 | `KC_BOOTSTRAP_ADMIN_PASSWORD` | Alternative admin password for token command |
 | `KEYCLOAK_REALM`              | Default realm for token command and auto-fetch |
 
-Values in `.env` take precedence over inherited environment variables, so an `admin-token` run that updates `.env` is immediately picked up by the next command.
+Environment variables take precedence over the values in `.env`, `.local.env` and `.development.env`.
+
+The environment variable names `DELETE`, `FORCE`, `OVERWRITE`, `DRY_RUN`, `RECONCILE` and `ALLOW_REMOTE` do not set their flags. Set these flags on the command line.
 
 Example `.env`:
 
@@ -628,4 +671,4 @@ keycloak-oapi/  — Bundled Keycloak OpenAPI specs
 
 ## Current scope
 
-The CLI does not hard-code Keycloak endpoints. It deduces resource types, CRUD operations, and relationship patterns directly from the supplied OpenAPI spec. In principle, any Keycloak Admin REST OpenAPI document can be passed with `--spec-path`, and the CLI will dynamically discover the appropriate endpoints for the requested resources. The contract layer, validation path, relationship export, round-trip normalization, and compare flow are spec-driven and do not require code changes when Keycloak adds new resource types.
+The CLI does not hard-code Keycloak endpoints. It deduces resource types, CRUD operations, and relationship patterns directly from the supplied OpenAPI spec. In principle, any Keycloak Admin REST OpenAPI document can be passed with `--spec-path`, and the CLI will dynamically discover the appropriate endpoints for the requested resources. The contract layer, validation path, relationship export, round-trip normalization, and compare flow are spec-driven and do not require code changes when Keycloak adds new resource types. The exception is the table of relationship kinds, identity field hints and built-in names (see [How it works](#how-it-works)).

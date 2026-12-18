@@ -6,9 +6,6 @@ go = '1.27'
 ## https://github.com/golangci/golangci-lint/releases
 "golangci-lint" = '2'
 
-## https://github.com/oapi-codegen/oapi-codegen/releases
-"oapi-codegen" = '2'
-
 ## https://github.com/ducaale/xh/releases
 "xh" = 'latest'
 

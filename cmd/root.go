@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	kongyaml "github.com/alecthomas/kong-yaml"
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -65,11 +63,6 @@ func (cli *CLI) AfterApply(ctx *kong.Context) error {
 	return nil
 }
 
-// CreateContextWithTimeout creates a context with the configured timeout
-func (g *Globals) CreateContextWithTimeout() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), g.effectiveTimeout())
-}
-
 func hasHelpFlag(args []string) bool {
 	return slices.Contains(args, "--help") || slices.Contains(args, "-h")
 }
@@ -77,9 +70,6 @@ func hasHelpFlag(args []string) bool {
 func (g *Globals) effectiveTimeout() time.Duration {
 	if g.Timeout <= 0 {
 		return 5 * time.Second
-	}
-	if g.Timeout < time.Second {
-		return g.Timeout * time.Second
 	}
 	return g.Timeout
 }
@@ -107,9 +97,8 @@ func (cli *CLI) Kcapi() (*kcapi.Client, error) {
 
 // Run executes the CLI with the given version
 func Run(version string, args []string) error {
-	// Load .env file; use Overload so file values take precedence over inherited
-	// environment variables (e.g. after admin-token updates .env).
-	_ = godotenv.Overload(
+	// Load .env files. Variables already set in the environment win over the files.
+	_ = godotenv.Load(
 		".env",             // Current directory
 		".local.env",       // Local overrides (common in web development)
 		".development.env", // Development environment
@@ -120,7 +109,6 @@ func Run(version string, args []string) error {
 	parser, err := kong.New(&cli,
 		kong.Name(APP_NAME),
 		kong.Description("A CLI client for Keycloak"),
-		kong.Configuration(kongyaml.Loader),
 		kong.UsageOnError(),
 		kong.DefaultEnvars(""),
 	)

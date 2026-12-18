@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,7 +26,6 @@ type InvokeCmd struct {
 
 func (c *InvokeCmd) Run(ctx *kong.Context, cli *CLI) error {
 	log.Logger.Info().Str("pkg", PKG_CMD).Msg("Invoke API operation")
-	log.Logger.Debug().Str("pkg", PKG_CMD).Msgf("Invoke command options: %+v; context: %+v", cli, ctx.Args)
 
 	client, err := cli.Kcapi()
 	if err != nil {
@@ -56,10 +56,7 @@ func (c *InvokeCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
-
-	out, err := client.Invoke(commandCtx, call)
+	out, err := client.Invoke(context.Background(), call)
 	if err != nil {
 		return err
 	}

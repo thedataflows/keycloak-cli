@@ -92,11 +92,11 @@ func (r *Registry) Register(kind RelationshipKind) {
 	if r.byWriteTemplate == nil {
 		r.byWriteTemplate = make(map[string]RelationshipKind)
 	}
-	readPath := normalizeReadPath(kind.ReadPath)
+	readPath := readPathKey(kind.ReadPath)
 	if readPath != "" {
 		r.byPath[readPath] = kind
 	}
-	writeTemplate := normalizeRelationshipPath(kind.WriteTemplate)
+	writeTemplate := writeTemplateKey(kind.WriteTemplate)
 	if writeTemplate != "" {
 		r.byWriteTemplate[writeTemplate] = kind
 	}
@@ -109,26 +109,28 @@ func (r *Registry) ByName(name string) (RelationshipKind, bool) {
 	return kind, ok
 }
 
-// ByPath looks up a relationship kind by its read path.
+// ByPath looks up a relationship kind by its read path. Only the literal
+// segments must match: a {placeholder} matches any parameter name.
 func (r *Registry) ByPath(path string) (RelationshipKind, bool) {
-	path = normalizeReadPath(path)
-	kind, ok := r.byPath[path]
+	kind, ok := r.byPath[readPathKey(path)]
 	return kind, ok
 }
 
-// normalizeReadPath normalizes a spec read path by removing the admin/realms
-// prefix and the realm placeholder segment so that both
-// "/admin/realms/{realm}/users/{user-id}/groups" and "users/{user-id}/groups"
-// resolve to the same registry key.
-func normalizeReadPath(path string) string {
-	path = normalizeRelationshipPath(path)
-	return strings.TrimPrefix(path, "{realm}/")
+// readPathKey is the registry key of a read path: no admin/realms prefix, no
+// realm segment, and no parameter names.
+func readPathKey(path string) string {
+	return strings.TrimPrefix(wildcardPath(normalizeRelationshipPath(path)), "{}/")
 }
 
-// ByWriteTemplate looks up a relationship kind by its write template.
+// writeTemplateKey is the registry key of a write template.
+func writeTemplateKey(template string) string {
+	return wildcardPath(normalizeRelationshipPath(template))
+}
+
+// ByWriteTemplate looks up a relationship kind by its write template. A
+// {placeholder} matches any parameter name.
 func (r *Registry) ByWriteTemplate(template string) (RelationshipKind, bool) {
-	template = normalizeRelationshipPath(template)
-	kind, ok := r.byWriteTemplate[template]
+	kind, ok := r.byWriteTemplate[writeTemplateKey(template)]
 	return kind, ok
 }
 
@@ -322,13 +324,15 @@ func ApplyRelationshipOverrides(r *Registry, overrides []RelationshipOverride) e
 			return fmt.Errorf("relationship override missing required field 'name'")
 		}
 		if override.Disabled {
+			if stored, ok := r.kinds[override.Name]; ok {
+				if key := readPathKey(stored.ReadPath); r.byPath[key].Name == stored.Name {
+					delete(r.byPath, key)
+				}
+				if key := writeTemplateKey(stored.WriteTemplate); r.byWriteTemplate[key].Name == stored.Name {
+					delete(r.byWriteTemplate, key)
+				}
+			}
 			delete(r.kinds, override.Name)
-			if override.ReadPath != "" {
-				delete(r.byPath, normalizeReadPath(override.ReadPath))
-			}
-			if override.WriteTemplate != "" {
-				delete(r.byWriteTemplate, normalizeRelationshipPath(override.WriteTemplate))
-			}
 			continue
 		}
 
@@ -503,5 +507,7 @@ func BuildDeleteOperation(actual RelationshipOperation, kind RelationshipKind) (
 		deletePayload = nil
 	}
 
-	return NewRelationshipOperation(kind.DeleteTemplate, kind.DeleteMethod, params, deletePayload)
+	// actual has the parameter names of the loaded spec; the kind can have others.
+	deleteTemplate := renameTemplateParams(normalizeRelationshipPath(kind.DeleteTemplate), actual.Template)
+	return NewRelationshipOperation(deleteTemplate, kind.DeleteMethod, params, deletePayload)
 }

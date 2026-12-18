@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,4 +127,37 @@ func writeCompareJSON(t *testing.T, writer http.ResponseWriter, payload interfac
 	t.Helper()
 	writer.Header().Set("Content-Type", "application/json")
 	require.NoError(t, json.NewEncoder(writer).Encode(payload))
+}
+
+func TestCompareCmdRun_ExistingOutputFailsBeforeAnyRequest(t *testing.T) {
+	server, requests := recordingServer(t, http.StatusOK)
+	cmd := &CompareCmd{InputFiles: []string{writeTestFile(t, "user.json", userManifestJSON)},
+		Realm: "demo", Format: "json", Output: writeTestFile(t, "report.json", "keep")}
+
+	err := cmd.Run(nil, testCLI(t, server.URL))
+
+	require.ErrorContains(t, err, "already exists")
+	assert.Empty(t, requests())
+}
+
+// The report file is created only after the requests: a run that fails
+// during the requests leaves no file.
+func TestCompareCmdRun_OutputFileNotCreatedDuringRequests(t *testing.T) {
+	outputPath := filepath.Join(t.TempDir(), "report.json")
+	var requests, existed atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if _, err := os.Stat(outputPath); err == nil {
+			existed.Add(1)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	cmd := &CompareCmd{InputFiles: []string{writeTestFile(t, "user.json", userManifestJSON)},
+		Realm: "demo", Format: "json", Output: outputPath}
+
+	require.Error(t, cmd.Run(nil, testCLI(t, server.URL)))
+
+	require.Positive(t, requests.Load())
+	assert.Zero(t, existed.Load())
 }

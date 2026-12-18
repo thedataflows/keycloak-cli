@@ -84,9 +84,16 @@ func TestReconcileRelationshipSetsRemovesUnexpected(t *testing.T) {
 		{Kind: "user-group-membership", Path: "demo/users/alice/groups/old", PathParams: map[string]string{"realm": "demo", "user-id": "alice", "groupId": "old"}, Method: "PUT"},
 	}
 
-	toAdd, toRemove := reconcileRelationshipSets(nil, actual)
-	assert.Empty(t, toAdd)
+	// Removal is scoped to parents the manifest mentions: alice is one, bob is not.
+	actual = append(actual, RelationshipOperation{Kind: "user-group-membership", Path: "demo/users/bob/groups/old", PathParams: map[string]string{"realm": "demo", "user-id": "bob", "groupId": "old"}, Method: "PUT"})
+	desired := []RelationshipOperation{
+		{Kind: "user-group-membership", Path: "demo/users/alice/groups/devs", PathParams: map[string]string{"realm": "demo", "user-id": "alice", "groupId": "devs"}, Method: "PUT"},
+	}
+
+	toAdd, toRemove := reconcileRelationshipSets(desired, actual)
+	assert.Len(t, toAdd, 1)
 	assert.Len(t, toRemove, 1)
+	assert.Equal(t, "demo/users/alice/groups/old", toRemove[0].Path)
 	assert.Equal(t, "DELETE", toRemove[0].Method)
 	assert.True(t, toRemove[0].Delete)
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/alecthomas/kong"
@@ -20,10 +21,10 @@ type AdminTokenCmd struct {
 
 func (c *AdminTokenCmd) Run(ctx *kong.Context, cli *CLI) error {
 	log.Logger.Info().Str("pkg", PKG_CMD).Msg("Getting token")
-	log.Logger.Debug().Str("pkg", PKG_CMD).Msgf("Token command options: %+v; context: %+v", cli, ctx.Args)
 
 	authService := auth.New()
-	tokenCtx, cancel := cli.CreateContextWithTimeout()
+	// One request, and the auth client has no timeout of its own.
+	tokenCtx, cancel := context.WithTimeout(context.Background(), cli.effectiveTimeout())
 	defer cancel()
 	tr, err := authService.PasswordToken(tokenCtx, cli.KeycloakBaseURL, c.Realm, c.Username, c.Password)
 	if err != nil {

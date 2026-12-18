@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/alecthomas/kong"
@@ -12,12 +13,13 @@ import (
 // UploadCmd uploads objects to Keycloak
 type UploadCmd struct {
 	InputFiles      []string `arg:"" help:"Input JSON/YAML files to upload"`
-	DryRun          bool     `help:"Show what would be uploaded without actually doing it" default:"false"`
+	DryRun          bool     `help:"Show what would be uploaded without actually doing it" default:"false" env:"-"`
 	ContinueOnError bool     `help:"Continue uploading other resources if one fails" default:"false"`
 	Format          string   `short:"f" default:"table" enum:"table,json,yaml" help:"Output format"`
-	Output          string   `short:"o" help:"Output file or directory for upload results (ends with / for directory)"`
-	Force           bool     `help:"Force overwrite of output file" default:"false"`
-	Delete          bool     `help:"Delete resources regardless if they are marked for deletion or not" default:"false"`
+	Output          string   `short:"o" help:"Output file for upload results"`
+	Force           bool     `help:"Force overwrite of output file" default:"false" env:"-"`
+	Delete          bool     `help:"Delete resources regardless if they are marked for deletion or not" default:"false" env:"-"`
+	Reconcile       bool     `help:"Remove relationships that exist in Keycloak but are not listed in the manifest" default:"false" env:"-"`
 }
 
 func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
@@ -30,22 +32,20 @@ func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
-
 	loaded, err := manifest.LoadPaths(c.InputFiles)
 	if err != nil {
 		return err
 	}
-	for _, skipped := range loaded.Skipped {
-		log.Logger.Warn().Str("pkg", PKG_CMD).Msgf("skipping %s: %s", skipped.Path, skipped.Reason)
+
+	if err := output.CheckDestination(c.Output, c.Force); err != nil {
+		return err
 	}
 
-	report, err := specClient.Apply(commandCtx, loaded.Resources, loaded.Relationships, manifest.ApplyOptions{
+	report, err := specClient.Apply(context.Background(), loaded.Resources, loaded.Relationships, manifest.ApplyOptions{
 		DryRun:          c.DryRun,
 		Delete:          c.Delete,
 		ContinueOnError: c.ContinueOnError,
-		Reconcile:       true,
+		Reconcile:       c.Reconcile,
 	})
 	if outputErr := c.outputResults(report.Results); outputErr != nil {
 		return outputErr
@@ -55,6 +55,9 @@ func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
 	}
 
 	log.Logger.Info().Str("pkg", PKG_CMD).Msgf("uploaded %d resources (%d failed)", len(report.Results), report.Failed)
+	if report.Failed > 0 {
+		return fmt.Errorf("upload failed for %d of %d resources", report.Failed, len(report.Results))
+	}
 	return nil
 }
 

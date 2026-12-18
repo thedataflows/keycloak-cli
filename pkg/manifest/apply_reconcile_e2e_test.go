@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,4 +64,214 @@ func TestApplyReconcileRemovesUnexpectedRelationships(t *testing.T) {
 	}
 	assert.True(t, sawDelete, "expected DELETE for unexpected relationship")
 	assert.True(t, sawPut, "expected PUT for desired relationship")
+}
+
+func TestApplyReconcileLeavesUnmentionedParentsUntouched(t *testing.T) {
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+			writeJSON(t, w, []map[string]interface{}{{"id": "alice", "username": "alice"}, {"id": "bob", "username": "bob"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/alice/groups":
+			writeJSON(t, w, []map[string]interface{}{{"id": "old-group", "name": "old"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/bob/groups":
+			writeJSON(t, w, []map[string]interface{}{{"id": "g1", "name": "g1"}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
+			writeJSON(t, w, []map[string]interface{}{})
+		case r.Method == http.MethodDelete || r.Method == http.MethodPut:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+		}
+	}))
+	defer server.Close()
+
+	service := newServiceForTest(t, server.URL)
+	relationships := []manifest.RelationshipOperation{{
+		Kind:   "user-group-membership",
+		Path:   "demo/users/alice/groups/g2",
+		Method: "PUT",
+	}}
+
+	report, err := service.Apply(context.Background(), nil, relationships, manifest.ApplyOptions{Reconcile: true})
+	require.NoError(t, err)
+	assert.Zero(t, report.Failed)
+
+	var writes []string
+	for _, req := range requests {
+		if !strings.HasPrefix(req, "GET ") {
+			writes = append(writes, req)
+		}
+	}
+	// Only the parent named in the manifest is reconciled, and the add runs first.
+	assert.Equal(t, []string{
+		"PUT /admin/realms/demo/users/alice/groups/g2",
+		"DELETE /admin/realms/demo/users/alice/groups/old-group",
+	}, writes)
+}
+
+func TestApplyReconcileReportsRelationshipFetchFailures(t *testing.T) {
+	tests := []struct {
+		name       string
+		failingGET string
+	}{
+		{name: "relationship collection", failingGET: "/admin/realms/demo/users/alice/groups"},
+		{name: "parent index", failingGET: "/admin/realms/demo/users"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == tt.failingGET:
+					http.Error(w, "boom", http.StatusInternalServerError)
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+					writeJSON(t, w, []map[string]interface{}{{"id": "alice", "username": "alice"}})
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
+					writeJSON(t, w, []map[string]interface{}{})
+				default:
+					t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+				}
+			}))
+			defer server.Close()
+
+			service := newServiceForTest(t, server.URL)
+			relationships := []manifest.RelationshipOperation{{
+				Kind:   "user-group-membership",
+				Path:   "demo/users/alice/groups/g2",
+				Method: "PUT",
+			}}
+
+			report, err := service.Apply(context.Background(), nil, relationships, manifest.ApplyOptions{Reconcile: true})
+			require.Error(t, err)
+			assert.NotZero(t, report.Failed)
+		})
+	}
+}
+
+// Keycloak answers 400 for an organization and a group that do not belong
+// together, so a 400 on a relationship GET with more than one parent means
+// "none", like a 404. With one parent a 400 is a real failure.
+func TestApplyReconcileBadRequestOnRelationshipGet(t *testing.T) {
+	tests := []struct {
+		name       string
+		failingGET string
+		wantErr    bool
+	}{
+		{name: "two parents is dropped", failingGET: "/admin/realms/demo/organizations/org-1/groups/g1/members"},
+		{name: "one parent is reported", failingGET: "/admin/realms/demo/users/alice/role-mappings/realm", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sawFailingGET bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+					writeJSON(t, w, []map[string]interface{}{{"id": "alice", "username": "alice"}})
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/organizations":
+					writeJSON(t, w, []map[string]interface{}{{"id": "org-1", "name": "org-1", "alias": "org-1"}})
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/groups":
+					writeJSON(t, w, []map[string]interface{}{{"id": "g1", "name": "g1"}})
+				case r.Method == http.MethodGet && r.URL.Path == tt.failingGET:
+					sawFailingGET = true
+					http.Error(w, `{"errorMessage":"Group does not belong to the organization"}`, http.StatusBadRequest)
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
+					writeJSON(t, w, []map[string]interface{}{})
+				case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/users/alice/groups/g2":
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+				}
+			}))
+			defer server.Close()
+
+			service := newServiceForTest(t, server.URL)
+			report, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{{
+				Kind:   "user-group-membership",
+				Path:   "demo/users/alice/groups/g2",
+				Method: "PUT",
+			}}, manifest.ApplyOptions{Reconcile: true})
+			require.True(t, sawFailingGET, "the test must reach the failing GET")
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.NotZero(t, report.Failed)
+				return
+			}
+			require.NoError(t, err)
+			assert.Zero(t, report.Failed)
+		})
+	}
+}
+
+// shortcut limit under test: client role composites are not fetched, because
+// the role index holds realm roles only.
+func TestApplyReconcileSkipsClientRoleCompositeFetch(t *testing.T) {
+	var composites []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients":
+			writeJSON(t, w, []map[string]interface{}{{"id": "c1", "clientId": "app"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/roles":
+			writeJSON(t, w, []map[string]interface{}{{"id": "r1", "name": "realm-role"}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
+			if strings.Contains(r.URL.Path, "/clients/") && strings.HasSuffix(r.URL.Path, "/composites") {
+				composites = append(composites, r.URL.Path)
+			}
+			writeJSON(t, w, []map[string]interface{}{})
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/users/alice/groups/g2":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+		}
+	}))
+	defer server.Close()
+
+	service := newServiceForTest(t, server.URL)
+	_, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{{
+		Kind:   "user-group-membership",
+		Path:   "demo/users/alice/groups/g2",
+		Method: "PUT",
+	}}, manifest.ApplyOptions{Reconcile: true})
+	require.NoError(t, err)
+	assert.Empty(t, composites)
+}
+
+// For a bulk kind the DELETE must carry only the server items that the manifest
+// does not list; the full server list would remove the items just added.
+func TestApplyReconcileBulkDeletesOnlyItemsNotDesired(t *testing.T) {
+	const mapping = "/admin/realms/demo/users/alice/role-mappings/realm"
+	var writes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+			writeJSON(t, w, []map[string]interface{}{{"id": "alice", "username": "alice"}})
+		case r.Method == http.MethodGet && r.URL.Path == mapping:
+			writeJSON(t, w, []map[string]interface{}{{"id": "id-a", "name": "A"}, {"id": "id-c", "name": "C"}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
+			writeJSON(t, w, []map[string]interface{}{})
+		case (r.Method == http.MethodPost || r.Method == http.MethodDelete) && r.URL.Path == mapping:
+			var items []map[string]interface{}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&items))
+			names := make([]string, 0, len(items))
+			for _, item := range items {
+				names = append(names, item["name"].(string))
+			}
+			writes = append(writes, r.Method+" "+strings.Join(names, ","))
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+		}
+	}))
+	defer server.Close()
+
+	service := newServiceForTest(t, server.URL)
+	report, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{{
+		Kind:   "user-realm-role-mapping",
+		Path:   "demo/users/alice/role-mappings/realm",
+		Method: "POST",
+		Data:   json.RawMessage(`[{"id":"id-a","name":"A"},{"id":"id-b","name":"B"}]`),
+	}}, manifest.ApplyOptions{Reconcile: true})
+	require.NoError(t, err)
+	assert.Zero(t, report.Failed)
+	assert.Equal(t, []string{"POST A,B", "DELETE C"}, writes)
 }

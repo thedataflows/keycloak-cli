@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -18,18 +17,29 @@ import (
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
+// CheckDestination reports whether Destination would refuse path. It creates
+// and changes nothing, so a command can call it before its first request.
+func CheckDestination(path string, force bool) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	if _, err := os.Stat(path); err == nil {
+		if !force {
+			return fmt.Errorf("file %s already exists; use --force to overwrite", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	return nil
+}
+
 // Destination resolves the writer to use for command output.
 func Destination(path string, force bool) (*os.File, bool, error) {
 	if strings.TrimSpace(path) == "" {
 		return os.Stdout, false, nil
 	}
-
-	if _, err := os.Stat(path); err == nil {
-		if !force {
-			return nil, false, fmt.Errorf("file %s already exists; use --force to overwrite", path)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, false, fmt.Errorf("stat %s: %w", path, err)
+	if err := CheckDestination(path, force); err != nil {
+		return nil, false, err
 	}
 
 	file, err := os.Create(path)
@@ -406,14 +416,6 @@ func uniqueFileName(base string, used map[string]struct{}) string {
 	if _, exists := used[base]; !exists {
 		return base
 	}
-	// deterministic: sort existing keys so collision suffix is stable
-	keys := make([]string, 0, len(used))
-	for k := range used {
-		if strings.HasPrefix(k, base+"-") {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
 	n := 1
 	for {
 		candidate := base + "-" + strconv.Itoa(n)

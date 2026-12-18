@@ -8,16 +8,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
-	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 	"github.com/rs/zerolog/log"
 	"github.com/thedataflows/keycloak-cli/pkg/auth"
 )
@@ -136,13 +138,11 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 		return nil, err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	queryParams := declaredQueryParams(contract, mergeQueryParams(params...))
+	requestPath, err := r.buildPathWithOperation(contract.Path, scope)
 	if err != nil {
 		return nil, err
 	}
-
-	queryParams := declaredQueryParams(contract, mergeQueryParams(params...))
-	requestPath := r.buildPathWithOperation(contract.Path, op, scope)
 	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodGet, RequestValidation{
 		PathParams:  scope,
 		QueryParams: queryParams,
@@ -150,36 +150,8 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 		return nil, err
 	}
 
-	fullPath := r.baseURL + requestPath
-	if len(queryParams) > 0 {
-		values := url.Values{}
-		for key, value := range queryParams {
-			values.Add(key, value)
-		}
-		fullPath += "?" + values.Encode()
-	}
-
-	log.Logger.Debug().Str("pkg", "admin").Str("url", fullPath).Str("method", http.MethodGet).Msg("Fetching resources")
-	req, err := r.newAuthRequest(ctx, http.MethodGet, fullPath, nil)
+	rawResources, err := r.fetchCollection(ctx, contract, requestPath, queryParams)
 	if err != nil {
-		return nil, err
-	}
-
-	resp, err := r.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, r.readErrorBody(resp)
-	}
-
-	var rawResources []map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&rawResources); err != nil {
-		return nil, err
-	}
-	if err := r.spec.ValidateOperationResponse(contract.Path, http.MethodGet, toInterfaceSlice(rawResources)); err != nil {
 		return nil, err
 	}
 
@@ -208,13 +180,11 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 		return nil, err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	queryParams := declaredQueryParams(contract, mergeQueryParams(params...))
+	requestPath, err := r.buildPathWithOperation(contract.Path, paramsMap)
 	if err != nil {
 		return nil, err
 	}
-
-	queryParams := declaredQueryParams(contract, mergeQueryParams(params...))
-	requestPath := r.buildPathWithOperation(contract.Path, op, paramsMap)
 	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodGet, RequestValidation{
 		PathParams:  paramsMap,
 		QueryParams: queryParams,
@@ -222,15 +192,67 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 		return nil, err
 	}
 
-	fullPath := r.baseURL + requestPath
-	if len(queryParams) > 0 {
+	rawResources, err := r.fetchCollection(ctx, contract, requestPath, queryParams)
+	if err != nil {
+		return nil, err
+	}
+
+	resources := make([]Resource, len(rawResources))
+	for i, raw := range rawResources {
+		resources[i] = Resource{
+			Type:  resource.Type,
+			Realm: extractRealm(raw, paramsMap),
+			Data:  raw,
+		}
+	}
+
+	return resources, nil
+}
+
+// fetchCollection GETs the items of a collection operation. When the caller
+// set neither first nor max and the operation declares both, it requests
+// first/max pages of DefaultPageSize until a short page and returns all
+// items. A full page that starts with the same item as the page before it is
+// an error: the server ignores first and the walk would not end. In all other cases it sends one request with queryParams as given.
+func (r *RuntimeClient) fetchCollection(ctx context.Context, contract OperationContract, requestPath string, queryParams map[string]string) ([]map[string]interface{}, error) {
+	_, hasFirst := queryParams["first"]
+	_, hasMax := queryParams["max"]
+	paged := !hasFirst && !hasMax && declaresPaging(contract)
+
+	var all []map[string]interface{}
+	var prevFirst map[string]interface{}
+	for first := 0; ; first += DefaultPageSize {
 		values := url.Values{}
 		for key, value := range queryParams {
 			values.Add(key, value)
 		}
-		fullPath += "?" + values.Encode()
-	}
+		if paged {
+			values.Set("first", strconv.Itoa(first))
+			values.Set("max", strconv.Itoa(DefaultPageSize))
+		}
+		fullPath := r.baseURL + requestPath
+		if len(values) > 0 {
+			fullPath += "?" + values.Encode()
+		}
 
+		page, err := r.fetchCollectionPage(ctx, contract.Path, fullPath)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if !paged || len(page) < DefaultPageSize {
+			return all, nil
+		}
+		if prevFirst != nil && reflect.DeepEqual(page[0], prevFirst) {
+			return nil, fmt.Errorf("%s: server returned the same page two times; it ignores the first parameter", requestPath)
+		}
+		prevFirst = page[0]
+	}
+}
+
+// fetchCollectionPage sends one collection GET and validates the response
+// against the operation at contractPath.
+func (r *RuntimeClient) fetchCollectionPage(ctx context.Context, contractPath, fullPath string) ([]map[string]interface{}, error) {
 	log.Logger.Debug().Str("pkg", "admin").Str("url", fullPath).Str("method", http.MethodGet).Msg("Fetching resources")
 	req, err := r.newAuthRequest(ctx, http.MethodGet, fullPath, nil)
 	if err != nil {
@@ -251,20 +273,10 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 	if err := json.NewDecoder(resp.Body).Decode(&rawResources); err != nil {
 		return nil, err
 	}
-	if err := r.spec.ValidateOperationResponse(contract.Path, http.MethodGet, toInterfaceSlice(rawResources)); err != nil {
+	if err := r.spec.ValidateOperationResponse(contractPath, http.MethodGet, toInterfaceSlice(rawResources)); err != nil {
 		return nil, err
 	}
-
-	resources := make([]Resource, len(rawResources))
-	for i, raw := range rawResources {
-		resources[i] = Resource{
-			Type:  resource.Type,
-			Realm: extractRealm(raw, paramsMap),
-			Data:  raw,
-		}
-	}
-
-	return resources, nil
+	return rawResources, nil
 }
 
 func (r *RuntimeClient) FetchPathCollection(ctx context.Context, path string, scope map[string]string, params ...map[string]string) ([]map[string]interface{}, error) {
@@ -274,7 +286,10 @@ func (r *RuntimeClient) FetchPathCollection(ctx context.Context, path string, sc
 	if contract, err := r.spec.OperationContract(path, http.MethodGet); err == nil {
 		queryParams = declaredQueryParams(contract, queryParams)
 	}
-	resolvedPath := r.buildPathWithOperation(path, nil, scope)
+	resolvedPath, err := r.buildPathWithOperation(path, scope)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.spec.ValidateOperationRequest(path, http.MethodGet, RequestValidation{
 		PathParams:  scope,
 		QueryParams: queryParams,
@@ -334,12 +349,10 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 		return Resource{}, false, err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	requestPath, err := r.buildPathWithOperation(contract.Path, params)
 	if err != nil {
 		return Resource{}, false, err
 	}
-
-	requestPath := r.buildPathWithOperation(contract.Path, op, params)
 	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodGet, RequestValidation{PathParams: params}); err != nil {
 		return Resource{}, false, err
 	}
@@ -390,12 +403,10 @@ func (r *RuntimeClient) CreateResource(ctx context.Context, resource Resource) (
 		return 0, "", err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	requestPath, err := r.buildPathWithOperation(contract.Path, params)
 	if err != nil {
 		return 0, "", err
 	}
-
-	requestPath := r.buildPathWithOperation(contract.Path, op, params)
 	r.sanitizeResourcePayload(&resource, http.MethodPost, contract)
 	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodPost, RequestValidation{PathParams: params, Body: resource.Data}); err != nil {
 		return 0, "", err
@@ -455,12 +466,10 @@ func (r *RuntimeClient) DeleteResource(ctx context.Context, resource Resource) (
 		return 0, err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	requestPath, err := r.buildPathWithOperation(contract.Path, params)
 	if err != nil {
 		return 0, err
 	}
-
-	requestPath := r.buildPathWithOperation(contract.Path, op, params)
 	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodDelete, RequestValidation{PathParams: params}); err != nil {
 		return 0, err
 	}
@@ -552,12 +561,10 @@ func (r *RuntimeClient) resourceOperation(ctx context.Context, resource Resource
 		return 0, err
 	}
 
-	op, _, err := r.spec.Operation(contract.Path, contract.Method)
+	requestPath, err := r.buildPathWithOperation(contract.Path, params)
 	if err != nil {
 		return 0, err
 	}
-
-	requestPath := r.buildPathWithOperation(contract.Path, op, params)
 	r.sanitizeResourcePayload(&resource, method, contract)
 	if err := r.spec.ValidateOperationRequest(contract.Path, method, RequestValidation{PathParams: params, Body: resource.Data}); err != nil {
 		return 0, err
@@ -630,29 +637,20 @@ func toInterfaceSlice(items []map[string]interface{}) []interface{} {
 	return converted
 }
 
-func (r *RuntimeClient) buildPathWithOperation(path string, operation *v3.Operation, scope map[string]string) string {
+func (r *RuntimeClient) buildPathWithOperation(path string, scope map[string]string) (string, error) {
 	if strings.Contains(path, "/admin/realms") && !strings.Contains(path, "{realm}") {
-		return path
+		return path, nil
 	}
 
-	values := make(map[string]string, len(scope))
-	maps.Copy(values, scope)
-	if operation != nil && operation.Parameters != nil {
-		for _, parameter := range operation.Parameters {
-			if parameter == nil || parameter.In != "path" {
-				continue
-			}
-			if value, exists := scope[parameter.Name]; exists {
-				values[parameter.Name] = value
-			}
-		}
+	// Lenient for unfilled placeholders by contract: manifest flows validate
+	// the request right after building the path, so those are surfaced there
+	// instead of here. The partial result is kept for that error message.
+	// An unsafe value is not lenient: no request must be sent with it.
+	result, err := instantiatePath(path, scope)
+	if errors.Is(err, errUnsafePathValue) {
+		return "", err
 	}
-
-	// Lenient by contract: manifest flows validate the request right after
-	// building the path, so unfilled placeholders are surfaced there instead
-	// of here. The partial result is kept for that error message.
-	result, _ := instantiatePath(path, values)
-	return result
+	return result, nil
 }
 
 // pathPlaceholderNames returns the distinct {name} placeholders of a path
@@ -683,14 +681,19 @@ func pathPlaceholderNames(template string) []string {
 	}
 }
 
+// errUnsafePathValue marks a path value that is empty, "." or "..".
+var errUnsafePathValue = errors.New("path value is empty, \".\" or \"..\" for placeholder(s)")
+
 // instantiatePath replaces every {name} placeholder of the template with the
 // URL-path-escaped value from values. It is the single substitution
 // implementation shared by the manifest runtime flows (via
 // buildPathWithOperation) and Invoke. A placeholder with no entry in values
 // is left in place and reported; the returned string still carries every
-// substitution made so far.
+// substitution made so far. A value that is empty, "." or ".." is not a safe
+// path segment (the request would address a different resource): its
+// placeholder is left in place and errUnsafePathValue is reported.
 func instantiatePath(template string, values map[string]string) (string, error) {
-	var missing []string
+	var missing, unsafe []string
 	result := template
 	for _, name := range pathPlaceholderNames(template) {
 		value, exists := values[name]
@@ -698,7 +701,14 @@ func instantiatePath(template string, values map[string]string) (string, error) 
 			missing = append(missing, name)
 			continue
 		}
+		if value == "" || value == "." || value == ".." {
+			unsafe = append(unsafe, name)
+			continue
+		}
 		result = strings.ReplaceAll(result, "{"+name+"}", url.PathEscape(value))
+	}
+	if len(unsafe) > 0 {
+		return result, fmt.Errorf("%w: %s", errUnsafePathValue, strings.Join(unsafe, ", "))
 	}
 	if len(missing) > 0 {
 		return result, fmt.Errorf("unfilled path placeholder(s): %s", strings.Join(missing, ", "))

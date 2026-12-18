@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,7 +53,7 @@ var defaultPlaceholderFields = map[string][]string{
 	"role-id":         {"id", "name"},
 	"roleName":        {"name", "id"},
 	"alias":           {"alias", "id"},
-	"org-id":          {"alias", "id"},
+	"org-id":          {"id", "alias"},
 	"client-scope-id": {"id", "name"},
 	"flowAlias":       {"alias", "id"},
 	"executionId":     {"id", "alias"},
@@ -299,19 +300,12 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract) (id
 	primaryKey = "id"
 	fields = []string{"id"}
 
-	var singleGets []OperationContract
-	for _, op := range contract.AllOperations[http.MethodGet] {
-		if !isCollectionEndpoint(op.Path) {
-			singleGets = append(singleGets, op)
-		}
-	}
-	sort.Slice(singleGets, func(i, j int) bool {
-		return len(strings.Split(singleGets[i].Path, "/")) < len(strings.Split(singleGets[j].Path, "/"))
-	})
-
-	if len(singleGets) > 0 {
-		idParam = primaryIdentifierParam(singleGets[0].Path)
-		if idParam == "" && lastPlaceholderName(strings.Split(singleGets[0].Path, "/")) == "realm" {
+	// Use the single GET that the resolver selects, so the identifier is the
+	// value that a fetch of this type sends.
+	resolver := &Resolver{spec: s, contracts: map[string]ResourceContract{resourceType: contract}}
+	if single, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, OperationSingle); err == nil && !isCollectionEndpoint(single.Path) {
+		idParam = primaryIdentifierParam(single.Path)
+		if idParam == "" && lastPlaceholderName(strings.Split(single.Path, "/")) == "realm" {
 			// GET /admin/realms/{realm}: {realm} addresses the realm itself,
 			// where primaryIdentifierParam skips it as every other type's anchor.
 			idParam = "realm"
@@ -359,7 +353,7 @@ func inferIdentifierFieldsFromSchema(proxy *base.SchemaProxy) []string {
 	required := schema.Required
 	var candidates []string
 	for _, key := range []string{"id", "name", "alias", "clientId", "username", "realm"} {
-		if containsString(required, key) || schemaPropertyExists(schema, key) {
+		if slices.Contains(required, key) || schemaPropertyExists(schema, key) {
 			candidates = append(candidates, key)
 		}
 	}
@@ -451,18 +445,8 @@ func singularOf(s string) string {
 	if strings.HasSuffix(s, "ies") && len(s) > 3 {
 		return s[:len(s)-3] + "y"
 	}
-	s = strings.TrimSuffix(s, "es")
 	s = strings.TrimSuffix(s, "s")
 	return s
-}
-
-func containsString(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
 }
 
 func schemaPropertyExists(schema *base.Schema, key string) bool {

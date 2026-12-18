@@ -26,12 +26,12 @@ func TestEveryRegistryReadPathResolvesAgainstSpec(t *testing.T) {
 	specGetPaths := make(map[string]struct{})
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
 		if method == http.MethodGet {
-			specGetPaths[normalizeReadPath(path)] = struct{}{}
+			specGetPaths[readPathKey(path)] = struct{}{}
 		}
 	})
 
 	for _, kind := range DefaultRegistry().Kinds() {
-		normalized := normalizeReadPath(kind.ReadPath)
+		normalized := readPathKey(kind.ReadPath)
 		if _, ok := specGetPaths[normalized]; !ok {
 			t.Errorf("relationship kind %q read path %q does not resolve to any GET path in the spec", kind.Name, kind.ReadPath)
 		}

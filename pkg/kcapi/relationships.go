@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -17,13 +18,40 @@ import (
 
 const relationshipPathPrefix = "/admin/realms/"
 
+var placeholderSegment = regexp.MustCompile(`\{[^/{}]*\}`)
+
+// wildcardPath replaces every {placeholder} with {} so that paths with the
+// same literal segments compare equal, whatever the spec names its parameters.
+func wildcardPath(path string) string {
+	return placeholderSegment.ReplaceAllString(path, "{}")
+}
+
+// renameTemplateParams gives the placeholders of template the names that
+// source has at the same positions. It changes nothing when source is not a
+// leading part of template.
+func renameTemplateParams(template, source string) string {
+	if source == "" || !strings.HasPrefix(wildcardPath(template), wildcardPath(source)) {
+		return template
+	}
+	names := extractPathParams(source)
+	position := -1
+	return placeholderSegment.ReplaceAllStringFunc(template, func(placeholder string) string {
+		position++
+		if position < len(names) {
+			return "{" + names[position] + "}"
+		}
+		return placeholder
+	})
+}
+
+// relationshipPathIndicators are in wildcardPath form.
 var relationshipPathIndicators = []string{
 	"/role-mappings",
 	"/scope-mappings",
-	"/users/{user-id}/groups",
-	"/groups/{group-id}/members",
-	"/groups/{group-id}/role-mappings",
-	"/roles-by-id/{role-id}/composites",
+	"/users/{}/groups",
+	"/groups/{}/members",
+	"/groups/{}/role-mappings",
+	"/roles-by-id/{}/composites",
 	"/federated-identity",
 	"/default-groups",
 	"/default-default-client-scopes",
@@ -56,7 +84,7 @@ func RelationshipTemplatePattern(template string) (string, error) {
 		return "", fmt.Errorf("relationship template cannot be empty")
 	}
 
-	paramNames, err := extractTemplateParamNames(normalized)
+	paramNames, err := extractParamNames(normalized)
 	if err != nil {
 		return "", err
 	}
@@ -255,7 +283,7 @@ var methodPreference = map[string]int{
 }
 
 func newTemplateMatcher(template RelationshipTemplate) (templateMatcher, error) {
-	paramNames, err := extractTemplateParamNames(template.Template)
+	paramNames, err := extractParamNames(template.Template)
 	if err != nil {
 		return templateMatcher{}, err
 	}
@@ -283,7 +311,12 @@ func (m templateMatcher) match(path string) (map[string]string, bool) {
 	for i, name := range m.template.PathParamNames {
 		idx := i + 1
 		if idx < len(matches) {
-			params[name] = matches[idx]
+			// The path text is escaped; RebuildPath escapes the values again.
+			value, err := url.PathUnescape(matches[idx])
+			if err != nil {
+				value = matches[idx]
+			}
+			params[name] = value
 		}
 	}
 	return params, true
@@ -303,14 +336,6 @@ func buildTemplatePattern(template string, paramNames []string) (string, error) 
 		pattern = strings.Replace(pattern, regexp.QuoteMeta(placeholder), "([^/]+)", 1)
 	}
 	return "^" + pattern + "$", nil
-}
-
-func extractTemplateParamNames(template string) ([]string, error) {
-	paramNames, err := extractParamNames(template)
-	if err != nil {
-		return nil, err
-	}
-	return paramNames, nil
 }
 
 func pathParamNamesForTemplate(template string) []string {
@@ -372,7 +397,7 @@ func inferRelationshipKind(template, method string) string {
 }
 
 func isRelationshipPath(path string) bool {
-	lower := strings.ToLower(path)
+	lower := wildcardPath(strings.ToLower(path))
 	for _, indicator := range relationshipPathIndicators {
 		if strings.Contains(lower, indicator) {
 			return true

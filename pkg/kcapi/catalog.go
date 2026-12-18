@@ -8,6 +8,8 @@ import (
 
 type Spec struct {
 	internal *internal.Spec
+
+	resolverCache resolverCache
 }
 
 func NewSpec(path string) (*Spec, error) {

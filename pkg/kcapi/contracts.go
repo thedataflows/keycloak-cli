@@ -1,6 +1,7 @@
 package kcapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,13 +69,45 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 	if s == nil {
 		return contracts, nil
 	}
+	type entry struct {
+		path, method, resourceType, schemaName string
+		schema                                 *base.SchemaProxy
+		operation                              *v3.Operation
+		item                                   *v3.PathItem
+	}
+	var entries []entry
+	// siblingTypes holds, per path, the resource type each method names in a schema.
+	siblingTypes := make(map[string]map[string]string)
 	s.ForEachOperation(func(path, method string, operation *v3.Operation, item *v3.PathItem) {
 		resourceType, schemaName, schema := extractResourceContract(operation)
+		method = strings.ToUpper(method)
+		if resourceType != "" {
+			if siblingTypes[path] == nil {
+				siblingTypes[path] = make(map[string]string)
+			}
+			siblingTypes[path][method] = resourceType
+		}
+		entries = append(entries, entry{path, method, resourceType, schemaName, schema, operation, item})
+	})
+	for _, e := range entries {
+		path, method, schemaName, schema := e.path, e.method, e.schemaName, e.schema
+		resourceType := e.resourceType
+		if resourceType == "" && e.operation.RequestBody == nil {
+			// An operation without a body and without a named response schema
+			// (for example DELETE) is about the same resource as the other
+			// operations on its path. An operation with an unnamed body (for
+			// example a list of roles) keeps the path guess.
+			for _, sibling := range []string{http.MethodGet, http.MethodPut, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+				if resourceType = siblingTypes[path][sibling]; resourceType != "" {
+					break
+				}
+			}
+		}
 		if resourceType == "" {
 			resourceType = inferResourceTypeFromPath(path)
 		}
 		if resourceType == "" {
-			return
+			continue
 		}
 		contract := contracts[resourceType]
 		if contract.Type == "" {
@@ -90,8 +123,7 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			contract.Schema = schema
 			contract.SchemaName = schemaName
 		}
-		method = strings.ToUpper(method)
-		candidate := buildOperationContract(path, method, operation, item)
+		candidate := buildOperationContract(path, method, e.operation, e.item)
 		// Store in AllOperations
 		contract.AllOperations[method] = append(contract.AllOperations[method], candidate)
 		// Store highest-priority in Operations
@@ -100,7 +132,7 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			contract.Operations[method] = candidate
 		}
 		contracts[resourceType] = contract
-	})
+	}
 	return contracts, nil
 }
 
@@ -786,23 +818,11 @@ func matchesEnum(enum []*yaml.Node, value interface{}) bool {
 			continue
 		}
 		encodedCandidate, err := json.Marshal(candidate)
-		if err == nil && bytesEqual(encodedValue, encodedCandidate) {
+		if err == nil && bytes.Equal(encodedValue, encodedCandidate) {
 			return true
 		}
 	}
 	return false
-}
-
-func bytesEqual(left, right []byte) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for idx := range left {
-		if left[idx] != right[idx] {
-			return false
-		}
-	}
-	return true
 }
 
 func inferTypeName(value interface{}) string {

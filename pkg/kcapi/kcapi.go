@@ -29,9 +29,9 @@ type SpecSource struct {
 }
 
 // Credentials declare which grant shape you intend: a username/password pair
-// or a client secret. They are validated for shape only — contradictory or
-// partial input is rejected at New — and their values are not consumed:
-// tokens resolve from the environment, or from Config.Auth when it is set.
+// or a client secret. New only validates them: it rejects contradictory or
+// partial input. The client never uses these values to get a token. The
+// secrets come from the environment, or from Config.Auth when it is set.
 type Credentials struct {
 	ClientID     string
 	ClientSecret string
@@ -39,12 +39,13 @@ type Credentials struct {
 	Password     string
 }
 
-// Config configures a Client. Auth, when set, overrides Credentials.
+// Config configures a Client. Credentials are only validated; tokens come
+// from Auth when it is set, and from the environment when it is not.
 type Config struct {
 	BaseURL     string
 	Spec        SpecSource
 	Credentials Credentials
-	Auth        auth.Service // optional; overrides Credentials
+	Auth        auth.Service // optional; the token source when set
 	Timeout     time.Duration
 	HTTP        *http.Client // optional override
 }

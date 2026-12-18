@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -55,13 +59,23 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	readOnlyResources := make([]Resource, 0)
 	applyResources := make([]Resource, 0, len(resources))
 	for i := range resources {
+		raw := resources[i].Data
 		resources[i].Data = sanitizeResourceData(resources[i].Type, resources[i].Data)
 		if resources[i].Type == "member" {
 			readOnlyResources = append(readOnlyResources, resources[i])
 			continue
 		}
-		if resources[i].Type == "realm" && realmHasDeferredConfig(resources[i].Data) {
-			realmFinalization = append(realmFinalization, resources[i])
+		// sanitizeResourceData drops the deferred realm fields, so read them from
+		// the unsanitized data and give the final pass a copy that has them.
+		if resources[i].Type == "realm" && !options.Delete && !resources[i].Delete && realmHasDeferredConfig(raw) {
+			final := resources[i]
+			final.Data = maps.Clone(resources[i].Data)
+			for key, value := range raw {
+				if realmHasDeferredConfig(map[string]interface{}{key: value}) {
+					final.Data[key] = sanitizeValue(value)
+				}
+			}
+			realmFinalization = append(realmFinalization, final)
 		}
 		applyResources = append(applyResources, resources[i])
 	}
@@ -138,7 +152,8 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 		}
 
 		toAdd, toRemove := reconcileRelationshipSets(relationships, actual)
-		relationships = append(toRemove, toAdd...)
+		// Adds go first so a failed add does not leave the parent empty.
+		relationships = append(toAdd, toRemove...)
 	}
 
 	relationshipResults := s.applyRelationships(ctx, relationships, options)
@@ -356,7 +371,15 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	resolver := s.Spec().Resolver()
 	originalID := stringID(resource.Data, "id")
 
-	resourceExists := s.locateExistingResource(operationCtx, &resource, idMap)
+	resourceExists, lookupErr := s.locateExistingResource(operationCtx, &resource, idMap)
+	if lookupErr != nil {
+		status := http.StatusInternalServerError
+		var httpErr *kcapi.Error
+		if errors.As(lookupErr, &httpErr) && httpErr.Status != 0 {
+			status = httpErr.Status
+		}
+		return s.newResourceResult(resource, "failed", status, classifyError(lookupErr, status, "lookup", resource.Type), "")
+	}
 
 	hasDelete := operationExists(resolver, resource, http.MethodDelete, kcapi.OperationSingle)
 	hasPost := operationExists(resolver, resource, http.MethodPost, kcapi.OperationAny)
@@ -800,10 +823,30 @@ func stringID(data map[string]interface{}, key string) string {
 
 // locateExistingResource checks whether a resource already exists on the server
 // and, if so, copies its server-assigned id into resource.Data and the idMap.
-// It returns false when the resource cannot be found.
-func (s *service) locateExistingResource(ctx context.Context, resource *Resource, idMap map[string]string) bool {
+// It returns false when the resource cannot be found, and an error when the
+// lookup itself failed, because then existence is unknown.
+func (s *service) locateExistingResource(ctx context.Context, resource *Resource, idMap map[string]string) (bool, error) {
 	_, err := s.resolveExistingResource(ctx, resource, idMap, false)
-	return err == nil
+	if errors.Is(err, errLookupFailed) {
+		return false, err
+	}
+	return err == nil, nil
+}
+
+// errLookupFailed marks a single GET that failed on the wire with anything but a 404.
+var errLookupFailed = errors.New("existence lookup failed")
+
+// isLookupFailure reports whether err is an HTTP error status, an auth failure
+// or a transport failure (timeout, refused connection). Errors raised locally,
+// such as an unusable response body for a resource without an id, keep the
+// old meaning of "not found".
+func isLookupFailure(err error) bool {
+	var httpErr *kcapi.Error
+	if errors.As(err, &httpErr) {
+		return httpErr.Status != 0 || httpErr.Kind == kcapi.KindNetwork || httpErr.Kind == kcapi.KindAuth
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 // resolveExistingResourceID is used when a create returns 409 but we do not yet
@@ -822,6 +865,9 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 		fetched, exists, err := s.specClient.FetchResource(ctx, *resource)
 		if err != nil {
 			log.Logger.Debug().Str("pkg", "admin").Msgf("fetch resource %s/%s failed: %v", resource.Type, s.resourceName(*resource), err)
+			if !allowCollectionFallback && isLookupFailure(err) {
+				return Resource{}, fmt.Errorf("%w: %w", errLookupFailed, err)
+			}
 		}
 		if exists {
 			if fetchedID := stringID(fetched.Data, "id"); fetchedID != "" {
@@ -1094,17 +1140,32 @@ func reconcileRelationshipSets(desired, actual []RelationshipOperation) (toAdd, 
 	}
 
 	desiredKeys := make(map[string]struct{}, len(desired))
+	desiredParents := make(map[string]struct{}, len(desired))
+	desiredData := make(map[string][]json.RawMessage, len(desired))
 	for _, rel := range desired {
 		key := relationshipKey(rel, identityFromPath(rel))
 		desiredKeys[key] = struct{}{}
+		desiredParents[relationshipParentKey(rel)] = struct{}{}
+		desiredData[relationshipParentKey(rel)] = append(desiredData[relationshipParentKey(rel)], rel.Data)
 		if _, ok := actualByKey[key]; !ok {
 			toAdd = append(toAdd, rel)
 		}
 	}
 
 	for _, rel := range actual {
+		// Only parents the manifest mentions are reconciled; the rest of the realm is left alone.
+		if _, ok := desiredParents[relationshipParentKey(rel)]; !ok {
+			continue
+		}
 		if _, ok := desiredKeys[relationshipKey(rel, identityFromPath(rel))]; ok {
 			continue
+		}
+		if kind, ok := kcapi.DefaultRegistry().ByName(rel.Kind); ok && kind.BulkPayload {
+			// A bulk relationship carries the full server list: delete only the items the manifest does not list.
+			rel.Data = bulkItemsNotDesired(rel.Data, desiredData[relationshipParentKey(rel)])
+			if rel.Data == nil {
+				continue
+			}
 		}
 		deleteOp, ok := buildRelationshipDeleteOperation(rel)
 		if !ok {
@@ -1113,6 +1174,52 @@ func reconcileRelationshipSets(desired, actual []RelationshipOperation) (toAdd, 
 		toRemove = append(toRemove, deleteOp)
 	}
 	return toAdd, toRemove
+}
+
+// bulkItemsNotDesired returns the items of actual that no desired list holds,
+// or nil when there is none. Two items are the same when their ids are equal,
+// or their names when one of them has no id.
+func bulkItemsNotDesired(actual json.RawMessage, desired []json.RawMessage) json.RawMessage {
+	var actualItems, wanted []map[string]interface{}
+	if json.Unmarshal(actual, &actualItems) != nil {
+		return nil
+	}
+	for _, data := range desired {
+		var items []map[string]interface{}
+		_ = json.Unmarshal(data, &items)
+		wanted = append(wanted, items...)
+	}
+	var extra []map[string]interface{}
+	for _, item := range actualItems {
+		id, name := stringID(item, "id"), stringID(item, "name")
+		if !slices.ContainsFunc(wanted, func(w map[string]interface{}) bool {
+			if wantedID := stringID(w, "id"); id != "" && wantedID != "" {
+				return id == wantedID
+			}
+			return name != "" && name == stringID(w, "name")
+		}) {
+			extra = append(extra, item)
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(extra)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// relationshipParentKey identifies the (kind, parent path) a relationship sits
+// under: the path without its item segment when the item is in the path, the
+// whole path when the item is in the payload.
+func relationshipParentKey(rel RelationshipOperation) string {
+	parent := rel.Path
+	if identityFromPath(rel) {
+		parent = path.Dir(parent)
+	}
+	return rel.Kind + "|" + parent
 }
 
 func buildRelationshipDeleteOperation(rel RelationshipOperation) (RelationshipOperation, bool) {

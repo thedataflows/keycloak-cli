@@ -23,6 +23,11 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version: 1.27
+      - name: Vet and test
+        run: go vet ./... && go test ./...
+        env:
+          KEYCLOAK_VERSION: 26.7.4
+          GOFLAGS: -mod=vendor
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:

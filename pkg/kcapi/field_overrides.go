@@ -21,6 +21,11 @@ var volatileRoundTripFields = map[string]struct{}{
 	"createdtimestamp": {},
 }
 
+// baseVolatileFields are the volatile names that no per-type list supplies.
+// InstallVolatileFields adds the per-type names to this base, so a name that
+// an override removed from every type is no longer volatile.
+var baseVolatileFields = []string{"internalid"}
+
 var writeOnlyResourceFields = map[string]map[string]struct{}{
 	"user":   {"credentials": {}},
 	"client": {"clientSecret": {}},
@@ -30,7 +35,7 @@ var writeOnlyResourceFields = map[string]map[string]struct{}{
 // names. It is used by the catalog package after loading field overrides.
 func InstallVolatileFields(fields map[string]map[string]struct{}) {
 	merged := make(map[string]struct{})
-	for name := range volatileRoundTripFields {
+	for _, name := range baseVolatileFields {
 		merged[name] = struct{}{}
 	}
 	for _, set := range fields {
@@ -54,7 +59,9 @@ func StripVolatileFields(resource Resource) Resource {
 }
 
 // CloneResource returns a copy of the resource with server-managed and volatile
-// fields removed. If preserveIDs is non-nil, any resource whose "id" appears in
+// fields removed. Volatile fields are removed at every depth of the data,
+// but not in the user-data maps under the keys attributes and config.
+// If preserveIDs is non-nil, any resource whose "id" appears in
 // the set keeps its id so that inline references from other resources can be
 // remapped during apply.
 func CloneResource(resource Resource, preserveIDs map[string]struct{}) Resource {
@@ -113,7 +120,8 @@ func normalizeMapForRoundTrip(values map[string]interface{}, stripVolatile bool)
 		if stripVolatile && isVolatileField(key) {
 			continue
 		}
-		result[key] = NormalizeValueForRoundTrip(value, stripVolatile)
+		// attributes and config hold user data: a volatile name in them stays.
+		result[key] = NormalizeValueForRoundTrip(value, stripVolatile && key != "attributes" && key != "config")
 	}
 	return result
 }

@@ -307,7 +307,7 @@ func TestKcNeighborsWalksChildCollection(t *testing.T) {
 	assert.Equal(t, "eng", out.Children[0]["name"])
 	require.NotEmpty(t, out.Edges)
 	assert.Equal(t, "groups", out.Edges[0]["Child"])
-	assert.Contains(t, fake.requests(), "GET /admin/realms/master/organizations/acme-org/groups")
+	assert.Contains(t, fake.requests(), "GET /admin/realms/master/organizations/org-1/groups")
 }
 
 // Scenario 8: kc_reload completes and keeps the tools working afterwards.

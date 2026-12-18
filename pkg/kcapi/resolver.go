@@ -3,6 +3,7 @@ package kcapi
 import (
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // OperationShape controls which kind of endpoint the resolver should pick.
@@ -20,10 +21,20 @@ type Resolver struct {
 	contracts map[string]ResourceContract
 }
 
-// Resolver returns a new Resolver backed by the spec's resource contracts.
+// resolverCache holds the Resolver of one Spec, built on first use.
+type resolverCache struct {
+	once     sync.Once
+	resolver *Resolver
+}
+
+// Resolver returns the Resolver backed by the spec's resource contracts. The
+// contracts are built one time for each Spec; all calls share the result.
 func (s *Spec) Resolver() *Resolver {
-	contracts, _ := s.ResourceContracts()
-	return &Resolver{spec: s, contracts: contracts}
+	s.resolverCache.once.Do(func() {
+		contracts, _ := s.ResourceContracts() // the error is always nil
+		s.resolverCache.resolver = &Resolver{spec: s, contracts: contracts}
+	})
+	return s.resolverCache.resolver
 }
 
 // ResolveResourceOperation finds the best operation for a resource type and method.
@@ -217,12 +228,11 @@ func resolvePathParamValue(name string, data map[string]interface{}, primary, id
 	return "", false
 }
 
-// RenderPath substitutes path placeholders with their values.
+// RenderPath substitutes path placeholders with their URL-path-escaped
+// values. A placeholder with no value, or with a value that is not safe as a
+// path segment (see instantiatePath), stays in place.
 func RenderPath(path string, params map[string]string) string {
-	result := path
-	for key, value := range params {
-		result = strings.ReplaceAll(result, "{"+key+"}", value)
-	}
+	result, _ := instantiatePath(path, params)
 	return result
 }
 

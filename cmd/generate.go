@@ -29,7 +29,7 @@ type GenerateCmd struct {
 	WithPasswordPolicies    int    `help:"Number of password policies to generate" default:"1"`
 	WithSecurityDefenses    int    `help:"Generate security defenses configuration" default:"1"`
 	Summary                 bool   `help:"Generate summary" default:"false"`
-	Overwrite               bool   `help:"Overwrite existing files" default:"false"`
+	Overwrite               bool   `help:"Overwrite existing files" default:"false" env:"-"`
 }
 
 // Validate validates the command options

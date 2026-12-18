@@ -99,7 +99,7 @@ func TestNewRelationshipOperation(t *testing.T) {
 	assert.False(t, relationship.Delete)
 }
 
-func TestLoadPathsSkipsInvalid(t *testing.T) {
+func TestLoadPathsFailsOnUnparsableManifest(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	validPath := filepath.Join(tmpDir, "realm.json")
@@ -112,13 +112,39 @@ func TestLoadPathsSkipsInvalid(t *testing.T) {
 	err = os.WriteFile(invalidPath, []byte(`{"$schema":"http://example.com"}`), 0o644)
 	require.NoError(t, err)
 
-	loaded, err := manifest.LoadPaths([]string{tmpDir})
-	require.NoError(t, err)
-	require.Len(t, loaded.Resources, 1)
-	require.Empty(t, loaded.Relationships)
-	require.Len(t, loaded.Skipped, 1)
-	assert.Equal(t, invalidPath, loaded.Skipped[0].Path)
-	assert.Contains(t, loaded.Skipped[0].Reason, "unsupported manifest format")
+	_, err = manifest.LoadPaths([]string{tmpDir})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), invalidPath)
+	assert.Contains(t, err.Error(), "unsupported manifest format")
+}
+
+func TestLoadPathsRejectsMultiDocumentYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "realms.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("type: realm\nrealm: one\ndata:\n  realm: one\n---\ntype: realm\nrealm: two\ndata:\n  realm: two\n"), 0o644))
+
+	_, err := manifest.LoadPaths([]string{path})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), path)
+	assert.Contains(t, err.Error(), "multi-document YAML is not supported")
+}
+
+func TestLoadPathsUnsupportedExtension(t *testing.T) {
+	tmpDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "realm.json"), []byte(`[{"type":"realm","realm":"demo","data":{"realm":"demo"}}]`), 0o644))
+	tomlPath := filepath.Join(tmpDir, "realm.toml")
+	require.NoError(t, os.WriteFile(tomlPath, []byte("type = \"realm\"\n"), 0o644))
+
+	t.Run("named file is an error", func(t *testing.T) {
+		_, err := manifest.LoadPaths([]string{tomlPath})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), tomlPath)
+	})
+
+	t.Run("inside a walked directory is ignored", func(t *testing.T) {
+		loaded, err := manifest.LoadPaths([]string{tmpDir})
+		require.NoError(t, err)
+		assert.Len(t, loaded.Resources, 1)
+	})
 }
 
 func TestNormalizeRoundTripResources(t *testing.T) {

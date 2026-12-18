@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -16,7 +17,7 @@ type FetchCmd struct {
 	Long               bool     `short:"l" help:"Show detailed information about objects" default:"false"`
 	Format             string   `short:"f" default:"table" enum:"table,json,yaml,toml" help:"Output format"`
 	Output             string   `short:"o" help:"Output file or directory for fetched resources (ends with / for directory)"`
-	Force              bool     `help:"Force overwrite of output file if it exists" default:"false"`
+	Force              bool     `help:"Force overwrite of output file if it exists" default:"false" env:"-"`
 	ExcludeFields      []string `short:"e" help:"Comma-separated list of fields to exclude from output" default:"containerId"`
 	Realm              string   `short:"r" help:"Realm to scope the resource fetch to. If not provided, all realms will be used."`
 	Resources          string   `arg:"" optional:"" help:"Comma-separated resource types to fetch (default: realm,user,client,group,role)" default:"realm,user,client,group,role"`
@@ -32,17 +33,13 @@ type FetchCmd struct {
 
 func (c *FetchCmd) Run(ctx *kong.Context, cli *CLI) error {
 	log.Logger.Info().Str("pkg", PKG_CMD).Msg("Fetch resources")
-	log.Logger.Debug().Str("pkg", PKG_CMD).Msgf("Fetch command options: %+v; context: %+v", cli, ctx.Args)
 
 	specClient, err := cli.adminClient()
 	if err != nil {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
-
-	report, err := specClient.Fetch(commandCtx, manifest.FetchQuery{
+	report, err := specClient.Fetch(context.Background(), manifest.FetchQuery{
 		Realm:                c.Realm,
 		Resources:            c.Resources,
 		Filter:               c.Filter,
@@ -71,9 +68,6 @@ func (c *FetchCmd) Run(ctx *kong.Context, cli *CLI) error {
 			}
 			realFailures = append(realFailures, f.String())
 		}
-		if len(realFailures) > 0 {
-			log.Logger.Warn().Str("pkg", PKG_CMD).Msgf("Resources failed: %s", strings.Join(realFailures, ", "))
-		}
 		if len(notFound) > 0 {
 			keys := make([]string, 0, len(notFound))
 			for k := range notFound {
@@ -85,6 +79,9 @@ func (c *FetchCmd) Run(ctx *kong.Context, cli *CLI) error {
 				parts = append(parts, fmt.Sprintf("%s (%d)", k, notFound[k]))
 			}
 			log.Logger.Info().Str("pkg", PKG_CMD).Msgf("Optional resources not found: %s", strings.Join(parts, ", "))
+		}
+		if len(realFailures) > 0 {
+			return fmt.Errorf("fetch failed for %d resources: %s", len(realFailures), strings.Join(realFailures, ", "))
 		}
 	}
 	return nil
@@ -145,15 +142,4 @@ func fetchOutputPayload(resources []manifest.Resource, relationships []manifest.
 	default:
 		return map[string]interface{}{"resources": resources, "relationships": relationships}
 	}
-}
-
-func filterResources(resources []manifest.Resource, filter string) []manifest.Resource {
-	needle := strings.ToLower(strings.TrimSpace(filter))
-	out := make([]manifest.Resource, 0, len(resources))
-	for _, r := range resources {
-		if strings.ToLower(r.Name()) == needle || strings.ToLower(r.Identifier()) == needle {
-			out = append(out, r)
-		}
-	}
-	return out
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"os"
 
 	"github.com/alecthomas/kong"
@@ -58,8 +59,7 @@ func (c *GraphResolveCmd) Run(_ *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
+	commandCtx := context.Background()
 
 	node, err := client.Resolve(commandCtx, graphRef(c.Type, c.Name, c.Realm, c.ID))
 	if err != nil {
@@ -86,8 +86,7 @@ func (c *GraphNeighborsCmd) Run(_ *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	commandCtx, cancel := cli.CreateContextWithTimeout()
-	defer cancel()
+	commandCtx := context.Background()
 
 	node, err := client.Resolve(commandCtx, graphRef(c.Type, c.Name, c.Realm, ""))
 	if err != nil {

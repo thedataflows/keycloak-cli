@@ -369,7 +369,12 @@ func lookupIdentity(identities map[string]ResourceIdentity, typeName string) (Re
 	if identity, ok := identities[typeName]; ok {
 		return identity, true
 	}
-	identity, ok := identities[singularOf(typeName)]
+	singular := singularOf(typeName)
+	if identity, ok := identities[singular]; ok {
+		return identity, true
+	}
+	// Catalog types carry no hyphen: "client-scopes" is "clientscope".
+	identity, ok := identities[strings.ReplaceAll(singular, "-", "")]
 	return identity, ok
 }
 

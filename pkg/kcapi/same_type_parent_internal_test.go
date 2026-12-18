@@ -64,6 +64,12 @@ func TestSameTypeParentNestingsAreRecorded(t *testing.T) {
 		// {client-uuid} is the client's own id and clientUuid is not a
 		// ClientRepresentation field, so stripping-if-present is harmless.
 		{"client", "/admin/realms/{realm}/clients/{client-uuid}/registration-access-token"}: {},
+		// Certificate sub-actions. {attr} maps to certificate since "certificates"
+		// is made singular correctly. attr is not a CertificateRepresentation
+		// field, so stripping-if-present is harmless.
+		{"certificate", "/admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/generate"}:           {},
+		{"certificate", "/admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/upload"}:             {},
+		{"certificate", "/admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/upload-certificate"}: {},
 	}
 	assert.Equal(t, expected, found)
 }

@@ -43,7 +43,6 @@ func (s *Service) PasswordToken(ctx context.Context, baseURL, realm, username, p
 	if err != nil {
 		return oauth2.Token{}, fmt.Errorf("password credentials token: %w", err)
 	}
-	log.Logger.Debug().Str("pkg", pkgAuth).Msgf("Token endpoint response: %+v", *token)
 
 	if token.AccessToken == "" {
 		return oauth2.Token{}, fmt.Errorf("no access token returned")
@@ -102,7 +101,6 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, baseURL, realm, cl
 		return oauth2.Token{}, fmt.Errorf("no access token returned")
 	}
 
-	log.Logger.Debug().Str("pkg", pkgAuth).Msgf("Client credentials token response: %+v", token)
 	return token, nil
 }
 
@@ -152,7 +150,7 @@ func (s *Service) AccessToken(ctx context.Context, baseURL, accessToken, refresh
 func (s *Service) refreshAccessToken(ctx context.Context, baseURL, refreshToken string) (string, error) {
 	config := &oauth2.Config{
 		ClientID: "admin-cli",
-		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, "master")},
+		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, adminRealm())},
 		Scopes:   []string{"openid", "offline_access"},
 	}
 
@@ -242,6 +240,9 @@ func TokenValid(token string) error {
 	expiresAt, err := parsedToken.Claims.GetExpirationTime()
 	if err != nil {
 		return fmt.Errorf("get expiration: %w", err)
+	}
+	if expiresAt == nil {
+		return errors.New("token has no exp claim")
 	}
 	if expiresAt.Before(time.Now()) {
 		return errors.New("token expired")

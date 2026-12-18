@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/pkg/auth"
@@ -342,4 +345,77 @@ func TestServiceAccessTokenUsesBootstrapAdminEnvFallback(t *testing.T) {
 	token, err := auth.New().AccessToken(context.Background(), server.URL, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, fresh, token)
+}
+
+// The .env file holds tokens: only the owner may read it, also when the file
+// was there before with a wider mode.
+func TestServiceSetEnvTokenRestrictsFileMode(t *testing.T) {
+	setEnv(t, "TEST_AUTH_TOKEN", "")
+	newFile := filepath.Join(t.TempDir(), ".env")
+	require.NoError(t, auth.New().SetEnvToken("TEST_AUTH_TOKEN", "value", newFile))
+
+	existing := filepath.Join(t.TempDir(), ".env")
+	require.NoError(t, os.WriteFile(existing, []byte("OTHER=1\n"), 0o644))
+	require.NoError(t, auth.New().SetEnvToken("TEST_AUTH_TOKEN", "value", existing))
+
+	for _, path := range []string{newFile, existing} {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+}
+
+// A value is written as it is: "$1" is not a regexp group reference.
+func TestServiceSetEnvTokenReplacesValueLiterally(t *testing.T) {
+	setEnv(t, "TEST_AUTH_TOKEN", "")
+	envFile := filepath.Join(t.TempDir(), ".env")
+	require.NoError(t, os.WriteFile(envFile, []byte("TEST_AUTH_TOKEN=old\n"), 0o600))
+
+	require.NoError(t, auth.New().SetEnvToken("TEST_AUTH_TOKEN", "a$1b", envFile))
+
+	content, err := os.ReadFile(envFile)
+	require.NoError(t, err)
+	assert.Equal(t, "TEST_AUTH_TOKEN=a$1b\n", string(content))
+}
+
+func TestServiceTokenRequestsDoNotLogTokens(t *testing.T) {
+	var logged bytes.Buffer
+	previous := log.Logger
+	log.Logger = zerolog.New(&logged)
+	t.Cleanup(func() { log.Logger = previous })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONToken(t, w, tokenResponse("secret-access", "secret-refresh"), http.StatusOK)
+	}))
+	defer server.Close()
+
+	_, err := auth.New().PasswordToken(context.Background(), server.URL, "master", "admin", "admin")
+	require.NoError(t, err)
+	_, err = auth.New().ClientCredentialsToken(context.Background(), server.URL, "master", "client", "client-secret")
+	require.NoError(t, err)
+
+	assert.NotContains(t, logged.String(), "secret-")
+}
+
+// A JWT without an exp claim is not valid, and the refresh request goes to
+// the configured admin realm.
+func TestServiceAccessTokenWithoutExpRefreshesInAdminRealm(t *testing.T) {
+	chdirTemp(t)
+	resetTokenEnv(t)
+	setEnv(t, "KEYCLOAK_REALM", "ops-realm")
+
+	noExp, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.RegisteredClaims{}).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	require.NoError(t, err)
+	fresh := makeTestJWT(t, time.Now().Add(time.Hour))
+	var gotPaths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.FormValue("grant_type")+" "+r.URL.Path)
+		writeJSONToken(t, w, tokenResponse(fresh, "rotated-refresh"), http.StatusOK)
+	}))
+	defer server.Close()
+
+	token, err := auth.New().AccessToken(context.Background(), server.URL, noExp, "stale-refresh")
+	require.NoError(t, err)
+	assert.Equal(t, fresh, token)
+	assert.Equal(t, []string{"refresh_token /realms/ops-realm/protocol/openid-connect/token"}, gotPaths)
 }

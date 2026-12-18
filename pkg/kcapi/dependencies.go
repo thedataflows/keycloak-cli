@@ -123,7 +123,6 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 		}
 	}
 
-	relationshipPaths := relationshipReadPaths()
 	collectionPaths := s.collectionGetPaths()
 	graph := make(map[string][]DownwardChild)
 
@@ -133,8 +132,7 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 			if !isCollectionEndpoint(path) {
 				continue
 			}
-			normalized := normalizeReadPath(path)
-			if _, isRelationship := relationshipPaths[normalized]; isRelationship {
+			if _, isRelationship := DefaultRegistry().ByPath(path); isRelationship {
 				continue
 			}
 
@@ -348,17 +346,6 @@ func parentTypeForPath(path string, placeholderMap map[string]string) string {
 	return "realm"
 }
 
-// relationshipReadPaths returns the normalized read paths of all registered
-// relationship kinds. These are used to keep relationship/mapping endpoints out
-// of the structural downward graph.
-func relationshipReadPaths() map[string]struct{} {
-	paths := make(map[string]struct{})
-	for _, kind := range DefaultRegistry().Kinds() {
-		paths[normalizeReadPath(kind.ReadPath)] = struct{}{}
-	}
-	return paths
-}
-
 // InvertDependencyGraph returns a new graph where each edge A -> B is reversed
 // to B -> A. The input graph is interpreted as "child depends on parent".
 func InvertDependencyGraph(graph map[string][]string) map[string][]string {
@@ -535,6 +522,13 @@ func (s *Spec) DiscoverRelationshipPatterns() ([]RelationshipOperationPattern, e
 	seen := make(map[string]struct{})
 	var patterns []RelationshipOperationPattern
 
+	// specTemplates finds the spec path of a write operation by its literal segments.
+	specTemplates := make(map[string]string)
+	s.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
+		template := normalizeRelationshipPath(path)
+		specTemplates[method+" "+wildcardPath(template)] = template
+	})
+
 	s.ForEachOperation(func(path, method string, operation *v3.Operation, item *v3.PathItem) {
 		if method != http.MethodGet {
 			return
@@ -551,6 +545,10 @@ func (s *Spec) DiscoverRelationshipPatterns() ([]RelationshipOperationPattern, e
 			return
 		}
 		pattern.PathParams = extractPathParams(path)
+		// The write template takes the parameter names of the loaded spec.
+		if template, ok := specTemplates[pattern.RelationshipMethod+" "+wildcardPath(pattern.RelationshipTemplate)]; ok {
+			pattern.RelationshipTemplate = template
+		}
 
 		key := pattern.Kind + ":" + pattern.Path
 		if _, exists := seen[key]; exists {

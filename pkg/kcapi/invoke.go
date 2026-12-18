@@ -15,7 +15,8 @@ import (
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
 
-// maxInvokeResponseBytes caps how much of a response body Invoke reads.
+// maxInvokeResponseBytes is the largest response body Invoke accepts; a
+// longer body is an error.
 const maxInvokeResponseBytes = 10 << 20
 
 // P carries an Invoke call's parameters: path placeholders plus query params.
@@ -88,12 +89,15 @@ func (c *Client) Invoke(ctx context.Context, call Call) (json.RawMessage, error)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInvokeResponseBytes))
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInvokeResponseBytes+1))
 	if resp.StatusCode >= http.StatusBadRequest {
 		return nil, classifyError(newHTTPError(resp.StatusCode, raw), 0, callLabel(call))
 	}
 	if readErr != nil {
 		return nil, &Error{Kind: KindNetwork, Op: callLabel(call), Err: readErr}
+	}
+	if len(raw) > maxInvokeResponseBytes {
+		return nil, &Error{Kind: KindNetwork, Op: callLabel(call), Err: fmt.Errorf("response body exceeds %d bytes", maxInvokeResponseBytes)}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil // 204-style empty bodies are a valid result
