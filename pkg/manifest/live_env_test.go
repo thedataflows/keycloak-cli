@@ -219,9 +219,10 @@ func (e *liveEnv) throwawayRealm(t *testing.T) string {
 
 // liveRealmName returns a new throwaway realm name: the prefix, the unix
 // second and a random part, so that two runs at the same time do not share a
-// realm.
+// realm. The name is in lower case: Keycloak makes names in lower case from
+// it (the default role), and a test renames a realm in an export as text.
 func liveRealmName(now time.Time) string {
-	return fmt.Sprintf("%s%d-%s", liveRealmPrefix, now.Unix(), rand.Text()[:8])
+	return fmt.Sprintf("%s%d-%s", liveRealmPrefix, now.Unix(), strings.ToLower(rand.Text()[:8]))
 }
 
 // liveRealmIsStale is true for a throwaway realm whose name has a time that

@@ -86,7 +86,7 @@ const fakeSecretMask = "**********"
 
 // fakeNaturalKeys gives the field that addresses an item in the path, for the
 // collections where Keycloak does not use the id (key: last path segment).
-var fakeNaturalKeys = map[string]string{"realms": "realm", "roles": "name", "instances": "alias", "flows": "alias"}
+var fakeNaturalKeys = map[string]string{"realms": "realm", "roles": "name", "instances": "alias"}
 
 // fakeUniqueNames gives the field that Keycloak keeps unique in a collection.
 var fakeUniqueNames = map[string]string{

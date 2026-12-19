@@ -30,7 +30,7 @@ func (c *Client) Edges() []Edge {
 	spec, _ := c.snapshot() // capture the pair once: in-flight calls keep it across Reload
 	edges := inferEdges(spec)
 	for i := range edges {
-		if name, ok := displayOverride(edges[i].Parent, edges[i].Child); ok {
+		if name, ok := displayOverride(spec.k().registry, edges[i].Parent, edges[i].Child); ok {
 			edges[i].Display = name
 		}
 	}

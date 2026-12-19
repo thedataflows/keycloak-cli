@@ -14,6 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// currentSpec is a spec with no knowledge of its own: its methods read the
+// knowledge of the last load, as the package variables give it.
+var currentSpec = &Spec{}
+
 func bundledSpec(t *testing.T) *Spec {
 	t.Helper()
 	spec, err := NewSpecFromBytes(realSpecBytes(t))
@@ -145,14 +149,14 @@ func TestCloneResource_KeepsListOrder(t *testing.T) {
 		"alias":                    "browser",
 		"authenticationExecutions": []interface{}{item("z"), item("a"), item("m")},
 	}}
-	assert.Equal(t, []interface{}{item("z"), item("a"), item("m")}, CloneResource(resource, nil).Data["authenticationExecutions"])
+	assert.Equal(t, []interface{}{item("z"), item("a"), item("m")}, currentSpec.CloneResource(resource, nil).Data["authenticationExecutions"])
 }
 
 // restoreBuiltIns puts the process-wide built-in tables back after a test.
 func restoreBuiltIns(t *testing.T) {
 	t.Helper()
-	names, doNotCreate, hook := cloneStringSliceMap(defaultBuiltInResourceNames), cloneStringSliceMap(defaultDoNotCreateNames), IsBuiltInResource
+	names, doNotCreate, installed := cloneStringSliceMap(defaultBuiltInResourceNames), cloneStringSliceMap(defaultDoNotCreateNames), builtInsInstalled
 	t.Cleanup(func() {
-		defaultBuiltInResourceNames, defaultDoNotCreateNames, IsBuiltInResource = names, doNotCreate, hook
+		defaultBuiltInResourceNames, defaultDoNotCreateNames, builtInsInstalled = names, doNotCreate, installed
 	})
 }

@@ -87,7 +87,7 @@ overrides:
 
 	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(dir, "missing.spec.json")))
 
-	stripped := StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
+	stripped := currentSpec.StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
 		"username":    "alice",
 		"wiredField":  "x",
 		"wiredSecret": "y",
@@ -99,7 +99,7 @@ overrides:
 func TestInstallDefaultFieldOverridesWiresDefaultsWhenFileMissing(t *testing.T) {
 	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(t.TempDir(), "missing.spec.json")))
 
-	stripped := StripVolatileFields(Resource{Type: "identityprovider", Data: map[string]interface{}{
+	stripped := currentSpec.StripVolatileFields(Resource{Type: "identityprovider", Data: map[string]interface{}{
 		"alias": "idp-1",
 		"types": []string{"USER_AUTHENTICATION"},
 		"config": map[string]interface{}{

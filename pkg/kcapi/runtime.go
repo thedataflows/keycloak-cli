@@ -45,6 +45,8 @@ type requestEditor func(ctx context.Context, req *http.Request) error
 // installOverrides installs the registry for the spec of specPath, with the
 // override files of the directory of the spec.
 func installOverrides(specPath string, spec *Spec) error {
+	installMu.Lock()
+	defer installMu.Unlock()
 	if err := InstallDefaultRegistry(specPath, spec); err != nil {
 		return fmt.Errorf("load relationship overrides: %w", err)
 	}
@@ -54,6 +56,8 @@ func installOverrides(specPath string, spec *Spec) error {
 	if err := InstallDefaultBuiltInResources(specPath); err != nil {
 		return fmt.Errorf("load built-in resources: %w", err)
 	}
+	spec.knowledge = currentKnowledge().ownCopy()
+	publish(func() { lastSpec = spec })
 	return nil
 }
 

@@ -409,9 +409,10 @@ type PathParent struct {
 	// MappingsPath is a GET path in front of the placeholder, under the earlier
 	// parents, whose answer names the parents that have data at this path
 	// (/clients/{client-uuid}/scope-mappings for the second client of
-	// /clients/{client-uuid}/scope-mappings/clients/{client}). It is set only
-	// for a placeholder that has the type of an earlier one, where a request
-	// for each pair of parents is not practical. "" when the spec has no such path.
+	// /clients/{client-uuid}/scope-mappings/clients/{client}). It is set for
+	// each later placeholder, of the same type as an earlier one or of an other
+	// type, because a request for each pair of parents is not practical. ""
+	// when the spec has no such path.
 	MappingsPath string
 	// ByID is true when the path addresses the parent by its id, not by the
 	// identifier of its type: the placeholder is not an item of a collection

@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
@@ -450,11 +449,8 @@ func TestCompareRoundTrip(t *testing.T) {
 }
 
 func TestCompareRoundTripIgnoresBuiltInResources(t *testing.T) {
-	orig := kcapi.IsBuiltInResource
-	kcapi.IsBuiltInResource = func(r manifest.Resource) bool {
-		return r.Type == "client" && r.Data["clientId"] == "account"
-	}
-	t.Cleanup(func() { kcapi.IsBuiltInResource = orig })
+	// The built-in table of the bundled spec has the client "account".
+	newServiceForTest(t, "http://unused.invalid")
 
 	expected := []manifest.Resource{{
 		Type:  "client",

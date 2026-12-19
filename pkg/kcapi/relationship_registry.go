@@ -190,7 +190,7 @@ func newDefaultRegistry() *Registry {
 // CLI. It is safe for read-only use; callers that need overrides should build a
 // registry with NewRegistry and merge overrides on top.
 func DefaultRegistry() *Registry {
-	return defaultRelationshipRegistry
+	return currentKnowledge().registry
 }
 
 // InstallDefaultRegistry builds the registry from the default rules, merges
@@ -220,10 +220,10 @@ func InstallDefaultRegistry(specPath string, spec *Spec) error {
 		registry.edgeNames[edge] = name
 	}
 
-	defaultRelationshipRegistry = registry
 	registry.pathPrefix = spec.RealmCollectionPath() + "/"
 	registry.rootType = spec.RootType()
-	RelationshipParamTypes = registry.specParamTypes(spec)
+	paramTypes := registry.specParamTypes(spec)
+	publish(func() { defaultRelationshipRegistry, relationshipParamTypes = registry, paramTypes })
 	return nil
 }
 
@@ -276,13 +276,9 @@ func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
 	}
 }
 
-// RelationshipParamTypes resolves the resource types for path parameters of a
-// relationship kind. Before an install it gives the parameter types of the
-// registry kinds, under the labels of the kinds; InstallDefaultRegistry
-// replaces it with the types under the parameter names of the spec.
-var RelationshipParamTypes = func(kind string) map[string]string {
-	return DefaultRegistry().ParamTypes(kind)
-}
+// relationshipParamTypes gives the parameter types under the parameter names
+// of the spec of the last install. It is nil before an install.
+var relationshipParamTypes func(kind string) map[string]string
 
 // displayOverrides carries the registry's curated relationship names onto the
 // structural edges inferred by Edges(), keyed "parent->child" in the plural
@@ -307,8 +303,8 @@ var displayOverrides = map[string]string{
 
 // displayOverride returns the curated display name for an edge pair, if the
 // registry curates one.
-func displayOverride(parent, child string) (string, bool) {
-	name := DefaultRegistry().edgeNames[parent+"->"+child]
+func displayOverride(registry *Registry, parent, child string) (string, bool) {
+	name := registry.edgeNames[parent+"->"+child]
 	return name, name != ""
 }
 

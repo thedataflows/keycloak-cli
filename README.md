@@ -13,7 +13,7 @@ The tool loads manifest files (JSON or YAML), validates them against the Keycloa
 5. **Relationship extraction** — The CLI can fetch and export relationships (user-group memberships, role composites, client scopes, etc.) by walking the live API state.
 6. **Round-trip comparison** — The `compare` command canonicalizes both local manifests and fetched state (stripping server-managed fields) and performs subset-based comparison.
 
-Not all knowledge comes from the spec. The relationship kinds, the identity field hints and the built-in names are a table of Keycloak knowledge in the code. The CLI matches this table against the spec, and you can change it with the override files (`relationship-overrides.yaml`, `field-overrides.yaml`).
+Not all knowledge comes from the spec. The relationship kinds, the field rules, the identity field hints and the built-in names are a table of Keycloak knowledge in the code. The CLI matches this table against the spec, and you can change it with the override files (`relationship-overrides.yaml`, `field-overrides.yaml`, `built-in-resources.yaml`).
 
 ## Features
 
@@ -123,6 +123,18 @@ A nested resource type has parent placeholders in its collection path (for examp
 - If no parent matches the value, the fetch reports a failure.
 - A type that the spec cannot list is reported as a failure.
 
+Relationships (`--relationships`):
+
+- `fetch` returns only the relationships of the fetched objects. A fetch of a subset of the types does not return all relationships of the realm.
+- `fetch realm --relationships` returns the relationships of the realm (for example the default groups). It does not return the role mappings of users or groups.
+- When a relationship has a parent of a different type that was not fetched, `fetch` reads that parent from the server.
+
+Canonical export (`--canonicalize`):
+
+- The export keeps the order of each list. It sorts only the lists of the fields that have the `unordered` field rule.
+- A field that holds the id of a different object is written as the name of that object. `upload` changes the name to the id of its server.
+- This is also true for an object that is not in the export. Examples: `federationLink` of a user, and the values of `authenticationFlowBindingOverrides` of a client.
+
 `fetch` writes the output first. Then it exits non-zero if a failure occurred that is not "not found". Relationship fetch errors are included in the fetch failures.
 
 ### `upload`
@@ -175,12 +187,12 @@ Each result has an action:
 | Action          | Meaning |
 | --------------- | ------- |
 | `created`       | The object was not on the server. `upload` created it. |
-| `updated`       | The object was on the server with different values. `upload` sent an update. |
+| `updated`       | The object was on the server with different values. `upload` sent an update. The result has a `warning` when the update sent a write-only value. |
 | `unchanged`     | The server has all values of the manifest. `upload` sent no write request. |
 | `applied`       | `upload` added the relationship. |
 | `warning`       | A note, not an object. `upload` continued, but it could not resolve a reference or it did not send a field. The text is in the `warning` field. |
 | `skipped`       | `upload` sent no request for the object. Examples: a read-only type, a built-in object in a delete run. |
-| `failed`        | The request or the lookup failed. The text is in the `error` field. |
+| `failed`        | The request or the lookup failed. The text is in the `error` field. Example: an organization on a realm that has organizations off is `failed` with the text of the server. |
 | `deleted`       | `upload` deleted the object or the relationship. |
 | `not-found`     | The object to delete is not on the server. |
 | `not-supported` | The spec has no DELETE operation for the type. |
@@ -191,7 +203,10 @@ Each result has an action:
 - An object that the manifest does not list stays on the server. Only `--delete` or `delete: true` deletes an object.
 - A field that the manifest does not have keeps its server value.
 - A list is compared in its order. The fields that Keycloak keeps as a set (for example `redirectUris` of a client) are compared in any order. The `unordered` field rules give these fields (see [Override files](#override-files)).
-- A manifest that holds write-only values (`credentials`, `config.clientSecret`) gives `updated` on each apply. The server does not return these values, so `upload` cannot compare them. This is a rule, not a defect.
+- A value that the manifest has and the server does not have is always sent.
+- A value that only the server has in a nested object is not a difference when it is `false`, `0`, `""`, `"false"` or `"0"`.
+- A map field with the `merged` field rule (`attributes` of a realm) is merged by the server. A key that only the server has is not a difference. If you remove a key from the manifest, `upload` does not remove the key on the server.
+- A manifest that holds write-only values (`credentials`, `config.clientSecret`) gives `updated` with a warning on each apply. The server does not return these values, so `upload` cannot compare them. This is a rule, not a defect.
 
 Delete run (`--delete`):
 
@@ -490,6 +505,8 @@ Resource types are discovered dynamically from the OpenAPI spec. The CLI does no
 
 Additional types—such as `resource`, `scope`, `policy`, `credential`, `event`, and any new types introduced in a future spec—are supported automatically through dynamic operation mapping.
 
+A path with no schema and no GET operation is an action (for example logout or copy), not a resource type. The bundled spec has 35 such paths. A manifest cannot name them (examples: `session`, `node`, `partialimport`). Use `invoke` to reach them.
+
 The identity field hints and the built-in names are a table in the code that the CLI matches against the spec. `removeVolatile` in a `field-overrides.yaml` file next to the spec sets the server-managed fields to strip. The CLI strips these fields at every depth of the resource data, but not in the `attributes` and `config` maps.
 
 The identifier of a `group` and of an `organization` is its `id`. The `{org-id}` path value is the organization id, not the alias.
@@ -530,15 +547,18 @@ The CLI matches a relationship kind against the spec paths on the literal path s
 
 ## Override files
 
-The CLI reads two optional YAML files from the directory that contains the spec. They change the table of Keycloak knowledge that the spec does not model. Each start of the CLI begins from the built-in values and then applies the files.
+The CLI reads three optional YAML files from the directory that contains the spec. They change the table of Keycloak knowledge that the spec does not model. Each load of a spec begins from the built-in values and then applies the files.
+
+The library reads the same files. `kcapi.New` with `SpecSource.Path` and `Client.Reload` read the override files of the spec directory. A spec that is loaded from bytes or from a URL has no override directory.
 
 ### `relationship-overrides.yaml`
 
 | Key           | Content |
 | ------------- | ------- |
-| `overrides`   | List of relationship kinds to add, change or disable. Fields: `name`, `resourceA`, `resourceB`, `direction`, `readPath`, `writeTemplate`, `writeMethod`, `deleteTemplate`, `deleteMethod`, `itemParamName`, `payloadField`, `bulkPayload`, `paramTypes`, `disabled`. `name` is necessary. `readPath` and `writeTemplate` are necessary unless `disabled` is `true`. |
-| `fieldRules`  | List of field rules to add, change or disable. Fields: `role`, `type`, `field`, `target`, `byId`, `when`, `nameField`, `path`, `disabled`. |
+| `overrides`   | List of relationship kinds to add, change or disable. Fields: `name`, `resourceA`, `resourceB`, `direction`, `readPath`, `writeTemplate`, `writeMethod`, `deleteTemplate`, `deleteMethod`, `itemParamName`, `itemParamAliases`, `payloadField`, `bulkPayload`, `paramTypes`, `disabled`. `name` is necessary. `readPath` and `writeTemplate` are necessary unless `disabled` is `true`. |
+| `fieldRules`  | List of field rules to add, change or disable. Fields: `role`, `type`, `field`, `key`, `target`, `byId`, `mapValues`, `when`, `nameField`, `path`, `disabled`. |
 | `queryParams` | Map from a role to the name of the query parameter that has this role. An empty name disables the rule. |
+| `edgeNames`   | Map from a structural edge, written as `parent->child` (for example `users->groups`), to the name of the edge in `graph edges`. |
 
 A field rule is in use only when the spec agrees with it: the schema of `type` has `field` and `when`, and the spec has the type `target` and the path `path`.
 
@@ -546,13 +566,17 @@ Roles of a field rule:
 
 | Role             | Meaning |
 | ---------------- | ------- |
-| `reference`      | `field` of `type` holds the name of an object of type `target`, or its id when `byId` is `true`. |
+| `reference`      | `field` of `type` holds the name of an object of type `target`, or its id when `byId` is `true`. With `mapValues: true`, `field` is a map and each value of the map is the reference. |
 | `deferred`       | `field` of `type` names an object of type `target` that does not exist when the `type` object is created. The field is sent later. |
 | `owned-parent`   | An object of `type` that has `when` set to `true` owns one object of type `target`. The collection of `target` does not list it. A GET on `path` reads it. |
 | `owner`          | An object of `type` that has `when` set to `true` is owned by an object of type `target`. `field` holds the id of the owner. A manifest writes the name of the owner in `nameField`. |
 | `parent-address` | `path` and the paths below it address the parent of type `type` by its `field`. |
 | `id-alias`       | `type` writes its id in `field`. |
-| `unordered`      | `field` of `type` is a set. Keycloak does not keep the order of its items, so the order is not a difference in an apply. |
+| `unordered`      | `field` of `type` is a set. Keycloak does not keep the order of its items, so the order is not a difference in an apply. The export sorts these lists. |
+| `merged`         | `field` of `type` is a map that the server merges with its own keys. A key that only the server has is not a difference. |
+| `not-portable`   | The value under `key` in the map `field` of `type` is correct only in the realm that it came from. An apply does not send it. |
+| `full-representation` | The list of `type` leaves out data in its brief form. A fetch always asks for the full form. |
+| `omit-on-create` | The server gives `field` of `type`. A create request does not send it. |
 
 Roles of `queryParams`, with the default names: `page-offset` (`first`), `page-size` (`max`), `search` (`search`), `exact-match` (`exact`), `full-representation` (`briefRepresentation`). An operation gets a parameter only when the spec declares it for that operation.
 
@@ -564,8 +588,16 @@ fieldRules:
   - role: unordered
     type: client
     field: redirectUris
+  - role: reference
+    type: client
+    field: authenticationFlowBindingOverrides
+    target: authenticationflow
+    byId: true
+    mapValues: true
 queryParams:
   page-size: max
+edgeNames:
+  users->groups: user-group-membership
 ```
 
 ### `field-overrides.yaml`
@@ -574,6 +606,7 @@ queryParams:
 | ----------- | ------- |
 | `overrides` | List of entries, one for each resource type. Fields: `type` (necessary), `addVolatile`, `removeVolatile`, `addWriteOnly`, `removeWriteOnly`, `identifiers`, `display`. |
 | `sortKeys`  | List of field names. It replaces the fields that give the order of a list of objects in a comparison. |
+| `nameFields` | List of field names. It replaces the fields that can name an object. The default is `name`, `alias`, `clientId`, `username`, `realm`. |
 
 - `addVolatile` and `removeVolatile` change the server-managed fields that the CLI strips.
 - `addWriteOnly` and `removeWriteOnly` change the write-only fields (fields that the server accepts but does not return).
@@ -587,6 +620,29 @@ overrides:
     display: clientId
     removeVolatile: [access]
 sortKeys: [name, username, clientId, alias]
+nameFields: [name, alias, clientId, username, realm]
+```
+
+### `built-in-resources.yaml`
+
+The file changes the table of the objects that Keycloak makes with each realm. A comparison ignores these objects, and a delete run does not delete them.
+
+| Key         | Content |
+| ----------- | ------- |
+| `resources` | List of entries. Fields: `type`, `names`, `remove`, `doNotCreate`. |
+
+- `names` adds names to the table of the type.
+- `remove` takes names out of the table.
+- `doNotCreate: true` puts the entry in a second table: the objects that the server makes with their parent. `upload` does not create these objects.
+
+```yaml
+resources:
+  - type: client
+    names: [my-platform-client]
+    remove: [broker]
+  - type: resource
+    names: [Default Resource]
+    doNotCreate: true
 ```
 
 ## Manifest format
@@ -766,7 +822,7 @@ Run tests:
 go test ./...
 ```
 
-Run the live conformance tests. They run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped.
+Run the live conformance tests (8 tests with the name `TestLive_*`). They run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped. The Docker integration test in Go is deleted: use this suite to test against a server.
 
 ```bash
 KEYCLOAK_LIVE_BASE_URL=http://localhost:8080 \
@@ -786,7 +842,7 @@ go test -count=1 -run TestLive_ -v -timeout 60m ./pkg/manifest/
 Safety rules of the live tests:
 
 - They write only in throwaway realms with the name `kcapi-conformance-<unix timestamp>`. The HTTP transport of the tests refuses each write request outside such a realm.
-- They delete each throwaway realm when the test ends. A new run also deletes the throwaway realms that a stopped run left.
+- They delete each throwaway realm when the test ends. A new run also deletes the throwaway realms that a stopped run left, when they are older than 2 hours.
 - All live tests together send a maximum of 8 requests per second.
 - The existing realms are read-only. A large realm needs many requests: select the realms with `KEYCLOAK_LIVE_REALMS`.
 

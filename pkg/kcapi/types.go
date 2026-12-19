@@ -38,27 +38,18 @@ func (r *RelationshipOperation) RebuildPath() {
 // the resource has. The fields come from the identity table of the registry
 // (field-overrides.yaml changes them); a type with no entry has "id".
 func (r Resource) Identifier() string {
-	if fields, ok := defaultIdentifierFields[r.Type]; ok {
-		return rawFirstStringField(r.Data, fields)
-	}
-	return rawStringField(r.Data, "id")
+	return currentKnowledge().identifierOf(r)
 }
 
 // Name returns the value of the display field of the type, from the identity
 // table of the registry, or the first name field that the resource has.
 func (r Resource) Name() string {
-	if name := rawStringField(r.Data, defaultDisplayFields[r.Type]); name != "" {
-		return name
-	}
-	return rawFirstStringField(r.Data, nameFields)
+	return currentKnowledge().nameOf(r)
 }
 
 // DisplayName returns the first name field that the resource has, or its id.
 func (r Resource) DisplayName() string {
-	if name := rawFirstStringField(r.Data, nameFields); name != "" {
-		return name
-	}
-	return rawStringField(r.Data, "id")
+	return currentKnowledge().displayNameOf(r)
 }
 
 // rawStringField and rawFirstStringField are the untrimmed string helpers moved

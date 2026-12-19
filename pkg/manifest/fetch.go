@@ -58,6 +58,8 @@ type FetchReport struct {
 	// server gave with it. NormalizeExport writes the name of such an object,
 	// not its id, also when the object is not in Resources.
 	References []Resource
+	// spec is the spec of the service that made the report.
+	spec *kcapi.Spec
 }
 
 // FetchFailure describes a single resource that could not be fetched.
@@ -132,7 +134,7 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 	includeRelationships = includeRelationships || query.IncludeRelationships || query.Depth > 1
 	var results []Resource
 	var failures []FetchFailure
-	realmNames := realmNamesFromResources(realms)
+	realmNames := realmNamesFromResources(s.Spec(), realms)
 	queryParams := buildQueryParams(s.Spec(), query)
 	// One lister for each realm: a run reads each parent collection one time.
 	listers := make(map[string]*parentLister, len(realmNames))
@@ -201,7 +203,7 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 
 	seeds := results
 	if query.Filter != "" {
-		seeds = filterResources(results, query.Filter)
+		seeds = filterResources(s.Spec(), results, query.Filter)
 		results = seeds
 	}
 
@@ -250,7 +252,7 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		}
 	}
 
-	return FetchReport{Resources: results, Relationships: relationships, Failures: failures, RealmIDs: s.referencedRealmIDs(ctx, results), References: references}, nil
+	return FetchReport{Resources: results, Relationships: relationships, Failures: failures, RealmIDs: s.referencedRealmIDs(ctx, results), References: references, spec: s.Spec()}, nil
 }
 
 // referencedRealmIDs returns the ids of the realms that a fetched object can
@@ -317,7 +319,7 @@ func (s *service) FetchChildren(ctx context.Context, parent Resource, childType 
 		fetched  []Resource
 		fetchErr error
 	)
-	if isScopedParent(parent) {
+	if isScopedParent(s.Spec(), parent) {
 		fetched, fetchErr = s.fetchScopedChildren(ctx, childType, path, parent, inherited, params...)
 	} else {
 		fetched, fetchErr = s.fetchNestedResourceCollection(ctx, childType, path, parent.Type, parent, params...)
@@ -325,7 +327,7 @@ func (s *service) FetchChildren(ctx context.Context, parent Resource, childType 
 	if fetchErr != nil {
 		logFetchError(childType+" under "+parent.Type, fetchErr)
 		return FetchReport{
-			Failures: []FetchFailure{fetchFailure(childType, parent.Type+":"+parent.Identifier(), fetchErr)},
+			Failures: []FetchFailure{fetchFailure(childType, parent.Type+":"+s.Spec().IdentifierOf(parent), fetchErr)},
 		}, nil
 	}
 	return FetchReport{Resources: fetched}, nil
@@ -342,10 +344,10 @@ func (s *service) FetchChildren(ctx context.Context, parent Resource, childType 
 // level below the realm, so `fetch realm --depth N` reaches identity providers
 // but not their mappers, clients but not their roles or protocol mappers, and
 // groups but not their subgroups (ISSUE 0009).
-func isScopedParent(parent Resource) bool {
+func isScopedParent(spec *kcapi.Spec, parent Resource) bool {
 	return parent.ParentType != "" &&
 		parent.ParentType != parent.Type &&
-		parent.ParentType != kcapi.DefaultRegistry().RootType()
+		parent.ParentType != spec.RootType()
 }
 
 // fetchScopedChildren fetches a child collection under an org-scoped parent. It
@@ -578,7 +580,7 @@ func (l *parentLister) bindings(ctx context.Context, resource, path string, filt
 			if value == "" {
 				continue
 			}
-			if filter != "" && filter != value && filter != candidate.Identifier() && filter != candidate.Name() {
+			if filter != "" && filter != value && filter != l.s.Spec().IdentifierOf(candidate) && filter != l.s.Spec().NameOf(candidate) {
 				continue
 			}
 			bind(value, candidate)
@@ -623,7 +625,7 @@ func (l *parentLister) named(ctx context.Context, parent kcapi.PathParent, bindi
 	}
 	var kept []Resource
 	for _, candidate := range candidates {
-		for _, name := range []string{l.s.Spec().Resolver().ParentPathValue(parent, candidate), candidate.Identifier(), candidate.Name()} {
+		for _, name := range []string{l.s.Spec().Resolver().ParentPathValue(parent, candidate), l.s.Spec().IdentifierOf(candidate), l.s.Spec().NameOf(candidate)} {
 			if _, ok := names[name]; ok {
 				kept = append(kept, candidate)
 				break
@@ -650,10 +652,10 @@ func (l *parentLister) list(ctx context.Context, parent kcapi.PathParent, bindin
 			// A resource that is scoped to an other parent (a group of an
 			// organization, a role of a client) is not an item of the
 			// top-level collection.
-			if _, dup := seen[r.Identifier()]; dup || isScopedParent(r) {
+			if _, dup := seen[l.s.Spec().IdentifierOf(r)]; dup || isScopedParent(l.s.Spec(), r) {
 				continue
 			}
-			seen[r.Identifier()] = struct{}{}
+			seen[l.s.Spec().IdentifierOf(r)] = struct{}{}
 			parents = append(parents, r)
 		}
 		return parents, nil
@@ -863,21 +865,21 @@ func buildNestedQueryParams(spec *kcapi.Spec, query FetchQuery) []map[string]str
 	return forceFullRepresentation(spec, nil)
 }
 
-func realmNamesFromResources(realms []Resource) []string {
+func realmNamesFromResources(spec *kcapi.Spec, realms []Resource) []string {
 	names := make([]string, 0, len(realms))
 	for _, realm := range realms {
-		if name := realmName(realm); name != "" {
+		if name := realmName(spec, realm); name != "" {
 			names = append(names, name)
 		}
 	}
 	return names
 }
 
-func realmName(realm Resource) string {
+func realmName(spec *kcapi.Spec, realm Resource) string {
 	if name := strings.TrimSpace(realm.Realm); name != "" {
 		return name
 	}
-	if name := strings.TrimSpace(realm.DisplayName()); name != "" {
+	if name := strings.TrimSpace(spec.DisplayNameOf(realm)); name != "" {
 		return name
 	}
 	return ""
@@ -930,7 +932,7 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 	var failures []FetchFailure
 	seen := make(map[string]struct{})
 	for _, r := range seeds {
-		seen[resourceKey(r)] = struct{}{}
+		seen[resourceKey(s.Spec(), r)] = struct{}{}
 	}
 
 	frontier := seeds
@@ -945,7 +947,7 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 			// follows /organizations/{org-id}/groups/{group-id}/children instead of
 			// the realm children path Keycloak rejects for org groups, and keeps the
 			// org scope marker so descent continues past one level (ISSUE 0006).
-			scoped := isScopedParent(parent)
+			scoped := isScopedParent(s.Spec(), parent)
 
 			// collect appends fetched children, deduped. The fetch helpers already
 			// tag Realm and ParentType (parent.Type for the structural case, the org
@@ -954,16 +956,16 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 			// realm children path.
 			collect := func(childType string, fetched []Resource, fetchErr error) {
 				if fetchErr != nil {
-					failures = append(failures, fetchFailure(childType, parent.Type+":"+parent.Identifier(), fetchErr))
+					failures = append(failures, fetchFailure(childType, parent.Type+":"+s.Spec().IdentifierOf(parent), fetchErr))
 					return
 				}
 				for i := range fetched {
-					key := resourceKey(fetched[i])
+					key := resourceKey(s.Spec(), fetched[i])
 					// An item of a relationship view (a member) is a membership
 					// edge, not a unique resource: the same user can be in several
 					// groups. Its key has its parent too (ISSUE 0007).
 					if slices.Contains(views, childType) {
-						key += "|" + parent.Identifier()
+						key += "|" + s.Spec().IdentifierOf(parent)
 					}
 					if _, ok := seen[key]; ok {
 						continue
@@ -1004,7 +1006,7 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 		references, refFailures := s.resolveReferences(ctx, realmNames, append(seeds, append(results, levelResources...)...))
 		failures = append(failures, refFailures...)
 		for _, r := range references {
-			key := resourceKey(r)
+			key := resourceKey(s.Spec(), r)
 			if _, ok := seen[key]; ok {
 				continue
 			}
@@ -1079,15 +1081,15 @@ func indexResourcesByTypeRealm(resources []Resource) map[string]map[string][]Res
 }
 
 // resourceKey is the key of a fetched object for the removal of duplicates.
-func resourceKey(r Resource) string {
-	return strings.Join([]string{r.Type, r.Realm, r.Identifier()}, "|")
+func resourceKey(spec *kcapi.Spec, r Resource) string {
+	return strings.Join([]string{r.Type, r.Realm, spec.IdentifierOf(r)}, "|")
 }
 
-func filterResources(resources []Resource, filter string) []Resource {
+func filterResources(spec *kcapi.Spec, resources []Resource, filter string) []Resource {
 	needle := strings.ToLower(strings.TrimSpace(filter))
 	out := make([]Resource, 0, len(resources))
 	for _, r := range resources {
-		if strings.ToLower(r.Name()) == needle || strings.ToLower(r.Identifier()) == needle {
+		if strings.ToLower(spec.NameOf(r)) == needle || strings.ToLower(spec.IdentifierOf(r)) == needle {
 			out = append(out, r)
 		}
 	}

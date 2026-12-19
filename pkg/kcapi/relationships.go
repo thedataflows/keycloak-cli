@@ -110,7 +110,7 @@ func validateRelationshipOperation(spec *Spec, rel *RelationshipOperation, match
 	rel.Template = selected.template.Template
 	rel.Method = selected.template.Method
 	rel.Delete = strings.EqualFold(selected.template.Method, http.MethodDelete)
-	rel.Kind = inferRelationshipKind(selected.template.Template, selected.template.Method)
+	rel.Kind = inferRelationshipKind(spec.k().registry, selected.template.Template, selected.template.Method)
 	if len(selected.params) > 0 {
 		rel.PathParams = maps.Clone(selected.params)
 	} else {
@@ -361,9 +361,9 @@ func operationSummary(op *v3.Operation) string {
 	return op.Description
 }
 
-func inferRelationshipKind(template, method string) string {
+func inferRelationshipKind(registry *Registry, template, method string) string {
 	template = normalizeRelationshipPath(template)
-	if kind, ok := DefaultRegistry().ByWriteTemplate(template); ok {
+	if kind, ok := registry.ByWriteTemplate(template); ok {
 		return kind.Name
 	}
 	if strings.EqualFold(method, http.MethodDelete) {

@@ -24,7 +24,7 @@ func (s *service) resolveReferences(ctx context.Context, realmNames []string, re
 
 	seen := make(map[string]struct{})
 	for _, r := range resources {
-		seen[resourceKey(r)] = struct{}{}
+		seen[resourceKey(s.Spec(), r)] = struct{}{}
 	}
 
 	idsByType := extractReferencedIDs(resources, seen, s.candidateResourceTypes())
@@ -44,7 +44,7 @@ func (s *service) resolveReferences(ctx context.Context, realmNames []string, re
 			}
 			for i := range fetched {
 				fetched[i].Realm = realm
-				key := resourceKey(fetched[i])
+				key := resourceKey(s.Spec(), fetched[i])
 				if _, ok := seen[key]; ok {
 					continue
 				}
@@ -202,7 +202,7 @@ func (s *service) sameTypeParentValues(resource Resource) []string {
 // orderParentsFirst is the second sort key of an apply: it moves a resource
 // after the resource of the same type and realm that it names as its parent
 // (by id or by name). All other resources keep their order.
-func orderParentsFirst(sorted []Resource, parentValues func(Resource) []string) []Resource {
+func orderParentsFirst(spec *kcapi.Spec, sorted []Resource, parentValues func(Resource) []string) []Resource {
 	ordered := make([]Resource, 0, len(sorted))
 	state := make([]int, len(sorted)) // 0 new, 1 in progress, 2 done
 	var visit func(i int)
@@ -217,7 +217,7 @@ func orderParentsFirst(sorted []Resource, parentValues func(Resource) []string) 
 				if j == i || parent.Type != sorted[i].Type || parent.Realm != sorted[i].Realm {
 					continue
 				}
-				if stringID(parent.Data, "id") == value || parent.Name() == value {
+				if stringID(parent.Data, "id") == value || spec.NameOf(parent) == value {
 					visit(j)
 				}
 			}
@@ -310,7 +310,7 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 		realm := rel.PathParams[realmParam]
 		name := strings.ToUpper(rel.Method) + " " + rel.Path
 		paramType := func(param string) string {
-			if resourceType := kcapi.RelationshipParamTypes(rel.Kind)[param]; resourceType != "" {
+			if resourceType := s.Spec().RelationshipParamTypes(rel.Kind)[param]; resourceType != "" {
 				return resourceType
 			}
 			return placeholderTypes[param]
@@ -346,7 +346,7 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 		}
 		markAmbiguous()
 
-		kind, ok := kcapi.DefaultRegistry().ByName(rel.Kind)
+		kind, ok := s.Spec().Registry().ByName(rel.Kind)
 		if !ok || len(rel.Data) == 0 || kind.ResourceB == "" {
 			continue
 		}
@@ -415,13 +415,13 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 func (s *service) nameIsAmbiguous(ctx context.Context, resourceType, realm, name string, index resourceIdentityIndex) bool {
 	inManifest := 0
 	for _, resource := range index.byTypeRealm[resourceType][realm] {
-		if (resource.ParentType == "" || resource.ParentType == resource.Type) && resource.Name() == name {
+		if (resource.ParentType == "" || resource.ParentType == resource.Type) && s.Spec().NameOf(resource) == name {
 			inManifest++
 		}
 	}
 	onServer := 0
 	for _, resource := range s.typeCollection(ctx, resourceType, realm, index) {
-		if resource.Name() == name {
+		if s.Spec().NameOf(resource) == name {
 			onServer++
 		}
 	}
@@ -433,7 +433,7 @@ func (s *service) nameIsAmbiguous(ctx context.Context, resourceType, realm, name
 // the type by its natural key (the name of a role, the alias of a provider).
 func (s *service) pathParamTakesID(resourceType, param string) bool {
 	identity, ok := s.resourceIdentity(resourceType)
-	addressedByID := Resource{Type: resourceType, Data: map[string]interface{}{"id": "-"}}.Identifier() == "-"
+	addressedByID := s.Spec().IdentifierOf(Resource{Type: resourceType, Data: map[string]interface{}{"id": "-"}}) == "-"
 	return !ok || addressedByID || identity.IDParam != param
 }
 

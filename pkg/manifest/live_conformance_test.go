@@ -61,8 +61,9 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	realm := env.throwawayRealm(t)
 	generated, _ := env.seed(t, realm)
 
-	second, _ := env.apply(t, generated, manifest.ApplyOptions{})
+	second, secondWrites := env.apply(t, generated, manifest.ApplyOptions{})
 	assert.Zero(t, second.Failed, "second apply of the generated manifest")
+	assert.Equal(t, liveActions(second)["updated"], secondWrites, "the second apply must send one write request for each updated object and no other")
 	assert.Zero(t, liveActions(second)["created"], "the second apply must create nothing")
 	// Only an object with a write-only value can be updated again: the server
 	// does not return the value, so the apply cannot compare it.

@@ -33,10 +33,25 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	// A fetch with a depth returns each child type and the relationships of
 	// the parents. Only what the manifest has is compared.
 	nested := make(map[string]struct{})
+	types := make(map[string]struct{})
 	for _, resource := range resources {
 		nested[resource.Type+"<"+resource.ParentType] = struct{}{}
+		types[resource.Type] = struct{}{}
+	}
+	// The owner type of a relationship kind is fetched only for its
+	// relationships: its objects are not compared when the manifest has none.
+	owners := make(map[string]struct{})
+	for _, rel := range relationships {
+		if kind, ok := s.Spec().Registry().ByName(rel.Kind); ok {
+			if _, inManifest := types[kind.ResourceA]; !inManifest {
+				owners[kind.ResourceA] = struct{}{}
+			}
+		}
 	}
 	actual := slices.DeleteFunc(slices.Clone(fetched.Resources), func(resource Resource) bool {
+		if _, ownerOnly := owners[resource.Type]; ownerOnly {
+			return true
+		}
 		_, inManifest := nested[resource.Type+"<"+resource.ParentType]
 		return resource.ParentType != "" && !inManifest
 	})
@@ -44,11 +59,13 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	if len(relationships) == 0 {
 		actualRelationships = nil
 	}
-	return CompareRoundTrip(resources, relationships, actual, actualRelationships), nil
+	return compareRoundTrip(s.Spec(), resources, relationships, actual, actualRelationships), nil
 }
 
 // compareFetchResources returns the types that a compare fetches: the types
-// of the manifest and the types that its relationships connect.
+// of the manifest, the types that its relationships connect, and the type
+// that owns each relationship kind (the realm of a default group): a fetch
+// reads the relationships of the objects that it fetches.
 func (s *service) compareFetchResources(resources []Resource, relationships []RelationshipOperation) string {
 	resourceSet := make(map[string]struct{})
 	for _, resource := range resources {
@@ -57,8 +74,11 @@ func (s *service) compareFetchResources(resources []Resource, relationships []Re
 		}
 	}
 	for _, rel := range relationships {
-		for _, resourceType := range kcapi.RelationshipParamTypes(rel.Kind) {
+		for _, resourceType := range s.Spec().RelationshipParamTypes(rel.Kind) {
 			resourceSet[resourceType] = struct{}{}
+		}
+		if kind, ok := s.Spec().Registry().ByName(rel.Kind); ok && kind.ResourceA != "" {
+			resourceSet[kind.ResourceA] = struct{}{}
 		}
 	}
 	if len(resourceSet) == 0 {
@@ -89,7 +109,7 @@ func (s *service) compareFetchDepth(resources []Resource) int {
 			if j == i || (parent.Type != resource.ParentType && parent.Type != resource.Type) || parent.Realm != resource.Realm {
 				continue
 			}
-			if id, name := stringID(parent.Data, "id"), parent.Name(); (id != "" && slices.Contains(names, id)) || (name != "" && slices.Contains(names, name)) {
+			if id, name := stringID(parent.Data, "id"), s.Spec().NameOf(parent); (id != "" && slices.Contains(names, id)) || (name != "" && slices.Contains(names, name)) {
 				named = max(named, depth(j))
 			} else if parent.Type != resource.Type {
 				ofType = max(ofType, depth(j))

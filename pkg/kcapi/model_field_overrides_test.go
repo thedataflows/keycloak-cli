@@ -28,7 +28,7 @@ func restoreFieldState(t *testing.T) {
 // A volatile field name is server-managed at every depth of the resource,
 // but not in the user-data maps attributes and config.
 func TestStripVolatileFields_StripsNestedKeysButNotUserData(t *testing.T) {
-	stripped := StripVolatileFields(Resource{Type: "client", Data: map[string]interface{}{
+	stripped := currentSpec.StripVolatileFields(Resource{Type: "client", Data: map[string]interface{}{
 		"id":       "c-1",
 		"clientId": "app",
 		"attributes": map[string]interface{}{
@@ -63,7 +63,7 @@ func TestInstallDefaultFieldOverrides_RemoveVolatileKeepsField(t *testing.T) {
 
 	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(dir, "spec.json")))
 
-	stripped := StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
+	stripped := currentSpec.StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
 		"id":       "u-1",
 		"username": "alice",
 		"origin":   "ldap",
@@ -93,7 +93,7 @@ func TestNormalizeValueForRoundTrip_ListOrderDoesNotMatter(t *testing.T) {
 	}
 
 	for _, order := range [][]int{{0, 1, 2, 3, 4, 5}, {5, 4, 3, 2, 1, 0}, {3, 0, 5, 1, 4, 2}, {2, 5, 0, 4, 1, 3}} {
-		assert.Equal(t, want, NormalizeValueForRoundTrip(list(order...), true), "order %v", order)
+		assert.Equal(t, want, currentSpec.NormalizeValueForRoundTrip(list(order...), true), "order %v", order)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestInstallDefaultFieldOverrides_IdentityAndSortKeys(t *testing.T) {
 
 	item := func(alias, name string) interface{} { return map[string]interface{}{"alias": alias, "name": name} }
 	assert.Equal(t, []interface{}{item("a", "z"), item("b", "y")},
-		NormalizeValueForRoundTrip([]interface{}{item("b", "y"), item("a", "z")}, false), "alias is the first sort key")
+		currentSpec.NormalizeValueForRoundTrip([]interface{}{item("b", "y"), item("a", "z")}, false), "alias is the first sort key")
 }
 
 // K1: the identity table of the registry is the one source of the identifier
@@ -144,10 +144,20 @@ func TestFieldOverrides_IdentifierOverrideIsObeyedEverywhere(t *testing.T) {
 	assert.Equal(t, "T", NameOf(Resource{Data: myApp.Data}, ResourceIdentity{}))
 }
 
+// A flow is addressed by its id (GET /authentication/flows/{id}): the id is
+// its identifier when the manifest has it. An apply then searches the
+// collection by the alias when the id is not on the server.
+func TestResourceIdentifier_FlowWithIDIsAddressedByID(t *testing.T) {
+	flow := Resource{Type: "authenticationflow", Data: map[string]interface{}{"id": "11111111-1111-1111-1111-111111111111", "alias": "flow-1"}}
+	assert.Equal(t, "11111111-1111-1111-1111-111111111111", flow.Identifier())
+	assert.Equal(t, "flow-1", flow.Name())
+	assert.Equal(t, "flow-1", Resource{Type: "authenticationflow", Data: map[string]interface{}{"alias": "flow-1"}}.Identifier())
+}
+
 // K6: the volatile and the write-only fields have one table. The sets in use
 // before an install are the sets of that table.
 func TestFieldTables_OneSourceBeforeAnInstall(t *testing.T) {
-	assert.True(t, isVolatileField("types"), "the volatile table of the identity provider")
+	assert.True(t, currentKnowledge().isVolatile("types"), "the volatile table of the identity provider")
 	assert.Contains(t, writeOnlyResourceFields["identityprovider"], "clientSecret")
 }
 
@@ -163,7 +173,7 @@ func TestInstallDefaultFieldOverrides_StartsFromDefaults(t *testing.T) {
 	overrides := "sortKeys:\n  - title\noverrides:\n  - type: client\n    identifiers:\n      - title\n    display: title\n    addVolatile:\n      - stamp\n    addWriteOnly:\n      - pin\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "field-overrides.yaml"), []byte(overrides), 0o644))
 	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(dir, "spec.json")))
-	require.True(t, isVolatileField("stamp"))
+	require.True(t, currentKnowledge().isVolatile("stamp"))
 
 	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(t.TempDir(), "spec.json")))
 	assert.Equal(t, identifiers, defaultIdentifierFields)
@@ -171,5 +181,5 @@ func TestInstallDefaultFieldOverrides_StartsFromDefaults(t *testing.T) {
 	assert.Equal(t, sortKeys, listSortKeys)
 	assert.Equal(t, volatile, defaultVolatileFields)
 	assert.Equal(t, writeOnly, defaultWriteOnlyFields)
-	assert.False(t, isVolatileField("stamp"))
+	assert.False(t, currentKnowledge().isVolatile("stamp"))
 }

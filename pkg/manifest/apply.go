@@ -93,7 +93,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			}
 			continue
 		}
-		validationResources = append(validationResources, StripVolatileFields(r))
+		validationResources = append(validationResources, s.Spec().StripVolatileFields(r))
 	}
 	if err := s.Spec().ValidateManifest(validationResources, relationships, false); err != nil {
 		validationErrors = append(validationErrors, err)
@@ -107,7 +107,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	if err != nil {
 		return ApplyReport{}, fmt.Errorf("compute apply order: %w", err)
 	}
-	sorted := orderParentsFirst(SortResources(resources, priorityMap), s.sameTypeParentValues)
+	sorted := orderParentsFirst(s.Spec(), SortResources(resources, priorityMap), s.sameTypeParentValues)
 	if options.Delete {
 		// A delete run goes the other way: children before parents, the realm last.
 		slices.Reverse(sorted)
@@ -125,7 +125,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 		})
 	}
 	idMap := make(map[string]string)
-	resourceIndex := buildResourceIdentityIndex(sorted)
+	resourceIndex := buildResourceIdentityIndex(s.Spec(), sorted)
 	realmType := s.realmType()
 
 	var gone map[string]bool
@@ -159,7 +159,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			report.Results = append(report.Results, ApplyResult{Resource: resource.Type, Realm: resource.Realm, Name: s.resourceDisplayName(resource), Action: "skipped", Status: http.StatusOK})
 			continue
 		}
-		if options.Delete && isIgnoredActualResource(resource) {
+		if options.Delete && isIgnoredActualResource(s.Spec(), resource) {
 			// Keycloak makes the object with each realm and refuses the delete of some of them.
 			report.Results = append(report.Results, ApplyResult{Resource: resource.Type, Realm: resource.Realm, Name: s.resourceDisplayName(resource), Action: "skipped", Status: http.StatusOK, Warning: "built-in object: a delete run does not delete it"})
 			continue
@@ -212,7 +212,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			}
 		}
 
-		toAdd, toRemove := reconcileRelationshipSets(relationships, actual)
+		toAdd, toRemove := reconcileRelationshipSets(s.Spec(), relationships, actual)
 		// Adds go first so a failed add does not leave the parent empty.
 		relationships = append(toAdd, toRemove...)
 	}
@@ -291,6 +291,8 @@ func (s *service) applyRealmsLast(ctx context.Context, resources []Resource, con
 }
 
 type resourceIdentityIndex struct {
+	// spec gives the identifier and the name of a resource.
+	spec          *kcapi.Spec
 	byTypeRealm   map[string]map[string][]Resource
 	byTypeRealmID map[string]map[string]Resource
 	resolvedCache map[string]string
@@ -339,15 +341,16 @@ func (i resourceIdentityIndex) seed(resource Resource, result ApplyResult) {
 	if !looksLikeUUID(id) {
 		return
 	}
-	for _, key := range []string{resource.Name(), resource.Identifier()} {
+	for _, key := range []string{i.spec.NameOf(resource), i.spec.IdentifierOf(resource)} {
 		if key != "" {
 			i.resolvedCache[i.cacheKey(resource.Type, resource.Realm, key)] = id
 		}
 	}
 }
 
-func buildResourceIdentityIndex(resources []Resource) resourceIdentityIndex {
+func buildResourceIdentityIndex(spec *kcapi.Spec, resources []Resource) resourceIdentityIndex {
 	index := resourceIdentityIndex{
+		spec:          spec,
 		byTypeRealm:   make(map[string]map[string][]Resource),
 		byTypeRealmID: make(map[string]map[string]Resource),
 		resolvedCache: make(map[string]string),
@@ -387,7 +390,7 @@ func (i resourceIdentityIndex) lookup(parentType, realm, identifier string) Reso
 		return Resource{}
 	}
 	for _, r := range byRealm[realm] {
-		if (r.ParentType == "" || r.ParentType == r.Type) && (r.Identifier() == identifier || r.Name() == identifier) {
+		if (r.ParentType == "" || r.ParentType == r.Type) && (i.spec.IdentifierOf(r) == identifier || i.spec.NameOf(r) == identifier) {
 			return r
 		}
 	}
@@ -422,7 +425,7 @@ func (s *service) deletedKeys(deleted []Resource, index resourceIdentityIndex) m
 	for _, resource := range deleted {
 		realm := resource.Realm
 		if resource.Type == s.realmType() {
-			realm = resource.Name()
+			realm = s.Spec().NameOf(resource)
 			gone[index.cacheKey(resource.Type, realm, "")] = true
 		}
 		id := stringID(resource.Data, "id")
@@ -430,7 +433,7 @@ func (s *service) deletedKeys(deleted []Resource, index resourceIdentityIndex) m
 		if resource.ParentType != "" {
 			parent = resource.ParentType + "/" + strings.Join(s.parentValues(resource), "/") + "/"
 		}
-		for _, key := range []string{id, resource.Identifier(), resource.Name()} {
+		for _, key := range []string{id, s.Spec().IdentifierOf(resource), s.Spec().NameOf(resource)} {
 			if key != "" && key != id {
 				key = parent + key
 			}
@@ -467,7 +470,7 @@ func (s *service) deleteRelationships(ctx context.Context, relationships []Relat
 			if !isParam || param == segment || param == realmParam {
 				continue
 			}
-			resourceType := cmp.Or(kcapi.RelationshipParamTypes(rel.Kind)[param], placeholderTypes[param])
+			resourceType := cmp.Or(s.Spec().RelationshipParamTypes(rel.Kind)[param], placeholderTypes[param])
 			key := value
 			_, createErr := s.Spec().OperationContract(s.Spec().RealmCollectionPath()+"/"+strings.Join(segments[:i], "/"), http.MethodPost)
 			if parentType != "" && createErr == nil && !looksLikeUUID(value) {
@@ -496,7 +499,7 @@ func (s *service) deleteRelationships(ctx context.Context, relationships []Relat
 	deletes := make([]RelationshipOperation, 0, len(remaining))
 	for _, rel := range remaining {
 		if !rel.Delete && !strings.EqualFold(rel.Method, http.MethodDelete) {
-			deleteOp, ok := buildRelationshipDeleteOperation(rel)
+			deleteOp, ok := buildRelationshipDeleteOperation(s.Spec(), rel)
 			if !ok {
 				results = append(results, ApplyResult{Resource: "relationship", Realm: rel.PathParams[realmParam], Name: fmt.Sprintf("%s %s", http.MethodDelete, rel.Path), Action: "not-supported", Status: http.StatusOK})
 				continue
@@ -534,7 +537,7 @@ func (s *service) existingRelationships(ctx context.Context) func(rel Relationsh
 				}
 				candidate.Kind = rel.Kind
 				if !pattern.BulkPayload {
-					if relationshipKey(candidate, identityFromPath(candidate)) == relationshipKey(rel, identityFromPath(rel)) {
+					if relationshipKey(candidate, identityFromPath(s.Spec(), candidate)) == relationshipKey(rel, identityFromPath(s.Spec(), rel)) {
 						return true
 					}
 					continue
@@ -623,7 +626,7 @@ func (s *service) resourceName(resource Resource) string {
 			return name
 		}
 	}
-	return resource.Name()
+	return s.Spec().NameOf(resource)
 }
 
 func (s *service) resourceDisplayName(resource Resource) string {
@@ -632,7 +635,7 @@ func (s *service) resourceDisplayName(resource Resource) string {
 			return name
 		}
 	}
-	return resource.DisplayName()
+	return s.Spec().DisplayNameOf(resource)
 }
 
 func (s *service) applyResource(ctx context.Context, resource Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) ApplyResult {
@@ -686,7 +689,7 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 			method = http.MethodPost
 		}
 		_, _, dropped := s.writeFields(resource, method)
-		userFields := StripVolatileFields(resource).Data
+		userFields := s.Spec().StripVolatileFields(resource).Data
 		for _, field := range dropped {
 			// A server-managed field (the id of a raw export) is not a mistake.
 			if _, written := userFields[field]; written {
@@ -772,8 +775,8 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 		return false
 	}
 	body, _, _ := s.writeFields(resource, http.MethodPut)
-	have, _ := kcapi.WithoutVolatileFields(existing.Data).(map[string]interface{})
-	want, _ := kcapi.WithoutVolatileFields(body).(map[string]interface{})
+	have, _ := s.Spec().WithoutVolatileFields(existing.Data).(map[string]interface{})
+	want, _ := s.Spec().WithoutVolatileFields(body).(map[string]interface{})
 	unordered := s.Spec().UnorderedFields(resource.Type)
 	merged := s.Spec().MergedFields(resource.Type)
 	for key, value := range want {
@@ -826,16 +829,14 @@ func sameSet(wantList, haveList []interface{}, serverOnlyZero func(key string)) 
 // sameValue reports whether an update with the value want changes nothing in
 // have. An update replaces a nested object or a list as a whole, so these must
 // be equal; a null and an empty collection are the same as an absent value.
-// A value that only one side has is not a difference when it is the zero
+// A value that only the server has is not a difference when it is the zero
 // value (false, 0, "", or the text "false" or "0" of an attribute): the
-// server writes that default again, and does not show it in each answer.
-// serverOnlyZero, when not nil, gets each key of such a value that only the
-// server has. With unordered, each list in the value is a set: the order of
-// its items is not a difference.
+// server writes that default again. A value that only the manifest has is
+// always a difference: the user set it, so it is sent. serverOnlyZero, when
+// not nil, gets each key of a zero value that only the server has. With
+// unordered, each list in the value is a set: the order of its items is not
+// a difference.
 func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key string)) bool {
-	if have == nil && isZeroValue(want) {
-		return true
-	}
 	if isBlank(want) || isBlank(have) {
 		return isBlank(want) && isBlank(have)
 	}
@@ -982,7 +983,7 @@ func (s *service) resolveParentIdentifier(ctx context.Context, parentType, realm
 		}
 	}
 	for _, item := range s.typeCollection(ctx, parentType, realm, index) {
-		if item.Identifier() != identifier && item.Name() != identifier {
+		if s.Spec().IdentifierOf(item) != identifier && s.Spec().NameOf(item) != identifier {
 			continue
 		}
 		if id := stringID(item.Data, "id"); looksLikeUUID(id) {
@@ -1377,7 +1378,7 @@ func (s *service) lookupName(resource Resource) string {
 	id := stringID(resource.Data, "id")
 	name := s.resourceName(resource)
 	if name == "" || name == id {
-		name = resource.Name()
+		name = s.Spec().NameOf(resource)
 	}
 	if name == id {
 		return ""
@@ -1460,8 +1461,8 @@ func (s *service) locateExistingResource(ctx context.Context, resource *Resource
 	// need the search by name in the collection.
 	// The same holds for a type that its path addresses by id when the
 	// manifest has no id: the GET by name cannot find the object.
-	addressedByID := Resource{Type: resource.Type, Data: map[string]interface{}{"id": "-"}}.Identifier() == "-"
-	search := resource.Delete || resource.Identifier() != s.lookupName(*resource) || (addressedByID && stringID(resource.Data, "id") == "")
+	addressedByID := s.Spec().IdentifierOf(Resource{Type: resource.Type, Data: map[string]interface{}{"id": "-"}}) == "-"
+	search := resource.Delete || s.Spec().IdentifierOf(*resource) != s.lookupName(*resource) || (addressedByID && stringID(resource.Data, "id") == "")
 	existing, err := s.resolveExistingResource(ctx, resource, idMap, index, true, search)
 	if errors.Is(err, errLookupFailed) || errors.Is(err, errAmbiguous) {
 		return Resource{}, false, err
@@ -1842,28 +1843,28 @@ func relationshipKey(rel RelationshipOperation, identityFromPath bool) string {
 	return strings.Join([]string{rel.Kind, rel.Path, data}, "|")
 }
 
-func identityFromPath(rel RelationshipOperation) bool {
-	kind, ok := kcapi.DefaultRegistry().ByName(rel.Kind)
+func identityFromPath(spec *kcapi.Spec, rel RelationshipOperation) bool {
+	kind, ok := spec.Registry().ByName(rel.Kind)
 	if !ok {
 		return false
 	}
 	return !kind.BulkPayload && kind.ItemParamName != ""
 }
 
-func reconcileRelationshipSets(desired, actual []RelationshipOperation) (toAdd, toRemove []RelationshipOperation) {
+func reconcileRelationshipSets(spec *kcapi.Spec, desired, actual []RelationshipOperation) (toAdd, toRemove []RelationshipOperation) {
 	actualByKey := make(map[string]RelationshipOperation, len(actual))
 	for _, rel := range actual {
-		actualByKey[relationshipKey(rel, identityFromPath(rel))] = rel
+		actualByKey[relationshipKey(rel, identityFromPath(spec, rel))] = rel
 	}
 
 	desiredKeys := make(map[string]struct{}, len(desired))
 	desiredParents := make(map[string]struct{}, len(desired))
 	desiredData := make(map[string][]json.RawMessage, len(desired))
 	for _, rel := range desired {
-		key := relationshipKey(rel, identityFromPath(rel))
+		key := relationshipKey(rel, identityFromPath(spec, rel))
 		desiredKeys[key] = struct{}{}
-		desiredParents[relationshipParentKey(rel)] = struct{}{}
-		desiredData[relationshipParentKey(rel)] = append(desiredData[relationshipParentKey(rel)], rel.Data)
+		desiredParents[relationshipParentKey(spec, rel)] = struct{}{}
+		desiredData[relationshipParentKey(spec, rel)] = append(desiredData[relationshipParentKey(spec, rel)], rel.Data)
 		if _, ok := actualByKey[key]; !ok {
 			toAdd = append(toAdd, rel)
 		}
@@ -1871,20 +1872,20 @@ func reconcileRelationshipSets(desired, actual []RelationshipOperation) (toAdd, 
 
 	for _, rel := range actual {
 		// Only parents the manifest mentions are reconciled; the rest of the realm is left alone.
-		if _, ok := desiredParents[relationshipParentKey(rel)]; !ok {
+		if _, ok := desiredParents[relationshipParentKey(spec, rel)]; !ok {
 			continue
 		}
-		if _, ok := desiredKeys[relationshipKey(rel, identityFromPath(rel))]; ok {
+		if _, ok := desiredKeys[relationshipKey(rel, identityFromPath(spec, rel))]; ok {
 			continue
 		}
-		if kind, ok := kcapi.DefaultRegistry().ByName(rel.Kind); ok && kind.BulkPayload {
+		if kind, ok := spec.Registry().ByName(rel.Kind); ok && kind.BulkPayload {
 			// A bulk relationship carries the full server list: delete only the items the manifest does not list.
-			rel.Data = bulkItemsNotDesired(rel.Data, desiredData[relationshipParentKey(rel)])
+			rel.Data = bulkItemsNotDesired(rel.Data, desiredData[relationshipParentKey(spec, rel)])
 			if rel.Data == nil {
 				continue
 			}
 		}
-		deleteOp, ok := buildRelationshipDeleteOperation(rel)
+		deleteOp, ok := buildRelationshipDeleteOperation(spec, rel)
 		if !ok {
 			continue
 		}
@@ -1931,16 +1932,16 @@ func bulkItemsNotDesired(actual json.RawMessage, desired []json.RawMessage) json
 // relationshipParentKey identifies the (kind, parent path) a relationship sits
 // under: the path without its item segment when the item is in the path, the
 // whole path when the item is in the payload.
-func relationshipParentKey(rel RelationshipOperation) string {
+func relationshipParentKey(spec *kcapi.Spec, rel RelationshipOperation) string {
 	parent := rel.Path
-	if identityFromPath(rel) {
+	if identityFromPath(spec, rel) {
 		parent = path.Dir(parent)
 	}
 	return rel.Kind + "|" + parent
 }
 
-func buildRelationshipDeleteOperation(rel RelationshipOperation) (RelationshipOperation, bool) {
-	kind, ok := kcapi.DefaultRegistry().ByName(rel.Kind)
+func buildRelationshipDeleteOperation(spec *kcapi.Spec, rel RelationshipOperation) (RelationshipOperation, bool) {
+	kind, ok := spec.Registry().ByName(rel.Kind)
 	if !ok {
 		return RelationshipOperation{}, false
 	}

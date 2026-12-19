@@ -104,7 +104,7 @@ func (s *Spec) QueryParamName(role string) string {
 			}
 		})
 	})
-	name := DefaultRegistry().queryParams[role]
+	name := s.k().registry.queryParams[role]
 	if _, ok := s.cache.queryParams[name]; !ok {
 		return ""
 	}
@@ -226,7 +226,7 @@ func (s *Spec) fieldRules(role string) []FieldRule {
 	}
 	contracts := s.Resolver().contracts
 	var matched []FieldRule
-	for _, rule := range DefaultRegistry().fieldRules {
+	for _, rule := range s.k().registry.fieldRules {
 		source, ok := contracts[rule.Type]
 		if rule.Role != role || !ok || source.Schema == nil {
 			continue
@@ -357,7 +357,7 @@ func (s *Spec) IsRelationshipView(resourceType string) bool {
 	if !ok {
 		return false
 	}
-	_, isKind := DefaultRegistry().ByPath(s.NormalizeRelationshipPath(get.Path))
+	_, isKind := s.k().registry.ByPath(s.NormalizeRelationshipPath(get.Path))
 	return isKind
 }
 

@@ -72,8 +72,8 @@ var vocabularyCommonWords = []string{"provider", "search"}
 // each file outside the registry. A number can only go down: lower it in the
 // commit that removes a literal. The end condition is an empty map.
 var vocabularyBaseline = map[string]int{
+	"knowledge.go":            1,
 	"contracts.go":            6,
-	"field_overrides.go":      2,
 	"runtime.go":              1,
 	"../manifest/manifest.go": 1,
 	"../mcpserver/server.go":  1,

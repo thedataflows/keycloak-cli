@@ -21,8 +21,8 @@ import (
 // that installs an other one.
 func restoreDefaultRegistry(t *testing.T) {
 	t.Helper()
-	registry, paramTypes := defaultRelationshipRegistry, RelationshipParamTypes
-	t.Cleanup(func() { defaultRelationshipRegistry, RelationshipParamTypes = registry, paramTypes })
+	registry, paramTypes := defaultRelationshipRegistry, relationshipParamTypes
+	t.Cleanup(func() { defaultRelationshipRegistry, relationshipParamTypes = registry, paramTypes })
 }
 
 // ADR 0001: the admin prefix of a request is the prefix of the spec paths. A
@@ -167,7 +167,7 @@ func TestInstallDefaultRegistry_StartsFromDefaults(t *testing.T) {
 	_, ok = DefaultRegistry().ByName("user-group-membership")
 	assert.True(t, ok, "the kind is in use again")
 	assert.Contains(t, second.FieldReferences(), reference)
-	assert.NotEmpty(t, RelationshipParamTypes("user-group-membership"))
+	assert.NotEmpty(t, currentSpec.RelationshipParamTypes("user-group-membership"))
 }
 
 func TestApplyFieldRuleOverridesRejectsUnknownRole(t *testing.T) {

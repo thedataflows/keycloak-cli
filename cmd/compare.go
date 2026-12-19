@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/alecthomas/kong"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 	"github.com/thedataflows/keycloak-cli/pkg/output"
 )
@@ -36,7 +37,7 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return fmt.Errorf("no manifests loaded")
 	}
 
-	realm, err := c.resolveRealm(loaded)
+	realm, err := c.resolveRealm(svc.Spec(), loaded)
 	if err != nil {
 		return err
 	}
@@ -69,12 +70,12 @@ func (c *CompareCmd) outputReport(report manifest.ComparisonReport) error {
 	return output.WriteComparisonReport(dest, report, c.Format)
 }
 
-func (c *CompareCmd) resolveRealm(loaded manifest.LoadResult) (string, error) {
+func (c *CompareCmd) resolveRealm(spec *kcapi.Spec, loaded manifest.LoadResult) (string, error) {
 	if strings.TrimSpace(c.Realm) != "" {
 		return strings.TrimSpace(c.Realm), nil
 	}
 
-	realms := collectUniqueRealms(loaded)
+	realms := collectUniqueRealms(spec, loaded)
 	if len(realms) == 1 {
 		return realms[0], nil
 	}
@@ -84,7 +85,7 @@ func (c *CompareCmd) resolveRealm(loaded manifest.LoadResult) (string, error) {
 	return "", fmt.Errorf("multiple realms found in input; use --realm")
 }
 
-func collectUniqueRealms(loaded manifest.LoadResult) []string {
+func collectUniqueRealms(spec *kcapi.Spec, loaded manifest.LoadResult) []string {
 	seen := make(map[string]struct{})
 	realms := make([]string, 0)
 	add := func(realm string) {
@@ -102,7 +103,7 @@ func collectUniqueRealms(loaded manifest.LoadResult) []string {
 	for _, resource := range loaded.Resources {
 		realm := resource.Realm
 		if realm == "" {
-			realm = resource.Name()
+			realm = spec.NameOf(resource)
 		}
 		add(realm)
 	}

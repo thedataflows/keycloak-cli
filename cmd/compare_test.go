@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
 	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
@@ -72,11 +73,11 @@ func TestCompareCmdRunReturnsMismatch(t *testing.T) {
 
 func TestCompareCmdResolveRealm(t *testing.T) {
 	cmd := &CompareCmd{}
-	realm, err := cmd.resolveRealm(manifest.LoadResult{Resources: []manifest.Resource{{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}}}})
+	realm, err := cmd.resolveRealm(kcapi.DefaultSpec(), manifest.LoadResult{Resources: []manifest.Resource{{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}}}})
 	require.NoError(t, err)
 	assert.Equal(t, "demo", realm)
 
-	_, err = cmd.resolveRealm(manifest.LoadResult{Resources: []manifest.Resource{
+	_, err = cmd.resolveRealm(kcapi.DefaultSpec(), manifest.LoadResult{Resources: []manifest.Resource{
 		{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}},
 		{Type: "realm", Realm: "other", Data: map[string]interface{}{"realm": "other"}},
 	}})

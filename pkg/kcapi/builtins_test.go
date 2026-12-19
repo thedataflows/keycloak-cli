@@ -9,32 +9,30 @@ import (
 )
 
 func TestInstallDefaultBuiltInResourcesWiresMatcher(t *testing.T) {
-	t.Cleanup(func() {
-		IsBuiltInResource = func(Resource) bool { return false }
-	})
+	restoreBuiltIns(t)
 
 	require.NoError(t, InstallDefaultBuiltInResources(filepath.Join(t.TempDir(), "missing.spec.json")))
 
-	assert.True(t, IsBuiltInResource(Resource{
+	assert.True(t, currentSpec.IsBuiltIn(Resource{
 		Type: "client",
 		Data: map[string]interface{}{"clientId": "account"},
 	}))
-	assert.True(t, IsBuiltInResource(Resource{
+	assert.True(t, currentSpec.IsBuiltIn(Resource{
 		Type: "role",
 		Data: map[string]interface{}{"name": "default-roles-demo123"},
 	}))
-	assert.False(t, IsBuiltInResource(Resource{
+	assert.False(t, currentSpec.IsBuiltIn(Resource{
 		Type: "client",
 		Data: map[string]interface{}{"clientId": "my-app"},
 	}))
 }
 
 func TestBuiltInResourceNameFallbacks(t *testing.T) {
-	assert.Equal(t, "my-app", builtInResourceName(Resource{Data: map[string]interface{}{"clientId": "my-app"}}))
-	assert.Equal(t, "devs", builtInResourceName(Resource{Data: map[string]interface{}{"name": "devs"}}))
-	assert.Equal(t, "github", builtInResourceName(Resource{Data: map[string]interface{}{"alias": "github"}}))
-	assert.Equal(t, "alice", builtInResourceName(Resource{Data: map[string]interface{}{"username": "alice"}}))
-	assert.Equal(t, "demo", builtInResourceName(Resource{Data: map[string]interface{}{"realm": "demo"}}))
+	assert.Equal(t, "my-app", currentKnowledge().nameOf(Resource{Data: map[string]interface{}{"clientId": "my-app"}}))
+	assert.Equal(t, "devs", currentKnowledge().nameOf(Resource{Data: map[string]interface{}{"name": "devs"}}))
+	assert.Equal(t, "github", currentKnowledge().nameOf(Resource{Data: map[string]interface{}{"alias": "github"}}))
+	assert.Equal(t, "alice", currentKnowledge().nameOf(Resource{Data: map[string]interface{}{"username": "alice"}}))
+	assert.Equal(t, "demo", currentKnowledge().nameOf(Resource{Data: map[string]interface{}{"realm": "demo"}}))
 }
 
 func TestMatchSimplePattern(t *testing.T) {

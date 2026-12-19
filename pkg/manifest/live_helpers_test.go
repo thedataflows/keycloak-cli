@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ func TestLiveRealmName_IsUniqueAndHasItsAge(t *testing.T) {
 	first, second := liveRealmName(now), liveRealmName(now)
 	assert.NotEqual(t, first, second, "two realms of the same second")
 	assert.Contains(t, first, liveRealmPrefix+"1800000000-")
+	assert.Equal(t, strings.ToLower(first), first, "Keycloak makes lower case names from the realm name")
 
 	assert.False(t, liveRealmIsStale(first, now.Add(liveStaleAfter-time.Second)), "a realm of a run that can still be active")
 	assert.True(t, liveRealmIsStale(first, now.Add(liveStaleAfter+time.Second)))

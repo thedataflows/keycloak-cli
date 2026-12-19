@@ -65,15 +65,15 @@ func LoadBuiltInResources(path string) ([]BuiltInResource, error) {
 	return file.Resources, nil
 }
 
-// ApplyBuiltInResources merges override entries into the default built-in name map.
-func ApplyBuiltInResources(overrides []BuiltInResource) error {
+// applyBuiltInResources merges the override entries into the two tables.
+func applyBuiltInResources(builtIns, doNotCreate map[string][]string, overrides []BuiltInResource) error {
 	for _, override := range overrides {
 		if override.Type == "" {
 			return fmt.Errorf("built-in resource override missing required field 'type'")
 		}
-		table := defaultBuiltInResourceNames
+		table := builtIns
 		if override.DoNotCreate {
-			table = defaultDoNotCreateNames
+			table = doNotCreate
 		}
 		table[override.Type] = patchFieldList(
 			table[override.Type],
@@ -84,58 +84,48 @@ func ApplyBuiltInResources(overrides []BuiltInResource) error {
 	return nil
 }
 
+// ApplyBuiltInResources merges override entries into the built-in tables in
+// use. The tables change in one step, and only when all entries are valid.
+func ApplyBuiltInResources(overrides []BuiltInResource) error {
+	current := currentKnowledge().ownCopy()
+	if err := applyBuiltInResources(current.builtIns, current.doNotCreate, overrides); err != nil {
+		return err
+	}
+	publish(func() { defaultBuiltInResourceNames, defaultDoNotCreateNames = current.builtIns, current.doNotCreate })
+	return nil
+}
+
 // InstallDefaultBuiltInResources loads built-in resource overrides from the
-// directory containing the spec and wires the matcher into the package-level
-// hook below. It is safe to call when no override file exists.
+// directory containing the spec and puts the built-in table in use (it is not
+// in use before the first install). It is safe to call when no override file
+// exists. Each install starts from the defaults, and the tables in use change
+// in one step at the end.
 func InstallDefaultBuiltInResources(specPath string) error {
 	specDir := filepath.Dir(specPath)
 	overridePath := filepath.Join(specDir, "built-in-resources.yaml")
 
-	IsBuiltInResource = builtInResourceMatcher
-	defaultBuiltInResourceNames = maps.Clone(builtinBuiltInResourceNames)
-	defaultDoNotCreateNames = maps.Clone(builtinDoNotCreateNames)
+	builtIns, doNotCreate := maps.Clone(builtinBuiltInResourceNames), maps.Clone(builtinDoNotCreateNames)
 
 	overrides, err := LoadBuiltInResources(overridePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return ApplyBuiltInResources(overrides)
+	if err := applyBuiltInResources(builtIns, doNotCreate, overrides); err != nil {
+		return err
+	}
+	publish(func() {
+		defaultBuiltInResourceNames, defaultDoNotCreateNames, builtInsInstalled = builtIns, doNotCreate, true
+	})
+	return nil
 }
 
-// IsBuiltInResource is the hook var moved verbatim from pkg/manifest/manifest.go
-// (manifest's round-trip reads now consult kcapi.IsBuiltInResource directly).
-// It allows the catalog package to inject knowledge of built-in
-// resources that should be excluded from round-trip comparison.
-var IsBuiltInResource = func(Resource) bool { return false }
-
-func builtInResourceMatcher(resource Resource) bool {
-	return matchesName(defaultBuiltInResourceNames[resource.Type], resource)
-}
+// builtInsInstalled is true after the first InstallDefaultBuiltInResources.
+var builtInsInstalled bool
 
 // DoNotCreate reports whether the server makes the resource, so that an
 // apply must not create it.
 func (s *Spec) DoNotCreate(resource Resource) bool {
-	return matchesName(defaultDoNotCreateNames[resource.Type], resource)
-}
-
-func matchesName(names []string, resource Resource) bool {
-	name := builtInResourceName(resource)
-	for _, candidate := range names {
-		if matchSimplePattern(name, candidate) {
-			return true
-		}
-	}
-	return false
-}
-
-func builtInResourceName(resource Resource) string {
-	if name := strings.TrimSpace(resource.Name()); name != "" {
-		return name
-	}
-	return firstStringField(resource.Data, nameFields)
+	return s.k().matchesName(s.k().doNotCreate[resource.Type], resource)
 }
 
 func matchSimplePattern(value, pattern string) bool {

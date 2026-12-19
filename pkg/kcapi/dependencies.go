@@ -95,7 +95,7 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 			if !isCollectionEndpoint(path) {
 				continue
 			}
-			if _, isRelationship := DefaultRegistry().ByPath(s.NormalizeRelationshipPath(path)); isRelationship {
+			if _, isRelationship := s.k().registry.ByPath(s.NormalizeRelationshipPath(path)); isRelationship {
 				continue
 			}
 

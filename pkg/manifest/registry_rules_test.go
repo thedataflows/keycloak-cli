@@ -71,3 +71,34 @@ func TestRoundTrip_ScalarPayloadKindFromOverrideFile(t *testing.T) {
 	require.Len(t, normalized, 1)
 	assert.JSONEq(t, `"alice"`, string(normalized[0].Data))
 }
+
+// TestService_KeepsItsOwnRegistry (ADR 0005): each service reads the registry
+// of its own spec directory. The override file of the first service disables
+// the kind user-group-membership. A second service on the bundled spec does
+// not change the first one: its fetch still sends no request for the groups
+// of a user, and the second service still sends it.
+func TestService_KeepsItsOwnRegistry(t *testing.T) {
+	fk := newFakeKeycloak(t)
+	fk.Seed("POST", "/admin/realms", map[string]interface{}{"realm": "demo"})
+	_, userID := fk.Seed("POST", "/admin/realms/demo/users", map[string]interface{}{"username": "alice"})
+	first := newServiceWithOverrides(t, fk.URL(), "overrides:\n  - name: user-group-membership\n    disabled: true\n")
+	second := newServiceForTest(t, fk.URL())
+
+	groupReads := func(service manifest.Service) int {
+		t.Helper()
+		fk.ResetRequests()
+		fetched, err := service.Fetch(context.Background(), manifest.FetchQuery{Realm: "demo", Resources: "user", IncludeRelationships: true})
+		require.NoError(t, err)
+		require.Empty(t, fetched.Failures)
+		count := 0
+		for _, request := range fk.Requests() {
+			if request.Path == "/admin/realms/demo/users/"+userID+"/groups" {
+				count++
+			}
+		}
+		return count
+	}
+	assert.Zero(t, groupReads(first), "the first service has the kind disabled")
+	assert.Equal(t, 1, groupReads(second), "the second service has the kind of the bundled registry")
+	assert.Zero(t, groupReads(first), "the first service again")
+}

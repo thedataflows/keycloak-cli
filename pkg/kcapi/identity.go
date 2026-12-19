@@ -37,7 +37,7 @@ var defaultIdentifierFields = map[string][]string{
 	"identityprovider":        {"alias"},
 	"organization":            {"id", "alias"},
 	"clientscope":             {"id", "name"},
-	"authenticationflow":      {"alias", "id"},
+	"authenticationflow":      {"id", "alias"},
 	"authenticationexecution": {"id", "alias"},
 }
 
@@ -79,6 +79,11 @@ var defaultWriteOnlyFields = map[string][]string{
 // entry in the tables above, in the order of use. The nameFields list of
 // field-overrides.yaml replaces them.
 var nameFields = []string{"name", "alias", "clientId", "username", "realm"}
+
+// listSortKeys are the fields that give the order of a list of objects: the
+// first one that an object has is its sort key. The sortKeys list of
+// field-overrides.yaml replaces them.
+var listSortKeys = []string{"name", "username", "clientId", "alias", "realm", "provider", "identityProvider", "path", "type"}
 
 // The built-in values of the field tables. An override replaces an entry of
 // a table and never changes a list in place, so a shallow copy is enough.
@@ -127,29 +132,54 @@ func loadFieldOverridesFile(path string) (FieldOverridesFile, error) {
 	return file, nil
 }
 
-// ApplyFieldOverrides mutates the default volatile and write-only field maps.
-func ApplyFieldOverrides(overrides []FieldOverride) error {
+// fieldTables are the field tables of the registry that field-overrides.yaml changes.
+type fieldTables struct {
+	identifiers map[string][]string
+	display     map[string]string
+	volatile    map[string][]string
+	writeOnly   map[string][]string
+	sortKeys    []string
+	nameFields  []string
+}
+
+// publish makes the tables the tables in use, in one step.
+func (t fieldTables) publish() {
+	volatileSet, writeOnlySet := mergedVolatileFields(fieldSets(t.volatile)), fieldSets(t.writeOnly)
+	publish(func() {
+		defaultIdentifierFields, defaultDisplayFields = t.identifiers, t.display
+		defaultVolatileFields, defaultWriteOnlyFields = t.volatile, t.writeOnly
+		listSortKeys, nameFields = t.sortKeys, t.nameFields
+		volatileRoundTripFields, writeOnlyResourceFields = volatileSet, writeOnlySet
+	})
+}
+
+// apply merges the override entries into the tables.
+func (t fieldTables) apply(overrides []FieldOverride) error {
 	for _, override := range overrides {
 		if override.Type == "" {
 			return fmt.Errorf("field override missing required field 'type'")
 		}
-		defaultVolatileFields[override.Type] = patchFieldList(
-			defaultVolatileFields[override.Type],
-			override.AddVolatile,
-			override.RemoveVolatile,
-		)
-		defaultWriteOnlyFields[override.Type] = patchFieldList(
-			defaultWriteOnlyFields[override.Type],
-			override.AddWriteOnly,
-			override.RemoveWriteOnly,
-		)
+		t.volatile[override.Type] = patchFieldList(t.volatile[override.Type], override.AddVolatile, override.RemoveVolatile)
+		t.writeOnly[override.Type] = patchFieldList(t.writeOnly[override.Type], override.AddWriteOnly, override.RemoveWriteOnly)
 		if len(override.Identifiers) > 0 {
-			defaultIdentifierFields[override.Type] = override.Identifiers
+			t.identifiers[override.Type] = override.Identifiers
 		}
 		if override.Display != "" {
-			defaultDisplayFields[override.Type] = override.Display
+			t.display[override.Type] = override.Display
 		}
 	}
+	return nil
+}
+
+// ApplyFieldOverrides merges the override entries into the field tables in
+// use. The tables change in one step, and only when all entries are valid.
+func ApplyFieldOverrides(overrides []FieldOverride) error {
+	current := currentKnowledge().ownCopy()
+	tables := fieldTables{current.identifiers, current.display, current.volatile, current.writeOnly, current.sortKeys, current.nameFields}
+	if err := tables.apply(overrides); err != nil {
+		return err
+	}
+	tables.publish()
 	return nil
 }
 
@@ -175,60 +205,46 @@ func patchFieldList(current, add, remove []string) []string {
 // InstallDefaultFieldOverrides loads field overrides from the directory
 // containing the spec. It is safe to call when no override file exists.
 // Each install starts from the built-in values: the overrides of an earlier
-// install do not stay.
+// install do not stay. The tables in use change in one step at the end.
 func InstallDefaultFieldOverrides(specPath string) error {
 	specDir := filepath.Dir(specPath)
 	overridePath := filepath.Join(specDir, "field-overrides.yaml")
 
-	defaultIdentifierFields = maps.Clone(builtinIdentifierFields)
-	defaultDisplayFields = maps.Clone(builtinDisplayFields)
-	defaultVolatileFields = maps.Clone(builtinVolatileFields)
-	defaultWriteOnlyFields = maps.Clone(builtinWriteOnlyFields)
-	listSortKeys = builtinListSortKeys
-	nameFields = builtinNameFields
-
-	// Install catalog defaults unconditionally so that spec-derived volatile and
-	// write-only fields are available even when no override file exists.
-	InstallVolatileFields(volatileFieldMap())
-	InstallWriteOnlyFields(writeOnlyFieldMap())
+	tables := fieldTables{
+		identifiers: maps.Clone(builtinIdentifierFields),
+		display:     maps.Clone(builtinDisplayFields),
+		volatile:    maps.Clone(builtinVolatileFields),
+		writeOnly:   maps.Clone(builtinWriteOnlyFields),
+		sortKeys:    builtinListSortKeys,
+		nameFields:  builtinNameFields,
+	}
 
 	file, err := loadFieldOverridesFile(overridePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			tables.publish()
 			return nil
 		}
 		return err
 	}
 
-	if err := ApplyFieldOverrides(file.Overrides); err != nil {
+	if err := tables.apply(file.Overrides); err != nil {
 		return err
 	}
 	if len(file.SortKeys) > 0 {
-		listSortKeys = file.SortKeys
+		tables.sortKeys = file.SortKeys
 	}
 	if len(file.NameFields) > 0 {
-		nameFields = file.NameFields
+		tables.nameFields = file.NameFields
 	}
-	InstallVolatileFields(volatileFieldMap())
-	InstallWriteOnlyFields(writeOnlyFieldMap())
+	tables.publish()
 	return nil
 }
 
-func volatileFieldMap() map[string]map[string]struct{} {
+// fieldSets returns the field lists of a table as sets.
+func fieldSets(table map[string][]string) map[string]map[string]struct{} {
 	result := make(map[string]map[string]struct{})
-	for resourceType, fields := range defaultVolatileFields {
-		set := make(map[string]struct{}, len(fields))
-		for _, f := range fields {
-			set[f] = struct{}{}
-		}
-		result[resourceType] = set
-	}
-	return result
-}
-
-func writeOnlyFieldMap() map[string]map[string]struct{} {
-	result := make(map[string]map[string]struct{})
-	for resourceType, fields := range defaultWriteOnlyFields {
+	for resourceType, fields := range table {
 		set := make(map[string]struct{}, len(fields))
 		for _, f := range fields {
 			set[f] = struct{}{}
@@ -295,7 +311,7 @@ func (s *Spec) RootResource(name string) Resource {
 // rootNameField returns the field that holds the name of a root object, and
 // the name of its root in the data of an other object.
 func (s *Spec) rootNameField() string {
-	if fields := defaultIdentifierFields[s.RootType()]; len(fields) > 0 {
+	if fields := s.k().identifiers[s.RootType()]; len(fields) > 0 {
 		return fields[0]
 	}
 	return s.RealmParam()
@@ -471,7 +487,7 @@ func (s *Spec) deriveResourceIdentities() (map[string]ResourceIdentity, error) {
 	identities := make(map[string]ResourceIdentity)
 	for resourceType, contract := range contracts {
 		idParam, primaryKey, fields := s.inferIdentity(resourceType, contract, placeholders)
-		display := defaultDisplayFields[resourceType]
+		display := s.k().display[resourceType]
 		if display == "" {
 			display = primaryKey
 		}
@@ -519,7 +535,7 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract, pla
 
 	// The identifier table applies only when the placeholder addresses the type
 	// itself: a type below a client must not get the fields of the client.
-	if candidateFields, ok := defaultIdentifierFields[resourceType]; ok && placeholders[idParam] == resourceType {
+	if candidateFields, ok := s.k().identifiers[resourceType]; ok && placeholders[idParam] == resourceType {
 		fields = candidateFields
 		primaryKey = candidateFields[0]
 	} else if idParam != "" {
@@ -527,26 +543,26 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract, pla
 		// are identifier candidates too, so a lookup by name finds it.
 		fields = []string{idParam, "id"}
 		primaryKey = idParam
-		for _, candidate := range inferIdentifierFieldsFromSchema(contract.Schema) {
+		for _, candidate := range inferIdentifierFieldsFromSchema(contract.Schema, s.k().nameFields) {
 			if !slices.Contains(fields, candidate) {
 				fields = append(fields, candidate)
 			}
 		}
 	} else {
-		fields = inferIdentifierFieldsFromSchema(contract.Schema)
+		fields = inferIdentifierFieldsFromSchema(contract.Schema, s.k().nameFields)
 		if len(fields) > 0 {
 			primaryKey = fields[0]
 		}
 	}
 
-	if preferredDisplay := defaultDisplayFields[resourceType]; preferredDisplay != "" {
+	if preferredDisplay := s.k().display[resourceType]; preferredDisplay != "" {
 		primaryKey = preferredDisplay
 	}
 
 	return idParam, primaryKey, fields
 }
 
-func inferIdentifierFieldsFromSchema(proxy *base.SchemaProxy) []string {
+func inferIdentifierFieldsFromSchema(proxy *base.SchemaProxy, nameFields []string) []string {
 	if proxy == nil {
 		return []string{"id"}
 	}
@@ -573,7 +589,7 @@ func (s *Spec) VolatileFields(resourceType string) ([]string, error) {
 		return nil, internal.ErrSpecNotInitialized
 	}
 	fields := map[string]struct{}{}
-	for _, f := range defaultVolatileFields[resourceType] {
+	for _, f := range s.k().volatile[resourceType] {
 		fields[f] = struct{}{}
 	}
 	contracts, err := s.ResourceContracts()
@@ -596,7 +612,7 @@ func (s *Spec) WriteOnlyFields(resourceType string) ([]string, error) {
 		return nil, internal.ErrSpecNotInitialized
 	}
 	fields := map[string]struct{}{}
-	for _, f := range defaultWriteOnlyFields[resourceType] {
+	for _, f := range s.k().writeOnly[resourceType] {
 		fields[f] = struct{}{}
 	}
 	contracts, err := s.ResourceContracts()
@@ -625,7 +641,7 @@ func NameOf(resource Resource, identity ResourceIdentity) string {
 			return v
 		}
 	}
-	return firstStringField(resource.Data, slices.Concat(nameFields, []string{"id"}))
+	return firstStringField(resource.Data, slices.Concat(currentKnowledge().nameFields, []string{"id"}))
 }
 
 // DisplayNameOf returns a display name, falling back to the identifier.

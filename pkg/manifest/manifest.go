@@ -95,7 +95,7 @@ func ParseRelationshipManifest(data []byte) (*RelationshipManifest, bool, error)
 	}
 
 	for i := range manifest.Relationships {
-		manifest.Relationships[i].Path = normalizeRelationshipPath(manifest.Relationships[i].Path)
+		manifest.Relationships[i].Path = normalizeRelationshipPath(kcapi.DefaultSpec(), manifest.Relationships[i].Path)
 	}
 
 	return &manifest, true, nil
@@ -184,9 +184,14 @@ func resolvePriority(resourceType string, priorityMap map[string]int) int {
 // NormalizeRoundTrip returns canonical resource and relationship slices for
 // round-trip comparisons. It removes volatile server-managed resource fields,
 // canonicalizes relationship payload JSON, and sorts both collections.
+// It has no service: it uses the registry of the spec of the last load.
 func NormalizeRoundTrip(resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
-	index := buildResourceIndex(resources)
-	return normalizeResourcesForRoundTrip(resources, nil), normalizeRelationshipsForRoundTrip(relationships, index)
+	return normalizeRoundTrip(kcapi.DefaultSpec(), resources, relationships)
+}
+
+func normalizeRoundTrip(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
+	index := buildResourceIndex(spec, resources)
+	return normalizeResourcesForRoundTrip(spec, resources, nil), normalizeRelationshipsForRoundTrip(spec, relationships, index)
 }
 
 // NormalizeForApply returns a canonical manifest suitable for re-applying to a
@@ -196,20 +201,26 @@ func NormalizeRoundTrip(resources []Resource, relationships []RelationshipOperat
 // the name to the id of its server. The id of a resource stays only when a
 // value in the manifest still holds it (a name that is not unique, a
 // reference that has no rule), so that apply can map it.
+// It has no service: it uses the registry of the spec of the last load.
 func NormalizeForApply(resources []Resource, relationships []RelationshipOperation, realmIDs ...string) ([]Resource, []RelationshipOperation) {
-	return normalizeForApply(resources, relationships, nil, realmIDs)
+	return normalizeForApply(kcapi.DefaultSpec(), resources, relationships, nil, realmIDs)
 }
 
 // NormalizeExport returns the canonical manifest of a fetch report. It is
 // NormalizeForApply, and a relationship that names an object that is not in
 // the report resources (a subset of the types) gets the name of that object
 // from the report references: an other server finds the object by its name.
+// It uses the registry of the spec of the service that made the report.
 func NormalizeExport(report FetchReport) ([]Resource, []RelationshipOperation) {
-	return normalizeForApply(report.Resources, report.Relationships, report.References, report.RealmIDs)
+	spec := report.spec
+	if spec == nil {
+		spec = kcapi.DefaultSpec()
+	}
+	return normalizeForApply(spec, report.Resources, report.Relationships, report.References, report.RealmIDs)
 }
 
-func normalizeForApply(resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
-	index := buildResourceIndex(resources)
+func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
+	index := buildResourceIndex(spec, resources)
 	if len(references) > 0 {
 		// An object that is in the resources is not counted a second time.
 		known := resourcesByID(resources)
@@ -221,18 +232,18 @@ func normalizeForApply(resources []Resource, relationships []RelationshipOperati
 				named = append(named, reference)
 			}
 		}
-		index = buildResourceIndex(named)
+		index = buildResourceIndex(spec, named)
 	}
-	normalizedRelationships := normalizeRelationshipsForRoundTrip(relationships, index)
+	normalizedRelationships := normalizeRelationshipsForRoundTrip(spec, relationships, index)
 	if len(resources) == 0 {
 		return nil, normalizedRelationships
 	}
 	byID := resourcesByID(resources)
 	normalized := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
-		clone := kcapi.CloneResource(resource, nil)
-		referencesToNames(clone, byID, index, realmIDs...)
-		sortSetFields(clone)
+		clone := spec.CloneResource(resource, nil)
+		referencesToNames(spec, clone, byID, index, realmIDs...)
+		sortSetFields(spec, clone)
 		normalized = append(normalized, clone)
 	}
 	preserveIDs := collectReferencedIDs(normalized)
@@ -251,7 +262,7 @@ func normalizeForApply(resources []Resource, relationships []RelationshipOperati
 		}
 	}
 	sort.Slice(normalized, func(left, right int) bool {
-		return resourceSortKey(normalized[left]) < resourceSortKey(normalized[right])
+		return resourceSortKey(spec, normalized[left]) < resourceSortKey(spec, normalized[right])
 	})
 	return normalized, normalizedRelationships
 }
@@ -260,10 +271,10 @@ func normalizeForApply(resources []Resource, relationships []RelationshipOperati
 // set fields of the resource (the field rules "unordered" of the registry),
 // in place. The server gives such a list in a changing order: two exports of
 // one state must be equal. All other lists keep their order: it is state.
-func sortSetFields(resource Resource) {
-	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+func sortSetFields(spec *kcapi.Spec, resource Resource) {
+	for _, rule := range spec.Registry().FieldRules() {
 		if value, ok := resource.Data[rule.Field]; ok && rule.Role == kcapi.FieldRuleUnordered && rule.Type == resource.Type {
-			resource.Data[rule.Field] = sortStringLists(kcapi.NormalizeValueForRoundTrip(value, false))
+			resource.Data[rule.Field] = sortStringLists(spec.NormalizeValueForRoundTrip(value, false))
 		}
 	}
 }
@@ -306,7 +317,7 @@ func resourcesByID(resources []Resource) map[string]Resource {
 // nested (its name is unique only below its parent). A field with a rule
 // that holds the id of the realm (the realm object is in byID, or its id is
 // in realmIDs) is removed: the realm is the default.
-func referencesToNames(resource Resource, byID map[string]Resource, index resourceIndex, realmIDs ...string) {
+func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Resource, index resourceIndex, realmIDs ...string) {
 	for field, value := range resource.Data {
 		id, _ := value.(string)
 		target, known := byID[id]
@@ -315,13 +326,13 @@ func referencesToNames(resource Resource, byID map[string]Resource, index resour
 			continue
 		}
 		ruleTarget := ""
-		for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+		for _, rule := range spec.Registry().FieldRules() {
 			if rule.Role == kcapi.FieldRuleReference && rule.ByID && rule.Type == resource.Type && rule.Field == field {
 				ruleTarget = rule.Target
 			}
 		}
 		switch {
-		case ruleTarget != "" && (isRealm || target.Type == kcapi.DefaultRegistry().RootType()):
+		case ruleTarget != "" && (isRealm || target.Type == spec.RootType()):
 			delete(resource.Data, field)
 		case known && target.ParentType == "" && (target.Type == resource.ParentType || target.Type == ruleTarget):
 			name := index.lookup(target.Type, id)
@@ -331,7 +342,7 @@ func referencesToNames(resource Resource, byID map[string]Resource, index resour
 		}
 	}
 	// A rule for a map field: each value of the map is the reference.
-	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+	for _, rule := range spec.Registry().FieldRules() {
 		values, isMap := resource.Data[rule.Field].(map[string]interface{})
 		if rule.Role != kcapi.FieldRuleReference || !rule.MapValues || rule.Type != resource.Type || !isMap {
 			continue
@@ -353,17 +364,23 @@ func referencesToNames(resource Resource, byID map[string]Resource, index resour
 // resource key, while relationship comparison is exact on normalized entries.
 // The two sides get the canonical form first (names in the reference fields),
 // so a canonical export and a raw export compare with a raw fetch.
+// It has no service: it uses the registry of the spec of the last load.
 func CompareRoundTrip(expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
-	canonicalResources, canonicalRelationships := NormalizeForApply(expectedResources, expectedRelationships)
+	return compareRoundTrip(kcapi.DefaultSpec(), expectedResources, expectedRelationships, actualResources, actualRelationships)
+}
+
+func compareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
+	canonicalResources, canonicalRelationships := normalizeForApply(spec, expectedResources, expectedRelationships, nil, nil)
 	// A manifest can hold the id of a server object that it has with no id
 	// (or does not have): the actual side gives the name of that id.
-	actualByID, actualIndex := resourcesByID(actualResources), buildResourceIndex(actualResources)
+	actualByID, actualIndex := resourcesByID(actualResources), buildResourceIndex(spec, actualResources)
 	for _, resource := range canonicalResources {
-		referencesToNames(resource, actualByID, actualIndex)
+		referencesToNames(spec, resource, actualByID, actualIndex)
 	}
-	canonicalRelationships = normalizeRelationshipsForRoundTrip(canonicalRelationships, actualIndex)
-	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(canonicalResources, canonicalRelationships)
-	normalizedActualResources, normalizedActualRelationships := NormalizeRoundTrip(NormalizeForApply(actualResources, actualRelationships))
+	canonicalRelationships = normalizeRelationshipsForRoundTrip(spec, canonicalRelationships, actualIndex)
+	normalizedExpectedResources, normalizedExpectedRelationships := normalizeRoundTrip(spec, canonicalResources, canonicalRelationships)
+	actualCanonicalResources, actualCanonicalRelationships := normalizeForApply(spec, actualResources, actualRelationships, nil, nil)
+	normalizedActualResources, normalizedActualRelationships := normalizeRoundTrip(spec, actualCanonicalResources, actualCanonicalRelationships)
 
 	report := ComparisonReport{
 		Match:                   true,
@@ -382,12 +399,12 @@ func CompareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 	paired := make([]bool, len(normalizedActualResources))
 	expectedKeys := make(map[string]struct{}, len(normalizedExpectedResources))
 	for i, resource := range normalizedActualResources {
-		key := roundTripResourceKey(resource)
+		key := roundTripResourceKey(spec, resource)
 		actualByKey[key] = append(actualByKey[key], i)
 	}
 	var unmatched []Resource
 	for _, resource := range normalizedExpectedResources {
-		key := roundTripResourceKey(resource)
+		key := roundTripResourceKey(spec, resource)
 		expectedKeys[key] = struct{}{}
 		match := slices.IndexFunc(actualByKey[key], func(i int) bool {
 			return !paired[i] && isValueSubset(resource.Data, normalizedActualResources[i].Data)
@@ -399,7 +416,7 @@ func CompareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 		paired[actualByKey[key][match]] = true
 	}
 	for _, resource := range unmatched {
-		key := roundTripResourceKey(resource)
+		key := roundTripResourceKey(spec, resource)
 		rest := slices.IndexFunc(actualByKey[key], func(i int) bool { return !paired[i] })
 		switch {
 		case len(actualByKey[key]) == 0:
@@ -413,11 +430,11 @@ func CompareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 		}
 	}
 	for _, resource := range normalizedActualResources {
-		key := roundTripResourceKey(resource)
+		key := roundTripResourceKey(spec, resource)
 		if _, ok := expectedKeys[key]; ok {
 			continue
 		}
-		if isIgnoredActualResource(resource) {
+		if isIgnoredActualResource(spec, resource) {
 			continue
 		}
 		report.UnexpectedResources = append(report.UnexpectedResources, resource)
@@ -492,28 +509,28 @@ func isBuiltinResource(resource Resource) bool {
 	return false
 }
 
-func isIgnoredActualResource(resource Resource) bool {
+func isIgnoredActualResource(spec *kcapi.Spec, resource Resource) bool {
 	if isBuiltinResource(resource) {
 		return true
 	}
-	if kcapi.IsBuiltInResource != nil && kcapi.IsBuiltInResource(resource) {
+	if spec.IsBuiltIn(resource) {
 		return true
 	}
 	return false
 }
 
-func normalizeResourcesForRoundTrip(resources []Resource, preserveIDs map[string]struct{}) []Resource {
+func normalizeResourcesForRoundTrip(spec *kcapi.Spec, resources []Resource, preserveIDs map[string]struct{}) []Resource {
 	if len(resources) == 0 {
 		return nil
 	}
 
 	normalized := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
-		normalized = append(normalized, kcapi.CloneResource(resource, preserveIDs))
+		normalized = append(normalized, spec.CloneResource(resource, preserveIDs))
 	}
 
 	sort.Slice(normalized, func(left, right int) bool {
-		return resourceSortKey(normalized[left]) < resourceSortKey(normalized[right])
+		return resourceSortKey(spec, normalized[left]) < resourceSortKey(spec, normalized[right])
 	})
 
 	return normalized
@@ -521,13 +538,12 @@ func normalizeResourcesForRoundTrip(resources []Resource, preserveIDs map[string
 
 // StripVolatileFields returns a copy of the resource with server-managed and
 // write-only fields removed, suitable for validation before apply.
-// The implementation is owned by pkg/kcapi (round-trip field state moved there);
-// this delegator keeps external callers unchanged.
+// It has no service: it uses the tables of the spec of the last load.
 func StripVolatileFields(resource Resource) Resource {
-	return kcapi.StripVolatileFields(resource)
+	return kcapi.DefaultSpec().StripVolatileFields(resource)
 }
 
-func normalizeRelationshipsForRoundTrip(relationships []RelationshipOperation, index resourceIndex) []RelationshipOperation {
+func normalizeRelationshipsForRoundTrip(spec *kcapi.Spec, relationships []RelationshipOperation, index resourceIndex) []RelationshipOperation {
 	if len(relationships) == 0 {
 		return nil
 	}
@@ -539,16 +555,16 @@ func normalizeRelationshipsForRoundTrip(relationships []RelationshipOperation, i
 			Delete:   relationship.Delete,
 			Method:   strings.ToUpper(strings.TrimSpace(relationship.Method)),
 			Template: strings.TrimPrefix(strings.TrimSpace(relationship.Template), "/"),
-			Path:     normalizeRelationshipPath(relationship.Path),
+			Path:     normalizeRelationshipPath(spec, relationship.Path),
 		}
 		if len(relationship.PathParams) > 0 {
-			clone.PathParams = normalizeRelationshipPathParams(relationship, index)
+			clone.PathParams = normalizeRelationshipPathParams(spec, relationship, index)
 			if clone.Template != "" {
 				clone.RebuildPath()
 			}
 		}
 		if len(relationship.Data) > 0 {
-			clone.Data = normalizeRelationshipDataForRoundTrip(relationship, index)
+			clone.Data = normalizeRelationshipDataForRoundTrip(spec, relationship, index)
 		}
 		normalized = append(normalized, clone)
 	}
@@ -562,12 +578,12 @@ func normalizeRelationshipsForRoundTrip(relationships []RelationshipOperation, i
 	return normalized
 }
 
-func buildResourceIndex(resources []Resource) resourceIndex {
+func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
 	index := resourceIndex{names: make(map[string]map[string]string), count: make(map[string]int)}
 	for _, resource := range resources {
-		display := strings.TrimSpace(resource.Name())
+		display := strings.TrimSpace(spec.NameOf(resource))
 		if display == "" {
-			display = strings.TrimSpace(resource.DisplayName())
+			display = strings.TrimSpace(spec.DisplayNameOf(resource))
 		}
 		if display == "" {
 			continue
@@ -582,7 +598,7 @@ func buildResourceIndex(resources []Resource) resourceIndex {
 			realm = stringID(resource.Data, "realm")
 		}
 		index.count[strings.Join([]string{resource.Type, realm, display}, "|")]++
-		for _, identifier := range resourceLookupKeys(resource) {
+		for _, identifier := range resourceLookupKeys(spec, resource) {
 			byType[identifier] = display
 		}
 	}
@@ -625,8 +641,8 @@ func collectReferencedIDsFromValue(value interface{}, ids map[string]struct{}) {
 	}
 }
 
-func resourceLookupKeys(resource Resource) []string {
-	id := strings.TrimSpace(resource.Identifier())
+func resourceLookupKeys(spec *kcapi.Spec, resource Resource) []string {
+	id := strings.TrimSpace(spec.IdentifierOf(resource))
 	dataID := strings.TrimSpace(stringID(resource.Data, "id"))
 	if id == "" {
 		if dataID != "" {
@@ -640,14 +656,14 @@ func resourceLookupKeys(resource Resource) []string {
 	return []string{id}
 }
 
-func normalizeRelationshipPathParams(relationship RelationshipOperation, index resourceIndex) map[string]string {
+func normalizeRelationshipPathParams(spec *kcapi.Spec, relationship RelationshipOperation, index resourceIndex) map[string]string {
 	params := maps.Clone(relationship.PathParams)
 	if params == nil {
 		params = make(map[string]string)
 	}
 	// The realm is the first segment of a relationship path.
-	realm, _, _ := strings.Cut(normalizeRelationshipPath(relationship.Path), "/")
-	for key, resourceType := range kcapi.RelationshipParamTypes(relationship.Kind) {
+	realm, _, _ := strings.Cut(normalizeRelationshipPath(spec, relationship.Path), "/")
+	for key, resourceType := range spec.RelationshipParamTypes(relationship.Kind) {
 		resolved := index.lookup(resourceType, relationship.PathParams[key])
 		// A name is unique only below one parent (a group). When more than one
 		// object of the type has the name in the realm, the id stays.
@@ -658,14 +674,14 @@ func normalizeRelationshipPathParams(relationship RelationshipOperation, index r
 	return params
 }
 
-func normalizeRelationshipDataForRoundTrip(relationship RelationshipOperation, index resourceIndex) json.RawMessage {
+func normalizeRelationshipDataForRoundTrip(spec *kcapi.Spec, relationship RelationshipOperation, index resourceIndex) json.RawMessage {
 	var payload interface{}
 	if err := json.Unmarshal(relationship.Data, &payload); err != nil {
 		return append(json.RawMessage(nil), relationship.Data...)
 	}
 
-	payload = rewriteRelationshipPayloadForRoundTrip(relationship.Kind, payload, index)
-	payload = kcapi.NormalizeValueForRoundTrip(payload, true)
+	payload = rewriteRelationshipPayloadForRoundTrip(spec, relationship.Kind, payload, index)
+	payload = spec.NormalizeValueForRoundTrip(payload, true)
 
 	normalized, err := json.Marshal(payload)
 	if err != nil {
@@ -677,8 +693,8 @@ func normalizeRelationshipDataForRoundTrip(relationship RelationshipOperation, i
 // rewriteRelationshipPayloadForRoundTrip writes the payload of a relationship
 // in the canonical form: names, not ids. The shape of the payload comes from
 // the kind of the registry (ADR 0005), not from the name of the kind.
-func rewriteRelationshipPayloadForRoundTrip(kindName string, payload interface{}, index resourceIndex) interface{} {
-	kind, ok := kcapi.DefaultRegistry().ByName(kindName)
+func rewriteRelationshipPayloadForRoundTrip(spec *kcapi.Spec, kindName string, payload interface{}, index resourceIndex) interface{} {
+	kind, ok := spec.Registry().ByName(kindName)
 	if !ok {
 		return payload
 	}
@@ -709,7 +725,7 @@ func rewriteRelationshipPayloadForRoundTrip(kindName string, payload interface{}
 	case []interface{}:
 		// The payload is a list of objects ResourceB (mappings, composites).
 		if kind.BulkPayload {
-			return normalizeBulkRelationshipPayload(kind.ResourceB, typed, index)
+			return normalizeBulkRelationshipPayload(spec, kind.ResourceB, typed, index)
 		}
 	}
 	return payload
@@ -720,9 +736,9 @@ func rewriteRelationshipPayloadForRoundTrip(kindName string, payload interface{}
 // item belongs to an object of an other type (a client role to its client):
 // such an item also keeps the field When and gets the name of its owner in
 // NameField.
-func normalizeBulkRelationshipPayload(itemType string, items []interface{}, index resourceIndex) interface{} {
+func normalizeBulkRelationshipPayload(spec *kcapi.Spec, itemType string, items []interface{}, index resourceIndex) interface{} {
 	var owner kcapi.FieldRule
-	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+	for _, rule := range spec.Registry().FieldRules() {
 		if rule.Role == kcapi.FieldRuleOwner && rule.Type == itemType {
 			owner = rule
 		}
@@ -757,15 +773,15 @@ func normalizeBulkRelationshipPayload(itemType string, items []interface{}, inde
 	return normalized
 }
 
-func resourceSortKey(resource Resource) string {
+func resourceSortKey(spec *kcapi.Spec, resource Resource) string {
 	encoded, _ := json.Marshal(resource.Data)
-	return strings.Join([]string{resource.Type, resource.Realm, resource.Name(), resource.DisplayName(), string(encoded)}, "|")
+	return strings.Join([]string{resource.Type, resource.Realm, spec.NameOf(resource), spec.DisplayNameOf(resource), string(encoded)}, "|")
 }
 
-func roundTripResourceKey(resource Resource) string {
-	name := strings.TrimSpace(resource.Name())
+func roundTripResourceKey(spec *kcapi.Spec, resource Resource) string {
+	name := strings.TrimSpace(spec.NameOf(resource))
 	if name == "" {
-		name = strings.TrimSpace(resource.DisplayName())
+		name = strings.TrimSpace(spec.DisplayNameOf(resource))
 	}
 	return strings.Join([]string{resource.Type, resource.ParentType, strings.TrimSpace(resource.Realm), name}, "|")
 }
@@ -884,8 +900,8 @@ func countRelationships(relationships []RelationshipOperation) map[string]int {
 	return counts
 }
 
-func normalizeRelationshipPath(path string) string {
-	return kcapi.DefaultRegistry().NormalizeRelationshipPath(path)
+func normalizeRelationshipPath(spec *kcapi.Spec, path string) string {
+	return spec.NormalizeRelationshipPath(path)
 }
 
 func collectManifestFiles(paths []string) ([]string, error) {
@@ -945,7 +961,7 @@ func tryEnvelope(data []byte, unmarshal unmarshalFunc) ([]Resource, []Relationsh
 		return nil, nil, false, "missing 'resources' or 'relationships' key", nil
 	}
 	for i := range envelope.Relationships {
-		envelope.Relationships[i].Path = normalizeRelationshipPath(envelope.Relationships[i].Path)
+		envelope.Relationships[i].Path = normalizeRelationshipPath(kcapi.DefaultSpec(), envelope.Relationships[i].Path)
 	}
 	return envelope.Resources, envelope.Relationships, true, "", nil
 }

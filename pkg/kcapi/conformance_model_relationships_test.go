@@ -122,7 +122,7 @@ func TestConformance_OrganizationGroupRoleMappingKinds(t *testing.T) {
 			assert.True(t, pattern.BulkPayload)
 
 			assert.Equal(t, tc.parents, pathParentTypes(t, spec, pattern.Path))
-			assert.NotEmpty(t, RelationshipParamTypes(tc.kind))
+			assert.NotEmpty(t, currentSpec.RelationshipParamTypes(tc.kind))
 		})
 	}
 
@@ -146,6 +146,6 @@ func TestConformance_RelationshipParamTypesFollowRenamedSpec(t *testing.T) {
 		for label, resourceType := range kind.ParamTypes {
 			want[renamedParam(label)] = resourceType
 		}
-		assert.Equal(t, want, RelationshipParamTypes(kind.Name), "kind %s", kind.Name)
+		assert.Equal(t, want, currentSpec.RelationshipParamTypes(kind.Name), "kind %s", kind.Name)
 	}
 }

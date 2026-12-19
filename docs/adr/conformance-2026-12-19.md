@@ -21,10 +21,14 @@ and one known rule gives a result that looks like a difference).
 | ADR | Verdict |
 | --- | --- |
 | [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps |
-| [0002](0002-idempotent-apply-explicit-delete.md) | Met with one stated rule |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps |
 | [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps |
 | [0004](0004-full-spec-object-coverage.md) | Met with gaps |
 | [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps |
+
+This table gives the verdicts after the [Gap closure](#gap-closure) work. The
+sections before `Gap closure` describe the code of the first live run, and
+their numbers are not the current numbers.
 
 ## Offline results
 
@@ -155,6 +159,111 @@ Gaps:
 1. Keycloak type names are still hard-coded outside the registry, in `pkg/manifest` and `pkg/kcapi`.
 2. The registry and the field overrides are process-wide.
 3. A read of a pair relationship between two different types needs N x M requests.
+
+## Gap closure
+
+This section was added on 2026-12-19, after commit `b132032` and uncommitted
+work on it closed gaps of the sections above. It is in this file, and not in a
+new report, because the date is the same.
+
+### Offline results after the gap closure
+
+Measured on 2026-12-19 with `go test -count=1 ./...` and `go test -list`,
+and measured again after the last review fixes with the same numbers.
+
+- 9 of 9 packages with tests pass. 3 packages have no test files.
+- 486 top-level tests: 478 pass, 0 fail, 8 are skipped.
+- The 8 skipped tests are the 8 `TestLive_*` tests (`KEYCLOAK_LIVE_BASE_URL` is not set). The Docker integration test is deleted.
+- 95 tests have the name `TestConformance_*`: 24 in `pkg/kcapi`, 70 in `pkg/manifest`, 1 in `pkg/mcpserver`. All 95 pass.
+- `go test -race ./pkg/manifest/` needs about 333 s to 780 s. Run it with `-timeout 30m`. This number is from the lead of the work, not from this measurement.
+
+### Live results after the gap closure
+
+One run at 21:11 on 2026-12-19, Keycloak 26.7.1, 1143 s, 8 of 8 tests PASS.
+
+| Test | ADR | Result | Time | Measured |
+| --- | --- | --- | --- | --- |
+| `TestLive_ExportMatchesItsRealm` | 0003 | PASS | 705 s | 5,629 GET requests, 0 write requests. |
+| `TestLive_ApplyTwiceAndRoundTrip` | 0002, 0003 | PASS | 193 s | Second apply: 20 unchanged, 4 updated (write-only values). Apply of the export: 257 unchanged, 0 write requests. Negative control: after a change, `compare` gives no match and the apply gives 1 updated. |
+| `TestLive_ExportAppliesToEmptyRealm` | 0003 | PASS | 131 s | Second apply: 257 unchanged, 0 write requests. |
+| `TestLive_OmittedObjectStaysAndDeleteIsExplicit` | 0002 | PASS | 26 s | |
+| `TestLive_PartialNestedMapConverges` | 0002 | PASS | 1 s | Apply 2 and apply 3: unchanged, 0 write requests. |
+| `TestLive_EveryCollectionTypeIsFetchable` | 0004 | PASS | not recorded | 52 of 69 types read. 17 types are absent on the server (status 403, 404 or 501). 3 types are not listable. The spec has 76 types. |
+| `TestLive_EveryRealmGetOperationInvokes` | 0001 | PASS | not recorded | 40 of 40 operations. |
+| `TestLive_RelationshipKindsMatchDirectReads` | 0005 | PASS | not recorded | 13 relationship kinds, 121 relationships. |
+
+Size and cost of each export in `TestLive_ExportMatchesItsRealm`:
+
+| Realm | Resources | Relationships | GET requests |
+| --- | --- | --- | --- |
+| `master` | 120 | 113 | 309 |
+| `sync-source` | 152 | 149 | 285 |
+| `sync-source-2` | 147 | 147 | 283 |
+| `sync-target` | 317 | 312 | 955 |
+
+The test for the 4 realms went from 12,223 GET requests to 5,629 GET requests.
+The relationship counts are lower than in the first run, because a fetch now
+returns only the relationships of the fetched objects.
+
+### Live run after the last review fixes
+
+Third live run on 2026-12-19, Keycloak 26.7.1, one process, 1143 s, 8 of 8
+tests PASS. The log is `tmp/live-final3.log`. All result counts and request
+numbers are the same as in the 21:11 run.
+
+| Test | Result | Time | Measured |
+| --- | --- | --- | --- |
+| `TestLive_ExportMatchesItsRealm` | PASS | 705 s | 5,629 GET requests, 0 write requests. |
+| `TestLive_ApplyTwiceAndRoundTrip` | PASS | 193 s | Second apply: 20 unchanged, 4 updated. |
+| `TestLive_ExportAppliesToEmptyRealm` | PASS | 131 s | Second apply: 257 unchanged, 0 write requests. |
+| `TestLive_OmittedObjectStaysAndDeleteIsExplicit` | PASS | 26 s | |
+| `TestLive_PartialNestedMapConverges` | PASS | 1 s | |
+| `TestLive_EveryCollectionTypeIsFetchable` | PASS | not recorded | 52 of 69 types read. |
+| `TestLive_EveryRealmGetOperationInvokes` | PASS | not recorded | 40 of 40 operations. |
+| `TestLive_RelationshipKindsMatchDirectReads` | PASS | not recorded | 13 relationship kinds, 121 relationships. |
+
+The rule for a zero value that only the server has logged one key in this run:
+the key `verified` of `domains` of an organization.
+
+### State of each gap
+
+| ADR | Gap of the sections above | State | Evidence |
+| --- | --- | --- | --- |
+| 0001 | Only one real spec version was tested | Open | The repository has no second spec file for the offline tests. |
+| 0001 | `kong-yaml` is in `go.mod` and `vendor/` | Closed | `go.mod` and `vendor/` do not have it. |
+| 0002 | The rule for a value that only the server has is broad | Open | The rule stays. The live log shows that it is used only for the key `verified` of `domains` of an organization. |
+| 0002 | Write-only values give `updated` on each apply | Partly | The result is `updated` with a warning that names the fields (`TestConformance_WriteOnlyValueGivesWarning`). The update is still sent. |
+| 0003 | The canonical export sorts lists of objects by name | Closed | The export keeps the list order and sorts only `unordered` fields (`TestConformance_CanonicalExportKeepsListOrder`). |
+| 0003 | No round-trip test for each object type and for mixed subsets | Partly | `TestConformance_RoundTripEachType` proves 14 of 76 types on the fake server. `TestConformance_RoundTripSubsets` proves 66 subsets (11 types and 55 pairs). |
+| 0003 | References in nested objects keep the ids of the source server | Closed for the fields with a `reference` rule | The export writes the name, also for an object outside the export (`TestConformance_ReferenceFieldsAreExportedByName`, `TestConformance_SubsetExportHasNoForeignID`). A reference with no rule keeps the id. |
+| 0003 | The realm `demo` and YAML export files were not tested live | Open | No live run. |
+| 0004 | Some collections were not read (server status) | Open | 17 of 69 types are absent on the test server. Types with no list operation are reported (3). |
+| 0004 | Keycloak type names are hard-coded outside the registry | Partly | The vocabulary test is a ratchet. 10 literals stay: 6 in `pkg/kcapi/contracts.go` (`priorityRules`), 1 in `knowledge.go`, 1 in `runtime.go`, 1 in `pkg/manifest/manifest.go`, 1 in `pkg/mcpserver/server.go`. |
+| 0004 | Action endpoints are reachable through `invoke` only | Closed as a stated rule | 35 action paths with no schema and no GET are not resource types. A manifest cannot name them. |
+| 0005 | Keycloak type names are hard-coded outside the registry | Partly | Same as the row of ADR 0004. |
+| 0005 | The registry and the field overrides are process-wide | Partly | Each `Spec` that is loaded from a path keeps its own tables (`TestService_KeepsItsOwnRegistry`). The functions with no service (`NormalizeForApply`, `NormalizeRoundTrip`, `CompareRoundTrip`, `LoadPaths`, `Resource.Identifier`, `Resource.Name`) use the spec of the last load. A `Spec` from bytes or from a URL has no override directory. |
+| 0005 | A pair relationship read needs N x M requests | Closed | A parent of a different type is read from the mappings listing (`TestConformance_DifferentTypeParentsAreReadFromTheMappingsListing`). The live export went from 12,223 to 5,629 GET requests. |
+
+Types that `TestConformance_RoundTripEachType` does not prove: 54 types have no
+create operation or no list operation, and 8 types cannot be seeded on the fake
+server (`authenticationexecution`, `authenticatorconfig`, `certificate`,
+`credential`, `globalrequestresult`, `localization`, `policy`,
+`resourceserver`).
+
+### New open gaps
+
+1. A manifest value that is a zero value and that the server does not store gives `updated` on each apply. The rule that made the two sides equal was removed after a review, because it hid values that the user set.
+2. A new live run deletes an old throwaway realm only when it is older than 2 hours.
+
+### Verdicts after the gap closure
+
+| ADR | Verdict | Open or partly closed |
+| --- | --- | --- |
+| [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps | One spec version tested. |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps | Server-only zero rule is broad. A manifest zero value that the server does not store gives `updated`. Write-only values give `updated` with a warning. |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps | Round trip proved for 14 of 76 types and 66 subsets. Realm `demo` and YAML export files not tested live. |
+| [0004](0004-full-spec-object-coverage.md) | Met with gaps | 10 vocabulary literals outside the registry. 17 types absent on the test server. |
+| [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps | 10 vocabulary literals outside the registry. Functions with no service use the spec of the last load. |
 
 ## Not checked
 

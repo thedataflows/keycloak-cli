@@ -13,6 +13,9 @@ type Spec struct {
 
 	resolverCache resolverCache
 	cache         specCache
+	// knowledge is the registry and the field tables of the spec, with the
+	// override files of its directory. It is nil for a spec with no path.
+	knowledge *knowledge
 }
 
 // specCache holds values that are derived from the spec one time, on first use.

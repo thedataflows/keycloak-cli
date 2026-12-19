@@ -1,7 +1,7 @@
 # Design: Organization-scoped group hierarchies at arbitrary depth (ISSUE 0006)
 
 - **Date**: 2026-07-29
-- **Issue**: [ISSUE 0006](../../issues/0006-org-scoped-group-deep-nesting.md)
+- **Issue**: ISSUE 0006 (done and deleted, see [issues index](../../issues/index.md))
 - **Approach chosen**: Native + caller-driven (option 1 in the issue)
 
 ## Problem

@@ -37,8 +37,25 @@ historical context. Deviations from the design as actually built (checked agains
   a successor design. The registry also holds field rules (`FieldRule`, roles `reference`,
   `deferred`, `owned-parent`, `owner`, `parent-address`, `id-alias`, `unordered`) and the names of
   the paging and filter query parameters. The keys `fieldRules` and `queryParams` of
-  `relationship-overrides.yaml` change them. The registry and the field overrides are
-  process-wide: `DefaultRegistry()` returns one registry for all clients of the process.
+  `relationship-overrides.yaml` change them.
+- The registry and the field tables are kept for each `Spec` that is loaded from a path
+  (`kcapi.New` with `SpecSource.Path`, `Client.Reload`, `NewRuntimeClient` with a spec path).
+  The load reads `relationship-overrides.yaml`, `field-overrides.yaml` and
+  `built-in-resources.yaml` of the spec directory, and a later load does not change the tables
+  of an earlier `Spec`. The `Spec` methods read them: `Spec.Registry`, `Spec.FieldReferences`,
+  `Spec.UnorderedFields`, `Spec.MergedFields`, `Spec.IsBuiltIn`, `Spec.DoNotCreate`,
+  `Spec.IdentifierOf`, `Spec.NameOf` and the others.
+- `kcapi.DefaultSpec` returns the spec of the last load from a path. The functions that have
+  no service use it: `manifest.NormalizeForApply`, `manifest.NormalizeRoundTrip`,
+  `manifest.CompareRoundTrip` and `manifest.LoadPaths`. A `Spec` from bytes or from a URL has no
+  override directory: it uses the tables of the last load.
+- `Spec.RootType` returns the type that the realm placeholder of the spec addresses. The code
+  does not assume the name `realm`.
+- The admin prefix comes from the spec: `Spec.RealmPath` is the leading part that most
+  operations share, and `Spec.RealmCollectionPath` is that path without the placeholder. The
+  registry removes this prefix from relationship paths. Outside the registry files, `pkg/kcapi`
+  and `pkg/manifest` have no literal `/admin/realms`
+  (`TestConformance_NoAdminPrefixOrPagingLiteralOutsideRegistry`).
 - `Config.Credentials` **validates the intended grant shape only** (password pair vs client
   secret, mutual exclusivity); the actual token values are resolved from the environment
   (`KEYCLOAK_ACCESS_TOKEN`/`KEYCLOAK_REFRESH_TOKEN`) exactly as the CLI's `.env` flow does.
@@ -57,7 +74,7 @@ historical context. Deviations from the design as actually built (checked agains
   the id, not the alias. `Resolve` works for `roles` and `client-scopes`.
 - Volatile fields are stripped at every depth of resource data, but not in the `attributes`
   and `config` maps. `removeVolatile` in
-  `field-overrides.yaml` sets these fields. The keys `identifiers`, `display` and `sortKeys` of
+  `field-overrides.yaml` sets these fields. The keys `identifiers`, `display`, `sortKeys` and `nameFields` of
   that file replace the identifier fields, the display field and the list sort fields.
 - Token refresh uses `KEYCLOAK_REALM` (default `master`). `.env` is written with mode `0600`.
   Tokens and passwords are not written to the debug log.

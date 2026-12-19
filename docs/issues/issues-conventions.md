@@ -81,8 +81,10 @@ Every issue has these sections, in order:
   in the same edit that flips the status.
 - Move to `wont-do` when the work is rejected; add one line in **Notes**
   explaining why.
-- Done and won't-do issues stay in the repository. They are the
-  project's memory — never delete them, never reuse their numbers.
+- Delete a done or won't-do issue when there is evidence that cannot be
+  denied: a test in the repository that proves it, or the rejection note.
+  Record the number, the title and the test in [index.md](index.md). The
+  file stays in the git history. Never reuse a number.
 
 ## Relationship to ADRs
 
