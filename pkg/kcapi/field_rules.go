@@ -2,6 +2,7 @@ package kcapi
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -32,9 +33,21 @@ const (
 	// FieldRuleUnordered: Field of Type is a set. Keycloak does not keep the
 	// order of its items, so the order is not a difference in an apply.
 	FieldRuleUnordered = "unordered"
+	// FieldRuleNotPortable: the value under Key in the map Field of Type is
+	// correct only in the realm that it came from. An apply does not send it.
+	FieldRuleNotPortable = "not-portable"
+	// FieldRuleFullRepresentation: the list of Type leaves out data in its
+	// brief form. A fetch always asks for the full form.
+	FieldRuleFullRepresentation = "full-representation"
+	// FieldRuleOmitOnCreate: the server gives Field of Type. A create request
+	// does not send it.
+	FieldRuleOmitOnCreate = "omit-on-create"
+	// FieldRuleMerged: Field of Type is a map that the server merges with its
+	// own keys. A key that only the server has is not a difference.
+	FieldRuleMerged = "merged"
 )
 
-var fieldRuleRoles = []string{FieldRuleReference, FieldRuleDeferred, FieldRuleOwnedParent, FieldRuleOwner, FieldRuleParentAddress, FieldRuleIDAlias, FieldRuleUnordered}
+var fieldRuleRoles = []string{FieldRuleReference, FieldRuleDeferred, FieldRuleOwnedParent, FieldRuleOwner, FieldRuleParentAddress, FieldRuleIDAlias, FieldRuleUnordered, FieldRuleNotPortable, FieldRuleFullRepresentation, FieldRuleOmitOnCreate, FieldRuleMerged}
 
 // The roles of a query parameter rule. A rule gives the name of the query
 // parameter that has the role in Keycloak; the spec does not say which
@@ -105,11 +118,14 @@ func (s *Spec) QueryParamName(role string) string {
 // spec has Path. The fieldRules list of relationship-overrides.yaml adds,
 // changes and disables rules.
 type FieldRule struct {
-	Role      string `yaml:"role"`
-	Type      string `yaml:"type"`
-	Field     string `yaml:"field,omitempty"`
-	Target    string `yaml:"target,omitempty"`
-	ByID      bool   `yaml:"byId,omitempty"`
+	Role   string `yaml:"role"`
+	Type   string `yaml:"type"`
+	Field  string `yaml:"field,omitempty"`
+	Key    string `yaml:"key,omitempty"`
+	Target string `yaml:"target,omitempty"`
+	ByID   bool   `yaml:"byId,omitempty"`
+	// MapValues: Field is a map, and each value of the map is the reference.
+	MapValues bool   `yaml:"mapValues,omitempty"`
 	When      string `yaml:"when,omitempty"`
 	NameField string `yaml:"nameField,omitempty"`
 	Path      string `yaml:"path,omitempty"`
@@ -118,7 +134,7 @@ type FieldRule struct {
 
 // sameRule reports whether two rules are the same entry of the registry.
 func (rule FieldRule) sameRule(other FieldRule) bool {
-	return rule.Role == other.Role && rule.Type == other.Type && rule.Field == other.Field &&
+	return rule.Role == other.Role && rule.Type == other.Type && rule.Field == other.Field && rule.Key == other.Key &&
 		readPathKey(rule.Path) == readPathKey(other.Path)
 }
 
@@ -129,6 +145,17 @@ func defaultFieldRules() []FieldRule {
 		{Role: FieldRuleReference, Type: "user", Field: "serviceAccountClientId", Target: "client"},
 		{Role: FieldRuleReference, Type: "component", Field: "parentId", Target: "component", ByID: true},
 		{Role: FieldRuleReference, Type: "group", Field: "parentId", Target: "group", ByID: true},
+		// The user of a user federation names the provider component.
+		{Role: FieldRuleReference, Type: "user", Field: "federationLink", Target: "component", ByID: true},
+		// Each value of the binding overrides of a client is the id of a flow.
+		{Role: FieldRuleReference, Type: "client", Field: "authenticationFlowBindingOverrides", Target: "authenticationflow", ByID: true, MapValues: true},
+		// The session timeouts of a client must be in the limits of its realm.
+		{Role: FieldRuleNotPortable, Type: "client", Field: "attributes", Key: "client.session.idle.timeout"},
+		{Role: FieldRuleNotPortable, Type: "client", Field: "attributes", Key: "client.session.max.lifespan"},
+		// The brief form of an organization has no attributes.
+		{Role: FieldRuleFullRepresentation, Type: "organization"},
+		// The server adds its own keys to the attributes of a realm.
+		{Role: FieldRuleMerged, Type: "realm", Field: "attributes"},
 		{Role: FieldRuleDeferred, Type: "realm", Field: "defaultRole", Target: "role"},
 		// The service account user of a client is not in the user list.
 		{Role: FieldRuleOwnedParent, Type: "client", When: "serviceAccountsEnabled", Target: "user", Path: "/clients/{client-uuid}/service-account-user"},
@@ -140,6 +167,9 @@ func defaultFieldRules() []FieldRule {
 	}
 	for _, field := range []string{"browserFlow", "registrationFlow", "directGrantFlow", "resetCredentialsFlow", "clientAuthenticationFlow", "dockerAuthenticationFlow", "firstBrokerLoginFlow"} {
 		rules = append(rules, FieldRule{Role: FieldRuleDeferred, Type: "realm", Field: field, Target: "authenticationflow"})
+	}
+	for _, resourceType := range []string{"authenticationflow", "client", "group", "realm", "protocolmapper"} {
+		rules = append(rules, FieldRule{Role: FieldRuleOmitOnCreate, Type: resourceType, Field: "id"})
 	}
 	// The fields that Keycloak keeps as a set.
 	for _, set := range [][]string{
@@ -226,7 +256,7 @@ func (s *Spec) pathsByKey() map[string]string {
 	s.cache.pathKeysOnce.Do(func() {
 		s.cache.pathKeys = make(map[string]string)
 		s.ForEachOperation(func(path, _ string, _ *v3.Operation, _ *v3.PathItem) {
-			s.cache.pathKeys[readPathKey(path)] = path
+			s.cache.pathKeys[readPathKey(s.NormalizeRelationshipPath(path))] = path
 		})
 	})
 	return s.cache.pathKeys
@@ -276,6 +306,61 @@ func (s *Spec) OwnerRule(resourceType string) (FieldRule, bool) {
 	return FieldRule{}, false
 }
 
+// NotPortableKeys returns, for each map field of resourceType, the keys whose
+// values an apply does not send (the session timeouts of a client).
+func (s *Spec) NotPortableKeys(resourceType string) map[string][]string {
+	keys := make(map[string][]string)
+	for _, rule := range s.fieldRules(FieldRuleNotPortable) {
+		if rule.Type == resourceType {
+			keys[rule.Field] = append(keys[rule.Field], rule.Key)
+		}
+	}
+	return keys
+}
+
+// NeedsFullRepresentation reports whether a fetch of the list of resourceType
+// must always ask for the full representation.
+func (s *Spec) NeedsFullRepresentation(resourceType string) bool {
+	return slices.ContainsFunc(s.fieldRules(FieldRuleFullRepresentation), func(rule FieldRule) bool { return rule.Type == resourceType })
+}
+
+// OmitOnCreateFields returns the fields of resourceType that a create request
+// does not send.
+func (s *Spec) OmitOnCreateFields(resourceType string) []string {
+	var fields []string
+	for _, rule := range s.fieldRules(FieldRuleOmitOnCreate) {
+		if rule.Type == resourceType {
+			fields = append(fields, rule.Field)
+		}
+	}
+	return fields
+}
+
+// MergedFields returns the map fields of resourceType that the server merges
+// with its own keys.
+func (s *Spec) MergedFields(resourceType string) []string {
+	var fields []string
+	for _, rule := range s.fieldRules(FieldRuleMerged) {
+		if rule.Type == resourceType {
+			fields = append(fields, rule.Field)
+		}
+	}
+	return fields
+}
+
+// IsRelationshipView reports whether resourceType is a view of a relationship
+// and not an object: its collection GET is the read path of a relationship
+// kind of the registry (the members of an organization).
+func (s *Spec) IsRelationshipView(resourceType string) bool {
+	contracts, _ := s.ResourceContracts()
+	get, ok := contracts[resourceType].Operations[http.MethodGet]
+	if !ok {
+		return false
+	}
+	_, isKind := DefaultRegistry().ByPath(s.NormalizeRelationshipPath(get.Path))
+	return isKind
+}
+
 // IDFields returns the fields that can hold the id of an object of
 // resourceType: "id", and the other names that the registry gives.
 func (s *Spec) IDFields(resourceType string) []string {
@@ -306,10 +391,10 @@ func (s *Spec) UnorderedFields(resourceType string) []string {
 // "" when no rule matches. Only the literal segments are compared, so a spec
 // with other parameter names gives the same answer.
 func (s *Spec) ParentAddressField(path string, segment int) string {
-	key := readPathKey(path)
+	key := readPathKey(s.NormalizeRelationshipPath(path))
 	offset := len(strings.Split(path, "/")) - len(strings.Split(key, "/"))
 	for _, rule := range s.fieldRules(FieldRuleParentAddress) {
-		ruleKey := readPathKey(rule.Path)
+		ruleKey := readPathKey(s.NormalizeRelationshipPath(rule.Path))
 		if key != ruleKey && !strings.HasPrefix(key, ruleKey+"/") {
 			continue
 		}

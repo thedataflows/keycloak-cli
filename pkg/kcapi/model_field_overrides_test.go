@@ -122,6 +122,35 @@ func TestInstallDefaultFieldOverrides_IdentityAndSortKeys(t *testing.T) {
 		NormalizeValueForRoundTrip([]interface{}{item("b", "y"), item("a", "z")}, false), "alias is the first sort key")
 }
 
+// K1: the identity table of the registry is the one source of the identifier
+// and of the name of a resource. An override of field-overrides.yaml changes
+// Resource.Identifier and Resource.Name too.
+func TestFieldOverrides_IdentifierOverrideIsObeyedEverywhere(t *testing.T) {
+	restoreFieldState(t)
+	identifiers, display, names := maps.Clone(defaultIdentifierFields), maps.Clone(defaultDisplayFields), nameFields
+	t.Cleanup(func() { defaultIdentifierFields, defaultDisplayFields, nameFields = identifiers, display, names })
+	myApp := Resource{Type: "client", Data: map[string]interface{}{"clientId": "my-app", "name": "My App", "title": "T"}}
+	require.Equal(t, "my-app", myApp.Identifier())
+	require.Equal(t, "my-app", myApp.Name())
+
+	dir := t.TempDir()
+	overrides := "nameFields: [title, name]\noverrides:\n  - type: client\n    identifiers: [name]\n    display: name\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "field-overrides.yaml"), []byte(overrides), 0o644))
+	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(dir, "spec.json")))
+
+	assert.Equal(t, "My App", myApp.Identifier())
+	assert.Equal(t, "My App", myApp.Name())
+	assert.Equal(t, "T", myApp.DisplayName(), "the name fields of the override file")
+	assert.Equal(t, "T", NameOf(Resource{Data: myApp.Data}, ResourceIdentity{}))
+}
+
+// K6: the volatile and the write-only fields have one table. The sets in use
+// before an install are the sets of that table.
+func TestFieldTables_OneSourceBeforeAnInstall(t *testing.T) {
+	assert.True(t, isVolatileField("types"), "the volatile table of the identity provider")
+	assert.Contains(t, writeOnlyResourceFields["identityprovider"], "clientSecret")
+}
+
 // An install starts from the defaults: the overrides of an earlier install
 // (an other spec directory) are gone.
 func TestInstallDefaultFieldOverrides_StartsFromDefaults(t *testing.T) {

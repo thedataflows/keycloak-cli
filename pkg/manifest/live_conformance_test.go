@@ -64,7 +64,9 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	second, _ := env.apply(t, generated, manifest.ApplyOptions{})
 	assert.Zero(t, second.Failed, "second apply of the generated manifest")
 	assert.Zero(t, liveActions(second)["created"], "the second apply must create nothing")
-	t.Logf("still updated in the second apply: %d objects (see the apply lines above)", liveActions(second)["updated"])
+	// Only an object with a write-only value can be updated again: the server
+	// does not return the value, so the apply cannot compare it.
+	env.assertUpdatedHaveWriteOnlyValue(t, liveLoad(t, generated), second)
 
 	first := env.export(t, realm)
 	exportApply, writes := env.apply(t, first, manifest.ApplyOptions{})
@@ -77,6 +79,28 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 
 	report := env.compare(t, liveLoad(t, first), realm)
 	assert.True(t, report.Match, "the export does not match its realm")
+
+	// Negative control: one changed field of one client must be a difference
+	// for compare and one update for apply.
+	changed := liveLoad(t, first)
+	seeded := liveLoad(t, generated).Resources
+	index := slices.IndexFunc(changed.Resources, func(resource manifest.Resource) bool {
+		return resource.Type == "client" && resource.ParentType == "" && slices.ContainsFunc(seeded, func(seed manifest.Resource) bool {
+			return seed.Type == "client" && seed.Name() == resource.Name()
+		})
+	})
+	require.GreaterOrEqual(t, index, 0, "the export has no client of the generated manifest")
+	client := changed.Resources[index]
+	client.Data["description"] = "changed by the live test"
+	report = env.compare(t, changed, realm)
+	assert.False(t, report.Match, "compare must find the changed description of client %s", client.Name())
+	if assert.Len(t, report.MismatchedResources, 1) {
+		assert.Equal(t, client.Name(), report.MismatchedResources[0].Expected.Name())
+	}
+	changedApply, writes := env.applyLoaded(t, changed, manifest.ApplyOptions{})
+	assert.Zero(t, changedApply.Failed, "apply of the changed export")
+	assert.Equal(t, 1, liveActions(changedApply)["updated"], "the apply must update the changed client and no other object")
+	assert.Positive(t, writes, "the apply of the changed export must send a write request")
 }
 
 // TestLive_ExportAppliesToEmptyRealm (ADR 0003): the export of a realm, with
@@ -164,6 +188,32 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	assert.Zero(t, again.Failed, "second delete run")
 }
 
+// TestLive_PartialNestedMapConverges (ADR 0002): the manifest of a realm has
+// one key of the attributes, and the server adds its own keys. The third
+// apply of the same manifest sends no write request.
+func TestLive_PartialNestedMapConverges(t *testing.T) {
+	env := newLiveEnv(t)
+	realm := env.throwawayRealm(t)
+	loaded := func() manifest.LoadResult {
+		return manifest.LoadResult{Resources: []manifest.Resource{{Type: "realm", Realm: realm, Data: map[string]interface{}{
+			"realm": realm, "enabled": true, "attributes": map[string]interface{}{"frontendUrl": "http://example.invalid"},
+		}}}}
+	}
+	for run := 1; run <= 3; run++ {
+		report, writes := env.applyLoaded(t, loaded(), manifest.ApplyOptions{})
+		assert.Zero(t, report.Failed, "apply %d", run)
+		for _, result := range report.Results {
+			t.Logf("apply %d: %s %q action=%s, %d write requests", run, result.Resource, result.Name, result.Action, writes)
+		}
+		if run > 1 && writes > 0 {
+			env.logDifferences(t, loaded(), realm, "realm")
+		}
+		if run == 3 {
+			assert.Zero(t, writes, "the third apply of the same manifest must send no write request")
+		}
+	}
+}
+
 // TestLive_EveryCollectionTypeIsFetchable (ADR 0004, read-only): each
 // resource type of the spec with a collection GET is fetched with no failure,
 // but for the statuses with which the server says that it does not have the
@@ -173,7 +223,7 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 	contracts, err := env.svc.Spec().ResourceContracts()
 	require.NoError(t, err)
 
-	total, clean := 0, 0
+	total, read, absent := 0, 0, 0
 	for _, resourceType := range slices.Sorted(maps.Keys(contracts)) {
 		if _, err := env.svc.Spec().Resolver().ResolveResourceOperation(resourceType, "", http.MethodGet, kcapi.OperationCollection); err != nil {
 			continue
@@ -184,32 +234,38 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 			t.Errorf("fetch %s: %v", resourceType, err)
 			continue
 		}
-		failed := false
-		absent := make(map[int]int)
+		notListable := false
+		var statuses []int
 		for _, failure := range report.Failures {
-			switch status := liveStatus(failure.Err); {
-			case errors.Is(failure.Err, manifest.ErrNotListable):
+			if errors.Is(failure.Err, manifest.ErrNotListable) {
 				// The best candidate of the resolver was an item path: the type
 				// has no collection GET, and the fetch reports that.
-				total--
-				failed = true
-				t.Logf("fetch %s: reported as not listable, not a type with a collection GET", resourceType)
-			case slices.Contains([]int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusNotImplemented}, status):
-				// An answer of the server, not a fault of the library.
-				absent[status]++
-			default:
-				failed = true
+				notListable = true
+				continue
+			}
+			statuses = append(statuses, liveStatus(failure.Err))
+		}
+		if notListable {
+			total--
+			t.Logf("fetch %s: reported as not listable, not a type with a collection GET", resourceType)
+			continue
+		}
+		if len(statuses) > 0 {
+			slices.Sort(statuses)
+			t.Logf("fetch %s: %d objects, statuses of the failures %v", resourceType, len(report.Resources), statuses)
+		}
+		switch liveFetchClass(len(report.Resources), statuses) {
+		case "read":
+			read++
+		case "absent":
+			absent++
+		default:
+			for _, failure := range report.Failures {
 				t.Errorf("fetch %s: %s", resourceType, failure)
 			}
 		}
-		if len(absent) > 0 {
-			t.Logf("fetch %s: %d objects, server statuses of absent collections (status: count) %v", resourceType, len(report.Resources), absent)
-		}
-		if !failed {
-			clean++
-		}
 	}
-	t.Logf("%d of %d resource types with a collection GET are fetched with no failure (the spec has %d types)", clean, total, len(contracts))
+	t.Logf("%d of %d resource types with a collection GET are read; %d types have no object, the server says that it does not have their collections (the spec has %d types)", read, total, absent, len(contracts))
 }
 
 // TestLive_EveryRealmGetOperationInvokes (ADR 0001, read-only): each GET
@@ -246,18 +302,41 @@ func TestLive_EveryRealmGetOperationInvokes(t *testing.T) {
 	t.Logf("%d of %d GET operations with only the realm in the path are invoked with no error", good, total)
 }
 
-// TestLive_RelationshipKindsMatchDirectReads (ADR 0005, read-only): the
-// number of relationships of each kind in a fetch is the number that direct
-// reads of the relationship paths give for the same parents.
+// TestLive_RelationshipKindsMatchDirectReads (ADR 0005): the number of
+// relationships of each kind in a fetch is the number that direct reads of
+// the relationship paths give for the same parents, and the fetch has each
+// relationship of the manifest that made the realm.
 func TestLive_RelationshipKindsMatchDirectReads(t *testing.T) {
 	env := newLiveEnv(t)
-	const realm = "sync-source"
-	if !slices.Contains(env.serverRealms(t), realm) {
-		t.Skipf("the server has no realm %s", realm)
-	}
+	realm := env.throwawayRealm(t)
+	generated, _ := env.seed(t, realm)
 	spec := env.svc.Spec()
+
+	// The generated manifest has no relationship between two different parent
+	// types. Add one: a role of the first client for the first user.
+	pair := liveLoad(t, generated)
+	first := func(resourceType string) string {
+		index := slices.IndexFunc(pair.Resources, func(resource manifest.Resource) bool {
+			return resource.Type == resourceType && resource.ParentType == ""
+		})
+		require.GreaterOrEqual(t, index, 0, "the generated manifest has no %s", resourceType)
+		return pair.Resources[index].Name()
+	}
+	user, client := first("user"), first("client")
+	mapping, err := manifest.NewRelationshipOperation("{realm}/users/{user-id}/role-mappings/clients/{client-id}", http.MethodPost,
+		map[string]string{"realm": realm, "user-id": user, "client-id": client}, []interface{}{map[string]interface{}{"name": "live-reader"}})
+	require.NoError(t, err)
+	mapping.Kind = "user-client-role-mapping"
+	pairApply, _ := env.applyLoaded(t, manifest.LoadResult{
+		Resources:     []manifest.Resource{{Type: "role", Realm: realm, ParentType: "client", Data: map[string]interface{}{"name": "live-reader", "clientUuid": client}}},
+		Relationships: []manifest.RelationshipOperation{mapping},
+	}, manifest.ApplyOptions{})
+	require.Zero(t, pairApply.Failed, "apply of the role of client %s and its mapping to user %s", client, user)
+
+	getsBefore := env.transport.snapshot()[http.MethodGet]
 	fetched, err := env.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: liveCoreTypes, IncludeRelationships: true})
 	require.NoError(t, err)
+	t.Logf("fetch of %s with relationships: %d GET requests", realm, env.transport.snapshot()[http.MethodGet]-getsBefore)
 	for _, failure := range fetched.Failures {
 		if !failure.NotFound {
 			t.Errorf("fetch failure: %s", failure)
@@ -321,4 +400,19 @@ func TestLive_RelationshipKindsMatchDirectReads(t *testing.T) {
 		assert.Equal(t, direct, inFetch[pattern.Kind], "relationship kind %s (%s)", pattern.Kind, pattern.Path)
 	}
 	t.Logf("%d relationship kinds with relationships, %d kinds in the spec, %d relationships in the fetch", kinds, len(patterns), len(fetched.Relationships))
+
+	// The parents of a pair kind come from the fetch itself, so the direct
+	// reads cannot find a lost pair. The manifest is the independent source.
+	seeded := make(map[string]map[string]struct{})
+	for _, relationship := range append(pair.Relationships, mapping) {
+		if seeded[relationship.Kind] == nil {
+			seeded[relationship.Kind] = make(map[string]struct{})
+		}
+		seeded[relationship.Kind][relationship.Path] = struct{}{}
+	}
+	require.NotEmpty(t, seeded, "the generated manifest has no relationship")
+	for _, kind := range slices.Sorted(maps.Keys(seeded)) {
+		t.Logf("%s: %d in the manifest, %d in the fetch", kind, len(seeded[kind]), inFetch[kind])
+		assert.GreaterOrEqual(t, inFetch[kind], len(seeded[kind]), "the fetch lost relationships of kind %s", kind)
+	}
 }

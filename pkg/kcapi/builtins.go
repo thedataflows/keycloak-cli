@@ -3,6 +3,7 @@ package kcapi
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,11 @@ import (
 type BuiltInResource struct {
 	Type  string   `yaml:"type"`
 	Names []string `yaml:"names"`
+	// Remove takes names out of the table.
+	Remove []string `yaml:"remove,omitempty"`
+	// DoNotCreate puts the entry in the table of the objects that the server
+	// makes, and that an apply does not create.
+	DoNotCreate bool `yaml:"doNotCreate,omitempty"`
 }
 
 // BuiltInResourcesFile is the top-level shape of a built-in resources YAML file.
@@ -31,6 +37,19 @@ var defaultBuiltInResourceNames = map[string][]string{
 		"service_account", "web-origins",
 	},
 }
+
+// defaultDoNotCreateNames are the objects that the server makes with their
+// parent. A create request for them fails, so an apply does not create them.
+var defaultDoNotCreateNames = map[string][]string{
+	// The authorization resource of a client with authorization enabled.
+	"resource": {"Default Resource"},
+}
+
+// The built-in values of the two tables: each install starts from them.
+var (
+	builtinBuiltInResourceNames = maps.Clone(defaultBuiltInResourceNames)
+	builtinDoNotCreateNames     = maps.Clone(defaultDoNotCreateNames)
+)
 
 // LoadBuiltInResources reads built-in resource overrides from a YAML file.
 func LoadBuiltInResources(path string) ([]BuiltInResource, error) {
@@ -52,10 +71,14 @@ func ApplyBuiltInResources(overrides []BuiltInResource) error {
 		if override.Type == "" {
 			return fmt.Errorf("built-in resource override missing required field 'type'")
 		}
-		defaultBuiltInResourceNames[override.Type] = patchFieldList(
-			defaultBuiltInResourceNames[override.Type],
+		table := defaultBuiltInResourceNames
+		if override.DoNotCreate {
+			table = defaultDoNotCreateNames
+		}
+		table[override.Type] = patchFieldList(
+			table[override.Type],
 			override.Names,
-			nil,
+			override.Remove,
 		)
 	}
 	return nil
@@ -69,6 +92,8 @@ func InstallDefaultBuiltInResources(specPath string) error {
 	overridePath := filepath.Join(specDir, "built-in-resources.yaml")
 
 	IsBuiltInResource = builtInResourceMatcher
+	defaultBuiltInResourceNames = maps.Clone(builtinBuiltInResourceNames)
+	defaultDoNotCreateNames = maps.Clone(builtinDoNotCreateNames)
 
 	overrides, err := LoadBuiltInResources(overridePath)
 	if err != nil {
@@ -87,10 +112,16 @@ func InstallDefaultBuiltInResources(specPath string) error {
 var IsBuiltInResource = func(Resource) bool { return false }
 
 func builtInResourceMatcher(resource Resource) bool {
-	names, ok := defaultBuiltInResourceNames[resource.Type]
-	if !ok {
-		return false
-	}
+	return matchesName(defaultBuiltInResourceNames[resource.Type], resource)
+}
+
+// DoNotCreate reports whether the server makes the resource, so that an
+// apply must not create it.
+func (s *Spec) DoNotCreate(resource Resource) bool {
+	return matchesName(defaultDoNotCreateNames[resource.Type], resource)
+}
+
+func matchesName(names []string, resource Resource) bool {
 	name := builtInResourceName(resource)
 	for _, candidate := range names {
 		if matchSimplePattern(name, candidate) {
@@ -101,19 +132,10 @@ func builtInResourceMatcher(resource Resource) bool {
 }
 
 func builtInResourceName(resource Resource) string {
-	if name := stringField(resource.Data, "clientId"); name != "" {
+	if name := strings.TrimSpace(resource.Name()); name != "" {
 		return name
 	}
-	if name := stringField(resource.Data, "name"); name != "" {
-		return name
-	}
-	if name := stringField(resource.Data, "alias"); name != "" {
-		return name
-	}
-	if name := stringField(resource.Data, "username"); name != "" {
-		return name
-	}
-	return stringField(resource.Data, "realm")
+	return firstStringField(resource.Data, nameFields)
 }
 
 func matchSimplePattern(value, pattern string) bool {

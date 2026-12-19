@@ -1,9 +1,6 @@
 # github.com/alecthomas/kong v1.16.1
 ## explicit; go 1.20
 github.com/alecthomas/kong
-# github.com/alecthomas/kong-yaml v0.2.0
-## explicit; go 1.18
-github.com/alecthomas/kong-yaml
 # github.com/bahlo/generic-list-go v0.2.0
 ## explicit; go 1.18
 github.com/bahlo/generic-list-go
@@ -154,4 +151,3 @@ golang.org/x/time/rate
 ## explicit; go 1.11
 # gopkg.in/yaml.v3 v3.0.1
 ## explicit
-gopkg.in/yaml.v3

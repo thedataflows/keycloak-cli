@@ -15,7 +15,8 @@ import (
 // path), not the contracts. Each operation that the spec declares on a
 // segment must be in the contract of a resource type. An operation that has
 // no contract is in the test output with the cause, and the test fails. A
-// POST-only path with no named schema is an action: Invoke reaches it.
+// write operation of a type with no schema and no GET is an action (C1): it
+// is in the test output, it is an operation of the spec, and Invoke reaches it.
 func TestConformance_EverySpecResourceHasAContract(t *testing.T) {
 	raw := realSpecBytes(t)
 	var doc struct {
@@ -64,8 +65,10 @@ func TestConformance_EverySpecResourceHasAContract(t *testing.T) {
 				typesBySegment[segment][resourceType] = struct{}{}
 			}
 			switch {
-			case len(declared) == 1 && method == "POST" && !strings.Contains(string(item["post"]), "#/components/schemas/"):
-				actions = append(actions, path)
+			case len(types) == 0 && method != "GET":
+				_, err := spec.OperationContract(path, method)
+				require.NoError(t, err, "%s %s", method, path)
+				actions = append(actions, method+" "+path)
 			case len(types) == 0:
 				missing = append(missing, method+" "+path+": no resource type has this operation in its contract")
 			}

@@ -42,31 +42,6 @@ func renameTemplateParams(template, source string) string {
 	})
 }
 
-// relationshipPathIndicators are in wildcardPath form.
-var relationshipPathIndicators = []string{
-	"/role-mappings",
-	"/scope-mappings",
-	"/users/{}/groups",
-	"/groups/{}/members",
-	"/groups/{}/role-mappings",
-	"/roles-by-id/{}/composites",
-	"/federated-identity",
-	"/default-groups",
-	"/default-default-client-scopes",
-	"/default-optional-client-scopes",
-	"/default-client-scopes",
-	"/optional-client-scopes",
-	"/organizations",
-}
-
-var relationshipSchemaNames = map[string]struct{}{
-	"RoleRepresentation":              {},
-	"GroupRepresentation":             {},
-	"MappingsRepresentation":          {},
-	"FederatedIdentityRepresentation": {},
-	"UserRepresentation":              {},
-}
-
 type RelationshipTemplate struct {
 	Template       string
 	Method         string
@@ -122,7 +97,7 @@ func ValidateRelationshipOperations(spec *Spec, ops []RelationshipOperation) err
 }
 
 func validateRelationshipOperation(spec *Spec, rel *RelationshipOperation, matchers []templateMatcher) error {
-	normalized := normalizeRelationshipPath(rel.Path)
+	normalized := spec.NormalizeRelationshipPath(rel.Path)
 	if normalized == "" {
 		return fmt.Errorf("path is required")
 	}
@@ -162,6 +137,8 @@ func validateRelationshipOperation(spec *Spec, rel *RelationshipOperation, match
 	return spec.ValidateOperationRequest(spec.RealmCollectionPath()+"/"+selected.template.Template, selected.template.Method, request)
 }
 
+// CollectRelationshipTemplates returns the write operations of the spec: each
+// one is a possible relationship operation of a manifest.
 func CollectRelationshipTemplates(spec *Spec) ([]RelationshipTemplate, error) {
 	entries := make([]RelationshipTemplate, 0)
 	seen := make(map[string]struct{})
@@ -181,13 +158,6 @@ func CollectRelationshipTemplates(spec *Spec) ([]RelationshipTemplate, error) {
 		key := method + " " + path
 		if _, exists := seen[key]; exists {
 			return
-		}
-
-		if !isRelationshipPath(path) {
-			refs := collectRefsFromSchema(bodySchema)
-			if !hasKnownRelationshipRef(refs) {
-				return
-			}
 		}
 
 		template := strings.TrimPrefix(path, spec.RealmCollectionPath()+"/")
@@ -321,14 +291,16 @@ func (m templateMatcher) match(path string) (map[string]string, bool) {
 }
 
 // NormalizeRelationshipPath returns a relationship path or template in the
-// form of a manifest: no admin prefix and no leading slash.
-func NormalizeRelationshipPath(path string) string {
-	return normalizeRelationshipPath(path)
+// form of a manifest: no admin prefix and no leading slash. The admin prefix
+// is the prefix of the spec paths (RealmCollectionPath).
+func (s *Spec) NormalizeRelationshipPath(path string) string {
+	return normalizeRelationshipPath(strings.TrimPrefix(strings.TrimSpace(path), s.RealmCollectionPath()+"/"))
 }
 
+// normalizeRelationshipPath removes the leading slash of a path or a registry
+// label that has no admin prefix.
 func normalizeRelationshipPath(path string) string {
 	trimmed := strings.TrimSpace(path)
-	trimmed = strings.TrimPrefix(trimmed, relationshipPathPrefix)
 	trimmed = strings.TrimPrefix(trimmed, "/")
 	return trimmed
 }
@@ -400,26 +372,6 @@ func inferRelationshipKind(template, method string) string {
 	return "relationship"
 }
 
-func isRelationshipPath(path string) bool {
-	lower := wildcardPath(strings.ToLower(path))
-	for _, indicator := range relationshipPathIndicators {
-		if strings.Contains(lower, indicator) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasKnownRelationshipRef(refs []string) bool {
-	for _, ref := range refs {
-		name := refName(ref)
-		if _, ok := relationshipSchemaNames[name]; ok {
-			return true
-		}
-	}
-	return false
-}
-
 func refName(ref string) string {
 	if ref == "" {
 		return ""
@@ -428,37 +380,6 @@ func refName(ref string) string {
 		return ref[idx+1:]
 	}
 	return ref
-}
-
-func collectRefsFromSchema(schema map[string]interface{}) []string {
-	if schema == nil {
-		return nil
-	}
-
-	refs := make(map[string]struct{})
-	walkRefs(schema, refs)
-
-	list := make([]string, 0, len(refs))
-	for ref := range refs {
-		list = append(list, ref)
-	}
-	return list
-}
-
-func walkRefs(node interface{}, refs map[string]struct{}) {
-	switch value := node.(type) {
-	case map[string]interface{}:
-		if ref, ok := value["$ref"].(string); ok && ref != "" {
-			refs[ref] = struct{}{}
-		}
-		for _, nested := range value {
-			walkRefs(nested, refs)
-		}
-	case []interface{}:
-		for _, item := range value {
-			walkRefs(item, refs)
-		}
-	}
 }
 
 func extractRequestSchema(operation *v3.Operation) (map[string]interface{}, error) {

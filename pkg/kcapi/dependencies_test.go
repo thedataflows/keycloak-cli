@@ -181,9 +181,10 @@ func TestClassifyRelationshipEndpoint(t *testing.T) {
 		{"/admin/realms/{realm}/unknown/path", ""},
 	}
 
+	spec := bundledSpec(t)
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			got := classifyRelationshipEndpoint(tt.path)
+			got := spec.classifyRelationshipEndpoint(tt.path)
 			if tt.want == "" {
 				assert.Nil(t, got)
 				return

@@ -160,8 +160,8 @@ func ValidateResources(resources []Resource) error {
 	return errors.Join(errs...)
 }
 
-// SortResources applies the current resource dependency ordering used by uploads.
-// If priorityMap is nil, falls back to hardcoded priorities.
+// SortResources applies the resource dependency ordering used by uploads. A
+// type that is not in priorityMap goes after the types that are in it.
 func SortResources(resources []Resource, priorityMap map[string]int) []Resource {
 	if len(resources) == 0 {
 		return resources
@@ -175,12 +175,10 @@ func SortResources(resources []Resource, priorityMap map[string]int) []Resource 
 }
 
 func resolvePriority(resourceType string, priorityMap map[string]int) int {
-	if priorityMap != nil {
-		if p, ok := priorityMap[resourceType]; ok {
-			return p
-		}
+	if p, ok := priorityMap[resourceType]; ok {
+		return p
 	}
-	return dependencyPriority(resourceType)
+	return len(priorityMap) + 1
 }
 
 // NormalizeRoundTrip returns canonical resource and relationship slices for
@@ -199,7 +197,32 @@ func NormalizeRoundTrip(resources []Resource, relationships []RelationshipOperat
 // value in the manifest still holds it (a name that is not unique, a
 // reference that has no rule), so that apply can map it.
 func NormalizeForApply(resources []Resource, relationships []RelationshipOperation, realmIDs ...string) ([]Resource, []RelationshipOperation) {
+	return normalizeForApply(resources, relationships, nil, realmIDs)
+}
+
+// NormalizeExport returns the canonical manifest of a fetch report. It is
+// NormalizeForApply, and a relationship that names an object that is not in
+// the report resources (a subset of the types) gets the name of that object
+// from the report references: an other server finds the object by its name.
+func NormalizeExport(report FetchReport) ([]Resource, []RelationshipOperation) {
+	return normalizeForApply(report.Resources, report.Relationships, report.References, report.RealmIDs)
+}
+
+func normalizeForApply(resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
 	index := buildResourceIndex(resources)
+	if len(references) > 0 {
+		// An object that is in the resources is not counted a second time.
+		known := resourcesByID(resources)
+		named := slices.Clone(resources)
+		for _, reference := range references {
+			id := stringID(reference.Data, "id")
+			if _, ok := known[id]; !ok && id != "" {
+				known[id] = reference
+				named = append(named, reference)
+			}
+		}
+		index = buildResourceIndex(named)
+	}
 	normalizedRelationships := normalizeRelationshipsForRoundTrip(relationships, index)
 	if len(resources) == 0 {
 		return nil, normalizedRelationships
@@ -233,13 +256,14 @@ func NormalizeForApply(resources []Resource, relationships []RelationshipOperati
 	return normalized, normalizedRelationships
 }
 
-// sortSetFields sorts each list of strings in the set fields of the resource
-// (the field rules "unordered" of the registry), in place. The server gives
-// such a list in a changing order: two exports of one state must be equal.
+// sortSetFields sorts each list of strings and each list of objects in the
+// set fields of the resource (the field rules "unordered" of the registry),
+// in place. The server gives such a list in a changing order: two exports of
+// one state must be equal. All other lists keep their order: it is state.
 func sortSetFields(resource Resource) {
 	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
 		if value, ok := resource.Data[rule.Field]; ok && rule.Role == kcapi.FieldRuleUnordered && rule.Type == resource.Type {
-			resource.Data[rule.Field] = sortStringLists(value)
+			resource.Data[rule.Field] = sortStringLists(kcapi.NormalizeValueForRoundTrip(value, false))
 		}
 	}
 }
@@ -297,12 +321,28 @@ func referencesToNames(resource Resource, byID map[string]Resource, index resour
 			}
 		}
 		switch {
-		case ruleTarget != "" && (isRealm || target.Type == "realm"):
+		case ruleTarget != "" && (isRealm || target.Type == kcapi.DefaultRegistry().RootType()):
 			delete(resource.Data, field)
 		case known && target.ParentType == "" && (target.Type == resource.ParentType || target.Type == ruleTarget):
 			name := index.lookup(target.Type, id)
 			if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
 				resource.Data[field] = name
+			}
+		}
+	}
+	// A rule for a map field: each value of the map is the reference.
+	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+		values, isMap := resource.Data[rule.Field].(map[string]interface{})
+		if rule.Role != kcapi.FieldRuleReference || !rule.MapValues || rule.Type != resource.Type || !isMap {
+			continue
+		}
+		for key, value := range values {
+			id, _ := value.(string)
+			if target, known := byID[id]; known && target.ParentType == "" && target.Type == rule.Target {
+				name := index.lookup(target.Type, id)
+				if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
+					values[key] = name
+				}
 			}
 		}
 	}
@@ -406,27 +446,6 @@ func CompareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 	}
 
 	return report
-}
-
-func dependencyPriority(resourceType string) int {
-	switch resourceType {
-	case "realm":
-		return 1
-	case "clientscope", "authenticationflow":
-		return 2
-	case "group", "role":
-		return 3
-	case "identityprovider":
-		return 4
-	case "client":
-		return 5
-	case "organization":
-		return 6
-	case "user":
-		return 7
-	default:
-		return 10
-	}
 }
 
 type unmarshalFunc func(data []byte, v interface{}) error
@@ -655,65 +674,59 @@ func normalizeRelationshipDataForRoundTrip(relationship RelationshipOperation, i
 	return normalized
 }
 
-func rewriteRelationshipPayloadForRoundTrip(kind string, payload interface{}, index resourceIndex) interface{} {
-	switch kind {
-	case "organization-member":
-		identifier, ok := payload.(string)
-		if !ok {
-			return payload
-		}
-		if resolved := index.lookup("user", identifier); resolved != "" {
-			return resolved
-		}
-	case "organization-identity-provider":
-		identifier, ok := payload.(string)
-		if !ok {
-			return payload
-		}
-		if resolved := index.lookup("identityprovider", identifier); resolved != "" {
-			return resolved
-		}
-	case "user-federated-identity":
-		return normalizeFederatedIdentityPayload(payload, index)
+// rewriteRelationshipPayloadForRoundTrip writes the payload of a relationship
+// in the canonical form: names, not ids. The shape of the payload comes from
+// the kind of the registry (ADR 0005), not from the name of the kind.
+func rewriteRelationshipPayloadForRoundTrip(kindName string, payload interface{}, index resourceIndex) interface{} {
+	kind, ok := kcapi.DefaultRegistry().ByName(kindName)
+	if !ok {
+		return payload
 	}
-	// Each kind of the registry that sends a list of roles (mappings, composites).
-	if registered, ok := kcapi.DefaultRegistry().ByName(kind); ok && registered.BulkPayload && registered.ResourceB == "role" {
-		return normalizeRoleRelationshipPayload(payload, index)
+	switch typed := payload.(type) {
+	case string:
+		// The payload is one field of the object ResourceB (the id of a member).
+		if resolved := index.lookup(kind.ResourceB, typed); kind.PayloadField != "" && resolved != "" {
+			return resolved
+		}
+	case map[string]interface{}:
+		// The payload is an item that names the object ResourceB in
+		// ItemParamName or in one of its aliases (a federated identity).
+		if kind.ItemParamName == "" {
+			return payload
+		}
+		normalized := maps.Clone(typed)
+		value := coalesceString(typed, append([]string{kind.ItemParamName}, kind.ItemParamAliases...)...)
+		for _, alias := range kind.ItemParamAliases {
+			delete(normalized, alias)
+		}
+		if resolved := index.lookup(kind.ResourceB, value); resolved != "" {
+			value = resolved
+		}
+		if value != "" {
+			normalized[kind.ItemParamName] = value
+		}
+		return normalized
+	case []interface{}:
+		// The payload is a list of objects ResourceB (mappings, composites).
+		if kind.BulkPayload {
+			return normalizeBulkRelationshipPayload(kind.ResourceB, typed, index)
+		}
 	}
 	return payload
 }
 
-func normalizeFederatedIdentityPayload(payload interface{}, index resourceIndex) interface{} {
-	mapped, ok := payload.(map[string]interface{})
-	if !ok {
-		return payload
-	}
-
-	normalized := make(map[string]interface{})
-	if provider := coalesceString(mapped, "identityProvider", "provider"); provider != "" {
-		if resolved := index.lookup("identityprovider", provider); resolved != "" {
-			provider = resolved
+// normalizeBulkRelationshipPayload keeps the name of each item of a list of
+// objects of itemType. The owner rule of the registry for the type says which
+// item belongs to an object of an other type (a client role to its client):
+// such an item also keeps the field When and gets the name of its owner in
+// NameField.
+func normalizeBulkRelationshipPayload(itemType string, items []interface{}, index resourceIndex) interface{} {
+	var owner kcapi.FieldRule
+	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+		if rule.Role == kcapi.FieldRuleOwner && rule.Type == itemType {
+			owner = rule
 		}
-		normalized["identityProvider"] = provider
 	}
-	if userID := stringValue(mapped, "userId"); userID != "" {
-		normalized["userId"] = userID
-	}
-	if userName := stringValue(mapped, "userName"); userName != "" {
-		normalized["userName"] = userName
-	}
-	if len(normalized) == 0 {
-		return mapped
-	}
-	return normalized
-}
-
-func normalizeRoleRelationshipPayload(payload interface{}, index resourceIndex) interface{} {
-	items, ok := payload.([]interface{})
-	if !ok {
-		return payload
-	}
-
 	normalized := make([]interface{}, 0, len(items))
 	for _, item := range items {
 		mapped, ok := item.(map[string]interface{})
@@ -722,24 +735,24 @@ func normalizeRoleRelationshipPayload(payload interface{}, index resourceIndex) 
 			continue
 		}
 
-		role := make(map[string]interface{})
+		kept := make(map[string]interface{})
 		if name := stringValue(mapped, "name"); name != "" {
-			role["name"] = name
+			kept["name"] = name
 		}
-		if clientRole, _ := mapped["clientRole"].(bool); clientRole {
-			role["clientRole"] = true
-			if resolved := index.lookup("client", stringValue(mapped, "containerId")); resolved != "" {
-				role["client"] = resolved
-			} else if client := stringValue(mapped, "client"); client != "" {
-				// A payload that is already canonical keeps its client name.
-				role["client"] = client
+		if owned, _ := mapped[owner.When].(bool); owner.When != "" && owned {
+			kept[owner.When] = true
+			if resolved := index.lookup(owner.Target, stringValue(mapped, owner.Field)); resolved != "" {
+				kept[owner.NameField] = resolved
+			} else if name := stringValue(mapped, owner.NameField); name != "" {
+				// A payload that is already canonical keeps the name of its owner.
+				kept[owner.NameField] = name
 			}
 		}
-		if len(role) == 0 {
+		if len(kept) == 0 {
 			normalized = append(normalized, mapped)
 			continue
 		}
-		normalized = append(normalized, role)
+		normalized = append(normalized, kept)
 	}
 	return normalized
 }
@@ -872,7 +885,7 @@ func countRelationships(relationships []RelationshipOperation) map[string]int {
 }
 
 func normalizeRelationshipPath(path string) string {
-	return kcapi.NormalizeRelationshipPath(path)
+	return kcapi.DefaultRegistry().NormalizeRelationshipPath(path)
 }
 
 func collectManifestFiles(paths []string) ([]string, error) {

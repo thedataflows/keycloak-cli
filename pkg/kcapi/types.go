@@ -34,38 +34,31 @@ func (r *RelationshipOperation) RebuildPath() {
 	r.Path = buildActualRelationshipPath(r.Template, r.PathParams)
 }
 
-var identifierFields = map[string][]string{
-	"realm":            {"realm"},
-	"client":           {"id", "clientId"},
-	"role":             {"name", "alias"},
-	"identityprovider": {"alias"},
-	"user":             {"id", "username"},
-}
-
+// Identifier returns the value of the first identifier field of the type that
+// the resource has. The fields come from the identity table of the registry
+// (field-overrides.yaml changes them); a type with no entry has "id".
 func (r Resource) Identifier() string {
-	if fields, ok := identifierFields[r.Type]; ok {
+	if fields, ok := defaultIdentifierFields[r.Type]; ok {
 		return rawFirstStringField(r.Data, fields)
 	}
 	return rawStringField(r.Data, "id")
 }
 
-var nameFields = map[string][]string{
-	"realm":  {"realm"},
-	"user":   {"username"},
-	"client": {"clientId"},
-}
-
+// Name returns the value of the display field of the type, from the identity
+// table of the registry, or the first name field that the resource has.
 func (r Resource) Name() string {
-	if fields, ok := nameFields[r.Type]; ok {
-		return rawFirstStringField(r.Data, fields)
+	if name := rawStringField(r.Data, defaultDisplayFields[r.Type]); name != "" {
+		return name
 	}
-	return rawFirstStringField(r.Data, []string{"name", "alias"})
+	return rawFirstStringField(r.Data, nameFields)
 }
 
-var displayNameFields = []string{"name", "clientId", "username", "alias", "realm", "id"}
-
+// DisplayName returns the first name field that the resource has, or its id.
 func (r Resource) DisplayName() string {
-	return rawFirstStringField(r.Data, displayNameFields)
+	if name := rawFirstStringField(r.Data, nameFields); name != "" {
+		return name
+	}
+	return rawStringField(r.Data, "id")
 }
 
 // rawStringField and rawFirstStringField are the untrimmed string helpers moved
@@ -95,13 +88,10 @@ func buildActualRelationshipPath(template string, params map[string]string) stri
 	return strings.TrimPrefix(RenderPath(template, params), "/")
 }
 
-// NewRelationshipOperation is moved verbatim from pkg/manifest/manifest.go (it
-// constructs the kcapi-owned RelationshipOperation). relationshipPathPrefix and
-// buildActualRelationshipPath resolve to the byte-identical kcapi copies.
+// NewRelationshipOperation makes the operation of a write template. The
+// template has no admin prefix (Spec.NormalizeRelationshipPath).
 func NewRelationshipOperation(template, method string, params map[string]string, payload interface{}) (RelationshipOperation, error) {
-	trimmedTemplate := strings.TrimSpace(template)
-	trimmedTemplate = strings.TrimPrefix(trimmedTemplate, relationshipPathPrefix)
-	trimmedTemplate = strings.TrimPrefix(trimmedTemplate, "/")
+	trimmedTemplate := normalizeRelationshipPath(template)
 	if trimmedTemplate == "" {
 		return RelationshipOperation{}, fmt.Errorf("relationship template cannot be empty")
 	}

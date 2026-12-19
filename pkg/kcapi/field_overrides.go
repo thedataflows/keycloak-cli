@@ -12,28 +12,25 @@ import (
 	"strings"
 )
 
-var volatileRoundTripFields = map[string]struct{}{
-	"id":               {},
-	"internalid":       {},
-	"containerid":      {},
-	"access":           {},
-	"origin":           {},
-	"createdtimestamp": {},
-}
+// volatileRoundTripFields is the set of volatile field names in use: the
+// names of the volatile table of the registry (identity.go), in lower case.
+var volatileRoundTripFields = mergedVolatileFields(volatileFieldMap())
 
 // baseVolatileFields are the volatile names that no per-type list supplies.
 // InstallVolatileFields adds the per-type names to this base, so a name that
 // an override removed from every type is no longer volatile.
 var baseVolatileFields = []string{"internalid"}
 
-var writeOnlyResourceFields = map[string]map[string]struct{}{
-	"user":   {"credentials": {}},
-	"client": {"clientSecret": {}},
-}
+// writeOnlyResourceFields is the write-only table of the registry in use.
+var writeOnlyResourceFields = writeOnlyFieldMap()
 
 // InstallVolatileFields replaces the global set of volatile round-trip field
 // names. It is used by the catalog package after loading field overrides.
 func InstallVolatileFields(fields map[string]map[string]struct{}) {
+	volatileRoundTripFields = mergedVolatileFields(fields)
+}
+
+func mergedVolatileFields(fields map[string]map[string]struct{}) map[string]struct{} {
 	merged := make(map[string]struct{})
 	for _, name := range baseVolatileFields {
 		merged[name] = struct{}{}
@@ -43,7 +40,7 @@ func InstallVolatileFields(fields map[string]map[string]struct{}) {
 			merged[strings.ToLower(name)] = struct{}{}
 		}
 	}
-	volatileRoundTripFields = merged
+	return merged
 }
 
 // InstallWriteOnlyFields replaces the per-resource-type write-only field sets.
@@ -72,7 +69,7 @@ func CloneResource(resource Resource, preserveIDs map[string]struct{}) Resource 
 		ParentType: resource.ParentType,
 	}
 	if len(resource.Data) > 0 {
-		clone.Data = normalizeMapForRoundTrip(resource.Data, true, true)
+		clone.Data = normalizeMapForRoundTrip(resource.Data, true, false)
 	}
 	if clone.Realm == "" {
 		clone.Realm = rawStringField(clone.Data, "realm")

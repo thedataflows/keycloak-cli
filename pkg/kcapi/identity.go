@@ -33,8 +33,8 @@ var defaultIdentifierFields = map[string][]string{
 	"user":                    {"id", "username"},
 	"client":                  {"id", "clientId"},
 	"group":                   {"id", "name", "path"},
-	"role":                    {"name", "id"},
-	"identityprovider":        {"alias", "id"},
+	"role":                    {"name"},
+	"identityprovider":        {"alias"},
 	"organization":            {"id", "alias"},
 	"clientscope":             {"id", "name"},
 	"authenticationflow":      {"alias", "id"},
@@ -75,6 +75,11 @@ var defaultWriteOnlyFields = map[string][]string{
 	"identityprovider": {"clientSecret"},
 }
 
+// nameFields are the fields that can name an object of a type that has no
+// entry in the tables above, in the order of use. The nameFields list of
+// field-overrides.yaml replaces them.
+var nameFields = []string{"name", "alias", "clientId", "username", "realm"}
+
 // The built-in values of the field tables. An override replaces an entry of
 // a table and never changes a list in place, so a shallow copy is enough.
 var (
@@ -83,6 +88,7 @@ var (
 	builtinVolatileFields   = maps.Clone(defaultVolatileFields)
 	builtinWriteOnlyFields  = maps.Clone(defaultWriteOnlyFields)
 	builtinListSortKeys     = listSortKeys
+	builtinNameFields       = nameFields
 )
 
 // FieldOverride describes per-resource-type additions or removals to the
@@ -104,6 +110,8 @@ type FieldOverridesFile struct {
 	Overrides []FieldOverride `yaml:"overrides"`
 	// SortKeys replaces the fields that give the order of a list of objects.
 	SortKeys []string `yaml:"sortKeys,omitempty"`
+	// NameFields replaces the fields that can name an object.
+	NameFields []string `yaml:"nameFields,omitempty"`
 }
 
 func loadFieldOverridesFile(path string) (FieldOverridesFile, error) {
@@ -177,6 +185,7 @@ func InstallDefaultFieldOverrides(specPath string) error {
 	defaultVolatileFields = maps.Clone(builtinVolatileFields)
 	defaultWriteOnlyFields = maps.Clone(builtinWriteOnlyFields)
 	listSortKeys = builtinListSortKeys
+	nameFields = builtinNameFields
 
 	// Install catalog defaults unconditionally so that spec-derived volatile and
 	// write-only fields are available even when no override file exists.
@@ -196,6 +205,9 @@ func InstallDefaultFieldOverrides(specPath string) error {
 	}
 	if len(file.SortKeys) > 0 {
 		listSortKeys = file.SortKeys
+	}
+	if len(file.NameFields) > 0 {
+		nameFields = file.NameFields
 	}
 	InstallVolatileFields(volatileFieldMap())
 	InstallWriteOnlyFields(writeOnlyFieldMap())
@@ -266,6 +278,27 @@ func (s *Spec) RealmPath() string {
 // without the realm placeholder.
 func (s *Spec) RealmCollectionPath() string {
 	return s.RealmPath()[:max(strings.LastIndex(s.RealmPath(), "/"), 0)]
+}
+
+// RootType returns the type that the realm placeholder of the spec addresses:
+// the type that all realm-scoped types are below.
+func (s *Spec) RootType() string {
+	placeholders, _ := s.PlaceholderToResourceType()
+	return placeholders[s.RealmParam()]
+}
+
+// RootResource returns the resource of the root type with the given name.
+func (s *Spec) RootResource(name string) Resource {
+	return Resource{Type: s.RootType(), Realm: name, Data: map[string]interface{}{s.rootNameField(): name}}
+}
+
+// rootNameField returns the field that holds the name of a root object, and
+// the name of its root in the data of an other object.
+func (s *Spec) rootNameField() string {
+	if fields := defaultIdentifierFields[s.RootType()]; len(fields) > 0 {
+		return fields[0]
+	}
+	return s.RealmParam()
 }
 
 // PlaceholderToResourceType maps path-parameter placeholders to their resource
@@ -462,8 +495,8 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract, pla
 	// value that a fetch of this type sends.
 	resolver := &Resolver{spec: s, contracts: map[string]ResourceContract{resourceType: contract}}
 	if single, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, OperationSingle); err == nil && !isCollectionEndpoint(single.Path) {
-		idParam = primaryIdentifierParam(single.Path)
-		if last := lastPlaceholderName(strings.Split(single.Path, "/")); idParam == "" && placeholders[last] == "realm" {
+		idParam = primaryIdentifierParam(single.Path, s.RealmParam())
+		if last := lastPlaceholderName(strings.Split(single.Path, "/")); idParam == "" && last == s.RealmParam() {
 			// GET /admin/realms/{realm}: {realm} addresses the realm itself,
 			// where primaryIdentifierParam skips it as every other type's anchor.
 			idParam = last
@@ -471,16 +504,16 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract, pla
 	}
 	if idParam == "" {
 		if op, ok := contract.Operations[http.MethodGet]; ok && !isCollectionEndpoint(op.Path) {
-			idParam = primaryIdentifierParam(op.Path)
+			idParam = primaryIdentifierParam(op.Path, s.RealmParam())
 		}
 	}
 	if idParam == "" {
 		if op, ok := contract.Operations[http.MethodPost]; ok {
-			idParam = primaryIdentifierParam(op.Path)
+			idParam = primaryIdentifierParam(op.Path, s.RealmParam())
 		}
 	}
 
-	if resourceType != "realm" && placeholders[idParam] == "realm" {
+	if resourceType != placeholders[s.RealmParam()] && idParam == s.RealmParam() {
 		idParam = "" // the realm placeholder is the anchor of the type, not its identifier
 	}
 
@@ -523,7 +556,7 @@ func inferIdentifierFieldsFromSchema(proxy *base.SchemaProxy) []string {
 	}
 	required := schema.Required
 	var candidates []string
-	for _, key := range []string{"id", "name", "alias", "clientId", "username", "realm"} {
+	for _, key := range slices.Concat([]string{"id"}, nameFields) {
 		if slices.Contains(required, key) || schemaPropertyExists(schema, key) {
 			candidates = append(candidates, key)
 		}
@@ -592,7 +625,7 @@ func NameOf(resource Resource, identity ResourceIdentity) string {
 			return v
 		}
 	}
-	return firstStringField(resource.Data, []string{"name", "alias", "clientId", "username", "realm", "id"})
+	return firstStringField(resource.Data, slices.Concat(nameFields, []string{"id"}))
 }
 
 // DisplayNameOf returns a display name, falling back to the identifier.

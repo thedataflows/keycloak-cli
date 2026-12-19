@@ -88,7 +88,7 @@ func TestParseRelationshipManifest(t *testing.T) {
 
 func TestNewRelationshipOperation(t *testing.T) {
 	relationship, err := manifest.NewRelationshipOperation(
-		"/admin/realms/{realm}/users/{user-id}/groups/{groupId}",
+		"{realm}/users/{user-id}/groups/{groupId}",
 		"PUT",
 		map[string]string{"realm": "demo", "user-id": "user-1", "groupId": "group-1"},
 		nil,
@@ -202,8 +202,9 @@ func TestNormalizeForApplyPreservesReferencedIDs(t *testing.T) {
 			Data: map[string]interface{}{
 				"id":       "eb51dd4e-d7bd-40ec-90dc-430df5275c0a",
 				"clientId": "my-app",
-				"authenticationFlowBindingOverrides": map[string]interface{}{
-					"browser": "f4509057-d632-42d8-9ce8-4a2f832a8620",
+				// A reference that has no rule in the registry.
+				"attributes": map[string]interface{}{
+					"custom.flow": "f4509057-d632-42d8-9ce8-4a2f832a8620",
 				},
 			},
 		},
@@ -345,7 +346,8 @@ func TestNormalizeRoundTripRelationships(t *testing.T) {
 	assert.JSONEq(t, `"alice"`, string(byKind["organization-member"].Data))
 	assert.JSONEq(t, `"github"`, string(byKind["organization-identity-provider"].Data))
 	assert.Equal(t, "demo/users/alice/federated-identity/github", byKind["user-federated-identity"].Path)
-	assert.JSONEq(t, `{"identityProvider":"github","userId":"external-1","userName":"alice-ext"}`, string(byKind["user-federated-identity"].Data))
+	// The alias field "provider" is gone; a field that the registry does not name stays.
+	assert.JSONEq(t, `{"identityProvider":"github","userId":"external-1","userName":"alice-ext","extra":"ignored"}`, string(byKind["user-federated-identity"].Data))
 	assert.Equal(t, "demo/users/alice/groups/devs", byKind["user-group-membership"].Path)
 	assert.JSONEq(t, `[{"name":"auditor"},{"name":"developer"}]`, string(byKind["user-realm-role-mapping"].Data))
 	assert.JSONEq(t, `[{"name":"app-user","clientRole":true,"client":"app"}]`, string(byKind["client-scope-client-role-mapping"].Data))

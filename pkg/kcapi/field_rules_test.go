@@ -69,7 +69,7 @@ func TestFieldRules_SkippedWhenSpecHasNoSuchField(t *testing.T) {
 	for _, reference := range spec.FieldReferences() {
 		assert.NotEqual(t, "firstBrokerLoginFlowAlias", reference.Field)
 	}
-	assert.Len(t, spec.FieldReferences(), 4)
+	assert.Len(t, spec.FieldReferences(), 6)
 	assert.Empty(t, spec.OwnedParentRules("user"))
 	_, ok := spec.OwnerRule("role")
 	assert.False(t, ok)

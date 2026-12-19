@@ -18,7 +18,7 @@ import (
 func specOperations(spec *Spec) map[string]struct{} {
 	operations := make(map[string]struct{})
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
-		operations[method+" "+writeTemplateKey(path)] = struct{}{}
+		operations[method+" "+writeTemplateKey(spec.NormalizeRelationshipPath(path))] = struct{}{}
 	})
 	return operations
 }

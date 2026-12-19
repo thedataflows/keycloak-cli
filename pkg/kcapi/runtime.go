@@ -42,6 +42,21 @@ type TokenProvider interface {
 
 type requestEditor func(ctx context.Context, req *http.Request) error
 
+// installOverrides installs the registry for the spec of specPath, with the
+// override files of the directory of the spec.
+func installOverrides(specPath string, spec *Spec) error {
+	if err := InstallDefaultRegistry(specPath, spec); err != nil {
+		return fmt.Errorf("load relationship overrides: %w", err)
+	}
+	if err := InstallDefaultFieldOverrides(specPath); err != nil {
+		return fmt.Errorf("load field overrides: %w", err)
+	}
+	if err := InstallDefaultBuiltInResources(specPath); err != nil {
+		return fmt.Errorf("load built-in resources: %w", err)
+	}
+	return nil
+}
+
 type RuntimeClient struct {
 	baseURL    string
 	httpClient *http.Client
@@ -63,16 +78,8 @@ func NewRuntimeClient(config RuntimeConfig, tokens TokenProvider) (*RuntimeClien
 			return nil, fmt.Errorf("load spec: %w", err)
 		}
 
-		if err := InstallDefaultRegistry(config.SpecPath, spec); err != nil {
-			return nil, fmt.Errorf("load relationship overrides: %w", err)
-		}
-
-		if err := InstallDefaultFieldOverrides(config.SpecPath); err != nil {
-			return nil, fmt.Errorf("load field overrides: %w", err)
-		}
-
-		if err := InstallDefaultBuiltInResources(config.SpecPath); err != nil {
-			return nil, fmt.Errorf("load built-in resources: %w", err)
+		if err := installOverrides(config.SpecPath, spec); err != nil {
+			return nil, err
 		}
 	}
 
@@ -159,7 +166,7 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 	for i, raw := range rawResources {
 		resources[i] = Resource{
 			Type:  resourceType,
-			Realm: extractRealm(raw, map[string]string{"realm": scope[r.spec.RealmParam()]}),
+			Realm: extractRealm(raw, r.spec.rootNameField(), scope[r.spec.RealmParam()]),
 			Data:  raw,
 		}
 	}
@@ -201,7 +208,7 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 	for i, raw := range rawResources {
 		resources[i] = Resource{
 			Type:  resource.Type,
-			Realm: extractRealm(raw, map[string]string{"realm": paramsMap[r.spec.RealmParam()]}),
+			Realm: extractRealm(raw, r.spec.rootNameField(), paramsMap[r.spec.RealmParam()]),
 			Data:  raw,
 		}
 	}
@@ -396,7 +403,7 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 
 	return Resource{
 		Type:  resource.Type,
-		Realm: extractRealm(raw, map[string]string{"realm": params[r.spec.RealmParam()]}),
+		Realm: extractRealm(raw, r.spec.rootNameField(), params[r.spec.RealmParam()]),
 		Data:  raw,
 	}, true, nil
 }
@@ -607,7 +614,7 @@ func (r *RuntimeClient) resourceOperation(ctx context.Context, resource Resource
 // It handles the realm special case and uses OperationCollection for create
 // operations to avoid picking nested single-resource endpoints.
 func (r *RuntimeClient) resolveResourceContract(resource Resource, method string) (OperationContract, error) {
-	if resource.Type == "realm" {
+	if resource.Type == r.spec.RootType() {
 		switch method {
 		case http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete:
 			return OperationContract{Path: r.spec.RealmPath(), Method: method}, nil
@@ -747,20 +754,23 @@ func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method strin
 			resource.Data = maps.Clone(resource.Data)
 		}
 
-		// Keycloak rejects client-provided "id" in the body for some resource types
-		// during creation (e.g. identity providers do not expose an id field in their
-		// representation). The idMap is populated from the server response instead.
-		// For updates, the id is usually needed in the body so Keycloak can identify
-		// the entity (e.g. protocol mappers).
+		// Keycloak rejects a client-provided id in the create body of some
+		// types: the registry names them (role omit-on-create), and a type
+		// whose schema has no id cannot send one. The idMap is populated from
+		// the server response instead. For updates, the id is usually needed
+		// in the body so Keycloak can identify the entity (e.g. protocol mappers).
 		if method == http.MethodPost {
-			switch resource.Type {
-			case "authenticationflow", "client", "group", "identityprovider", "realm", "protocolmapper":
+			for _, field := range r.spec.OmitOnCreateFields(resource.Type) {
+				delete(resource.Data, field)
+			}
+			if source := r.spec.Resolver().contracts[resource.Type]; source.Schema != nil && !schemaPropertyExists(source.Schema.Schema(), "id") {
 				delete(resource.Data, "id")
 			}
 		}
-		// The realm field in a non-realm representation is not part of the request schema.
-		if resource.Type != "realm" {
-			delete(resource.Data, "realm")
+		// The field with the name of the root in the representation of an
+		// other type is not part of the request schema.
+		if resource.Type != r.spec.RootType() {
+			delete(resource.Data, r.spec.rootNameField())
 		}
 		// Parent-reference fields are needed to route to the correct nested endpoint
 		// but are not part of the child's request schema.
@@ -784,11 +794,13 @@ func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method strin
 	}
 }
 
-func extractRealm(data map[string]interface{}, scope map[string]string) string {
-	if realm, ok := data["realm"].(string); ok {
+// extractRealm returns the realm of a representation: its field, or the
+// realm of the request.
+func extractRealm(data map[string]interface{}, field, requested string) string {
+	if realm, ok := data[field].(string); ok {
 		return realm
 	}
-	return scope["realm"]
+	return requested
 }
 
 func (r *RuntimeClient) newAuthRequest(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error) {

@@ -58,7 +58,7 @@ func (c *Client) Resolve(ctx context.Context, ref Ref) (Node, error) {
 	if !ok {
 		return Node{}, &Error{Kind: KindValidation, Op: resolveOpLabel(ref), Err: fmt.Errorf("unknown resource type %q", ref.Type)}
 	}
-	if ref.ID == "" && identity.Type == "realm" {
+	if ref.ID == "" && identity.Type == spec.RootType() {
 		// A realm's identity field IS the {realm} path parameter: the name
 		// is the address, so resolve straight onto GET /admin/realms/{name}.
 		ref.ID = ref.Name
@@ -93,7 +93,7 @@ func (c *Client) resolveSingle(ctx context.Context, spec *Spec, ref Ref, identit
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return Node{}, &Error{Kind: KindServer, Op: resolveOpLabel(ref), Err: fmt.Errorf("decode response: %w", err)}
 	}
-	return wrapNode(ref.Type, ref.Realm, identity, data), nil
+	return wrapNode(ref.Type, ref.Realm, identity, data, spec.rootNameField()), nil
 }
 
 // resolveMaxResults is the page size requested on the name-search collection
@@ -164,7 +164,7 @@ func (c *Client) resolveByName(ctx context.Context, spec *Spec, ref Ref, identit
 		}
 		return Node{}, &Error{Kind: KindNotFound, Op: resolveOpLabel(ref), Err: fmt.Errorf("no %s named %q in realm %q", ref.Type, ref.Name, ref.Realm)}
 	case 1:
-		return wrapNode(ref.Type, ref.Realm, identity, matches[0]), nil
+		return wrapNode(ref.Type, ref.Realm, identity, matches[0], spec.rootNameField()), nil
 	default:
 		var candidates []string
 		for _, hit := range matches {
@@ -219,7 +219,7 @@ func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([
 		if !ok {
 			continue // the edge hangs under no spec path: nothing listable
 		}
-		realm := nodeRealm(node)
+		realm := nodeRealm(node, spec.rootNameField())
 		values := map[string]string{}
 		if realm != "" {
 			values[realmParam] = realm
@@ -259,7 +259,7 @@ func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([
 		walked = append(walked, edge)
 		childIdentity, _ := lookupIdentity(identities, edge.Child)
 		for _, item := range items {
-			nodes = append(nodes, wrapNode(edge.Child, realm, childIdentity, item))
+			nodes = append(nodes, wrapNode(edge.Child, realm, childIdentity, item, spec.rootNameField()))
 		}
 	}
 	return nodes, walked, nil
@@ -349,10 +349,10 @@ func decodeNeighborItems(raw json.RawMessage) ([]map[string]interface{}, error) 
 
 // wrapNode builds a Node around a fetched representation: the ref keeps the
 // caller's plural type and gains the fetched identity and display name.
-func wrapNode(typeName, realm string, identity ResourceIdentity, data map[string]interface{}) Node {
+func wrapNode(typeName, realm string, identity ResourceIdentity, data map[string]interface{}, realmField string) Node {
 	resource := Resource{
 		Type:  identity.Type,
-		Realm: extractRealm(data, map[string]string{"realm": realm}),
+		Realm: extractRealm(data, realmField, realm),
 		Data:  data,
 	}
 	if resource.Type == "" {
@@ -432,11 +432,11 @@ func nodeIdentifier(node Node, identities map[string]ResourceIdentity) string {
 
 // nodeRealm returns the realm a Neighbors walk requests under: the ref's
 // realm, falling back to a realm field on the fetched representation.
-func nodeRealm(node Node) string {
+func nodeRealm(node Node, realmField string) string {
 	if node.Ref.Realm != "" {
 		return node.Ref.Realm
 	}
-	return stringField(node.Resource.Data, "realm")
+	return stringField(node.Resource.Data, realmField)
 }
 
 // requireItemOperation checks that a by-ID call resolves to a single-resource

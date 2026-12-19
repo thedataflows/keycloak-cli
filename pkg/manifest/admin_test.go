@@ -215,7 +215,8 @@ func TestFetchIncludesRelationships(t *testing.T) {
 	defer server.Close()
 
 	service := newServiceForTest(t, server.URL)
-	report, err := service.Fetch(context.Background(), manifest.FetchQuery{Resources: "user", IncludeRelationships: true})
+	// The relationships are those of the fetched objects: each kind needs its type.
+	report, err := service.Fetch(context.Background(), manifest.FetchQuery{Resources: "realm,user,group,role,client,clientscope,organization", IncludeRelationships: true})
 	require.NoError(t, err)
 	assert.NotEmpty(t, report.Relationships)
 	kinds := relationshipKinds(report.Relationships)
@@ -457,7 +458,9 @@ func TestApplyResolvesRoleClientUuidFromServer(t *testing.T) {
 	assert.NotContains(t, receivedBody, "clientUuid")
 }
 
-func TestApplySkipsOrganizationWhenDisabled(t *testing.T) {
+// TestApplyReportsOrganizationsNotEnabledAsFailed: apply has no special case
+// for a server text. The object is failed, with the text of the server.
+func TestApplyReportsOrganizationsNotEnabledAsFailed(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/organizations/org-1":
@@ -480,9 +483,10 @@ func TestApplySkipsOrganizationWhenDisabled(t *testing.T) {
 	}}, nil, manifest.ApplyOptions{ContinueOnError: true})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)
-	assert.Equal(t, "skipped", report.Results[0].Action)
-	assert.Equal(t, http.StatusOK, report.Results[0].Status)
-	assert.Zero(t, report.Failed)
+	assert.Equal(t, "failed", report.Results[0].Action)
+	assert.Equal(t, http.StatusBadRequest, report.Results[0].Status)
+	assert.Contains(t, report.Results[0].Error, "Organizations not enabled")
+	assert.Equal(t, 1, report.Failed)
 }
 
 func TestApplySingletonSkipsCreateAndGoesToUpdate(t *testing.T) {

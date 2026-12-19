@@ -26,7 +26,7 @@ func TestEveryRegistryReadPathResolvesAgainstSpec(t *testing.T) {
 	specGetPaths := make(map[string]struct{})
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
 		if method == http.MethodGet {
-			specGetPaths[readPathKey(path)] = struct{}{}
+			specGetPaths[readPathKey(spec.NormalizeRelationshipPath(path))] = struct{}{}
 		}
 	})
 
@@ -51,11 +51,14 @@ func TestRegistryLookupByName(t *testing.T) {
 }
 
 func TestRegistryLookupByPath(t *testing.T) {
+	federated, _ := DefaultRegistry().ByName("user-federated-identity")
+	assert.Equal(t, []string{"provider"}, federated.Pattern().ItemParamAliases)
+
 	r := NewRegistry()
 	r.Register(RelationshipKind{Name: "user-group", ReadPath: "/users/{user-id}/groups"})
 
 	tests := []string{
-		"/admin/realms/{realm}/users/{user-id}/groups",
+		"/users/{user-id}/groups",
 		"users/{user-id}/groups",
 		"{realm}/users/{user-id}/groups",
 	}
@@ -67,7 +70,7 @@ func TestRegistryLookupByPath(t *testing.T) {
 		})
 	}
 
-	_, ok := r.ByPath("/admin/realms/{realm}/users/{user-id}/roles")
+	_, ok := r.ByPath("{realm}/users/{user-id}/roles")
 	assert.False(t, ok)
 }
 
@@ -132,7 +135,7 @@ func TestApplyRelationshipOverrides(t *testing.T) {
 	assert.Equal(t, "group", kind.ResourceB)
 	assert.Equal(t, "PUT", kind.WriteMethod)
 
-	_, ok = r.ByPath("/admin/realms/{realm}/users/{user-id}/custom-groups")
+	_, ok = r.ByPath("{realm}/users/{user-id}/custom-groups")
 	assert.True(t, ok)
 }
 

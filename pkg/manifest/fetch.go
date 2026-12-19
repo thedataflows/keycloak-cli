@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -53,6 +54,10 @@ type FetchReport struct {
 	// RealmIDs holds the ids of the fetched realms that the report needs to
 	// make a canonical export: pass them to NormalizeForApply.
 	RealmIDs []string
+	// References holds the objects that a relationship names and that the
+	// server gave with it. NormalizeExport writes the name of such an object,
+	// not its id, also when the object is not in Resources.
+	References []Resource
 }
 
 // FetchFailure describes a single resource that could not be fetched.
@@ -141,7 +146,7 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 			continue
 		}
 
-		if resource == "realm" {
+		if resource == s.Spec().RootType() {
 			fetched, fetchErr := s.fetchResourceCollection(ctx, resource, nil, query.Realm)
 			if fetchErr != nil {
 				logFetchError(resource, fetchErr)
@@ -158,7 +163,8 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		}
 
 		resourceParams := queryParams
-		if alwaysFullRepresentation(resource) {
+		// The registry names the types whose list is brief and drops data.
+		if s.Spec().NeedsFullRepresentation(resource) {
 			resourceParams = forceFullRepresentation(s.Spec(), queryParams)
 		}
 		// A nested type has parent placeholders in its collection path. It is
@@ -209,11 +215,18 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 	}
 
 	relationships := make([]RelationshipOperation, 0)
+	var references []Resource
 	if includeRelationships && len(realmNames) > 0 {
-		// The relationships of all parents include those of the depth traversal.
 		if query.IncludeRelationships {
-			fetchedRelationships, relationshipFailures := s.fetchRelationships(ctx, realmNames, nil)
+			// Only the relationships of the fetched objects: a subset of the
+			// types does not get all relationships of the realm.
+			parentTypes := make(map[string]struct{})
+			for _, r := range results {
+				parentTypes[r.Type] = struct{}{}
+			}
+			fetchedRelationships, named, relationshipFailures := s.fetchRelationshipsForResources(ctx, realmNames, parentTypes, results)
 			relationships = append(relationships, fetchedRelationships...)
+			references = named
 			failures = append(failures, relationshipFailures...)
 		} else if query.Depth > 1 {
 			parentTypes := make(map[string]struct{})
@@ -230,13 +243,14 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 					scopedResources = append(scopedResources, r)
 				}
 			}
-			fetchedRelationships, relationshipFailures := s.fetchRelationshipsForResources(ctx, realmNames, parentTypes, scopedResources)
+			fetchedRelationships, named, relationshipFailures := s.fetchRelationshipsForResources(ctx, realmNames, parentTypes, scopedResources)
 			relationships = append(relationships, fetchedRelationships...)
+			references = named
 			failures = append(failures, relationshipFailures...)
 		}
 	}
 
-	return FetchReport{Resources: results, Relationships: relationships, Failures: failures, RealmIDs: s.referencedRealmIDs(ctx, results)}, nil
+	return FetchReport{Resources: results, Relationships: relationships, Failures: failures, RealmIDs: s.referencedRealmIDs(ctx, results), References: references}, nil
 }
 
 // referencedRealmIDs returns the ids of the realms that a fetched object can
@@ -255,7 +269,7 @@ func (s *service) referencedRealmIDs(ctx context.Context, results []Resource) []
 			}
 			read[resource.Realm] = true
 			operationCtx, cancel := s.operationContext(ctx)
-			realm, _, _ := s.specClient.FetchResource(operationCtx, Resource{Type: "realm", Realm: resource.Realm, Data: map[string]interface{}{"realm": resource.Realm}})
+			realm, _, _ := s.specClient.FetchResource(operationCtx, s.Spec().RootResource(resource.Realm))
 			cancel()
 			if id := stringID(realm.Data, "id"); id != "" {
 				ids = append(ids, id)
@@ -331,7 +345,7 @@ func (s *service) FetchChildren(ctx context.Context, parent Resource, childType 
 func isScopedParent(parent Resource) bool {
 	return parent.ParentType != "" &&
 		parent.ParentType != parent.Type &&
-		parent.ParentType != "realm"
+		parent.ParentType != kcapi.DefaultRegistry().RootType()
 }
 
 // fetchScopedChildren fetches a child collection under an org-scoped parent. It
@@ -397,19 +411,16 @@ func (s *service) fetchScopedChildren(ctx context.Context, childType, path strin
 func (s *service) fetchRealms(ctx context.Context, realm string) ([]Resource, error) {
 	realm = strings.TrimSpace(realm)
 	if realm != "" {
-		return []Resource{{
-			Type:  "realm",
-			Realm: realm,
-			Data:  map[string]interface{}{"realm": realm},
-		}}, nil
+		return []Resource{s.Spec().RootResource(realm)}, nil
 	}
 
 	operationCtx, cancel := s.operationContext(ctx)
 	defer cancel()
 
-	realms, err := s.specClient.FetchResources(operationCtx, "realm", nil)
+	rootType := s.Spec().RootType()
+	realms, err := s.specClient.FetchResources(operationCtx, rootType, nil)
 	if err != nil {
-		return nil, classifyError(err, 0, "fetch", "realm")
+		return nil, classifyError(err, 0, "fetch", rootType)
 	}
 	return realms, nil
 }
@@ -630,7 +641,9 @@ func (l *parentLister) list(ctx context.Context, parent kcapi.PathParent, bindin
 	}
 	resolver := l.s.Spec().Resolver()
 	nested := len(resolver.PathParents(parent.CollectionPath)) > 0
-	if !nested && l.limited {
+	// A type that is not in the index (the client of a client role of a
+	// fetched user) comes from the server.
+	if _, indexed := l.index[parent.Type]; indexed && !nested && l.limited {
 		var parents []Resource
 		seen := make(map[string]struct{})
 		for _, r := range l.index[parent.Type] {
@@ -777,7 +790,7 @@ func (s *service) fetchResourceCollection(ctx context.Context, resource string, 
 		return nil, classifyError(err, 0, "fetch", resource)
 	}
 
-	if realmFilter == "" || resource != "realm" {
+	if realmFilter == "" || resource != s.Spec().RootType() {
 		return fetched, nil
 	}
 
@@ -820,18 +833,6 @@ func buildQueryParams(spec *kcapi.Spec, query FetchQuery) []map[string]string {
 	}
 
 	return []map[string]string{params}
-}
-
-// alwaysFullRepresentation reports whether a realm-scoped collection must be
-// fetched with briefRepresentation=false regardless of the --full-representation
-// flag. Keycloak's organizations list returns a brief representation that omits
-// the attributes map by default, so an export→apply round-trip silently drops
-// org attributes unless the full representation is requested (ISSUE 0010).
-// Organizations are few and their attributes are pure data, so the cost of
-// always requesting the full form is negligible. Users and groups stay
-// flag-gated because their lists can be large.
-func alwaysFullRepresentation(resource string) bool {
-	return resource == "organization"
 }
 
 // forceFullRepresentation returns params with the full representation forced
@@ -879,9 +880,6 @@ func realmName(realm Resource) string {
 	if name := strings.TrimSpace(realm.DisplayName()); name != "" {
 		return name
 	}
-	if value, ok := realm.Data["realm"].(string); ok {
-		return strings.TrimSpace(value)
-	}
 	return ""
 }
 
@@ -919,6 +917,15 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 	}
 
 	resourcesByTypeRealm := indexResourcesByTypeRealm(seeds)
+	// The relationship views of the registry (ADR 0005), in sorted order.
+	var views []string
+	if contracts, err := s.Spec().ResourceContracts(); err == nil {
+		for _, resourceType := range slices.Sorted(maps.Keys(contracts)) {
+			if s.Spec().IsRelationshipView(resourceType) {
+				views = append(views, resourceType)
+			}
+		}
+	}
 	var results []Resource
 	var failures []FetchFailure
 	seen := make(map[string]struct{})
@@ -952,6 +959,12 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 				}
 				for i := range fetched {
 					key := resourceKey(fetched[i])
+					// An item of a relationship view (a member) is a membership
+					// edge, not a unique resource: the same user can be in several
+					// groups. Its key has its parent too (ISSUE 0007).
+					if slices.Contains(views, childType) {
+						key += "|" + parent.Identifier()
+					}
 					if _, ok := seen[key]; ok {
 						continue
 					}
@@ -974,14 +987,16 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 				}
 			}
 
-			// An org group also owns a GET-only members collection that is not a
-			// structural child (no POST), so it is absent from the downward graph.
-			// Surface it here so `fetch organization --depth N` reads members at every
-			// level, each keyed to its group (ISSUE 0007).
+			// A scoped parent can also own a relationship view (the GET-only
+			// members of an organization group): it is not a structural child (no
+			// POST), so it is absent from the downward graph. It is read here, at
+			// every level, each item keyed to its parent (ISSUE 0007).
 			if scoped {
-				if path, inherited, ok := s.Spec().ScopedChildCollection(parent.Type, parent.ParentType, "member"); ok {
-					fetched, fetchErr := s.fetchScopedChildren(ctx, "member", path, parent, inherited, nestedParams...)
-					collect("member", fetched, fetchErr)
+				for _, view := range views {
+					if path, inherited, ok := s.Spec().ScopedChildCollection(parent.Type, parent.ParentType, view); ok {
+						fetched, fetchErr := s.fetchScopedChildren(ctx, view, path, parent, inherited, nestedParams...)
+						collect(view, fetched, fetchErr)
+					}
 				}
 			}
 		}
@@ -1063,17 +1078,9 @@ func indexResourcesByTypeRealm(resources []Resource) map[string]map[string][]Res
 	return index
 }
 
+// resourceKey is the key of a fetched object for the removal of duplicates.
 func resourceKey(r Resource) string {
-	key := strings.Join([]string{r.Type, r.Realm, r.Identifier()}, "|")
-	// A member is a membership edge, not a unique resource: the same user can
-	// belong to several org groups, so key it by its group too, otherwise depth
-	// dedup would collapse a user's memberships to one (ISSUE 0007).
-	if r.Type == "member" {
-		if gid, ok := r.Data["groupId"].(string); ok && gid != "" {
-			key += "|" + gid
-		}
-	}
-	return key
+	return strings.Join([]string{r.Type, r.Realm, r.Identifier()}, "|")
 }
 
 func filterResources(resources []Resource, filter string) []Resource {

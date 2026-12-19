@@ -1,0 +1,59 @@
+package manifest_test
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// The helpers of the live tests are checked offline, so that a lax helper
+// does not need a live server to be found.
+
+func TestLiveRealmName_IsUniqueAndHasItsAge(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	first, second := liveRealmName(now), liveRealmName(now)
+	assert.NotEqual(t, first, second, "two realms of the same second")
+	assert.Contains(t, first, liveRealmPrefix+"1800000000-")
+
+	assert.False(t, liveRealmIsStale(first, now.Add(liveStaleAfter-time.Second)), "a realm of a run that can still be active")
+	assert.True(t, liveRealmIsStale(first, now.Add(liveStaleAfter+time.Second)))
+	assert.True(t, liveRealmIsStale(first+"-b", now.Add(liveStaleAfter+time.Second)), "the copy realm of a test")
+	assert.True(t, liveRealmIsStale(liveRealmPrefix+"1800000000", now.Add(liveStaleAfter+time.Second)), "the name of an earlier version of the tests")
+	assert.False(t, liveRealmIsStale("master", now.Add(liveStaleAfter+time.Second)))
+	assert.False(t, liveRealmIsStale(liveRealmPrefix+"mine", now.Add(liveStaleAfter+time.Second)), "no time in the name")
+}
+
+func TestLiveFetchClass(t *testing.T) {
+	tests := []struct {
+		name     string
+		objects  int
+		statuses []int
+		want     string
+	}{
+		{name: "objects and no failure", objects: 3, want: "read"},
+		{name: "empty collection and no failure", want: "read"},
+		{name: "objects, and one parent is absent", objects: 8, statuses: []int{http.StatusNotFound}, want: "read"},
+		{name: "objects, and one parent refuses with 400", objects: 14, statuses: []int{http.StatusBadRequest}, want: "read"},
+		{name: "no object, only 404", statuses: []int{http.StatusNotFound, http.StatusNotFound}, want: "absent"},
+		{name: "no object, 501", statuses: []int{http.StatusNotImplemented}, want: "absent"},
+		{name: "no object, 403", statuses: []int{http.StatusForbidden}, want: "absent"},
+		{name: "no object, only 400: the request can be wrong", statuses: []int{http.StatusBadRequest}, want: "failed"},
+		{name: "status 500", objects: 2, statuses: []int{http.StatusInternalServerError}, want: "failed"},
+		{name: "a failure with no status", objects: 2, statuses: []int{0}, want: "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, liveFetchClass(tt.objects, tt.statuses))
+		})
+	}
+}
+
+func TestLiveHasKey(t *testing.T) {
+	keys := []string{"credentials", "clientSecret"}
+	assert.True(t, liveHasKey(map[string]interface{}{"username": "a", "credentials": []interface{}{}}, keys))
+	assert.True(t, liveHasKey(map[string]interface{}{"config": map[string]interface{}{"clientSecret": "x"}}, keys), "a nested key")
+	assert.True(t, liveHasKey(map[string]interface{}{"list": []interface{}{map[string]interface{}{"clientSecret": "x"}}}, keys), "a key in a list item")
+	assert.False(t, liveHasKey(map[string]interface{}{"username": "a", "config": map[string]interface{}{"clientId": "x"}}, keys))
+}

@@ -484,6 +484,10 @@ func (fk *fakeKeycloak) item(w http.ResponseWriter, method string, object map[st
 				object[key] = value
 			}
 		}
+		// As Keycloak: a realm keeps the attributes that the server made.
+		if attributes, ok := object["attributes"].(map[string]interface{}); ok && fk.serverDefaults && object["realm"] != nil {
+			attributes["cibaBackchannelTokenDeliveryMode"] = "poll"
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case http.MethodDelete:
 		fk.remove(object)
@@ -765,8 +769,13 @@ func (fk *fakeKeycloak) view(object map[string]interface{}) map[string]interface
 	return view
 }
 
-// fakeView is the object as a GET shows it: the client secret in config is masked.
+// fakeView is the object as a GET shows it: the client secret in config is
+// masked, and the credentials are not shown (Keycloak does not return them).
 func fakeView(object map[string]interface{}) map[string]interface{} {
+	if _, ok := object["credentials"]; ok {
+		object = maps.Clone(object)
+		delete(object, "credentials")
+	}
 	config, ok := object["config"].(map[string]interface{})
 	if !ok || config["clientSecret"] == nil {
 		return object

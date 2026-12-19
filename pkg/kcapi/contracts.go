@@ -108,7 +108,7 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			resourceType = siblingType(path)
 		}
 		if resourceType == "" {
-			resourceType = inferResourceTypeFromPath(path)
+			resourceType = inferResourceTypeFromPath(strings.TrimPrefix(path, s.RealmCollectionPath()))
 		}
 		if resourceType == "" {
 			// The path gives no guess (the create of a realm has an unnamed
@@ -137,10 +137,17 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 		contract.AllOperations[method] = append(contract.AllOperations[method], candidate)
 		// Store highest-priority in Operations
 		current, exists := contract.Operations[method]
-		if !exists || operationPriority(candidate, resourceType) > operationPriority(current, resourceType) {
+		if !exists || operationPriority(candidate, resourceType, s.RealmPath()) > operationPriority(current, resourceType, s.RealmPath()) {
 			contract.Operations[method] = candidate
 		}
 		contracts[resourceType] = contract
+	}
+	// A type with no schema and no GET is an action (logout, copy): there is
+	// nothing to fetch, to compare or to validate. Its paths stay operations.
+	for resourceType, contract := range contracts {
+		if _, hasGet := contract.AllOperations[http.MethodGet]; contract.Schema == nil && !hasGet {
+			delete(contracts, resourceType)
+		}
 	}
 	return contracts, nil
 }
@@ -458,28 +465,32 @@ func schemaNameFromProxy(proxy *base.SchemaProxy) string {
 }
 
 var priorityRules = []struct {
-	check func(contract OperationContract, resourceType string) bool
+	check func(contract OperationContract, resourceType, realmPath string) bool
 	score int
 }{
-	{func(c OperationContract, _ string) bool {
+	{func(c OperationContract, _, _ string) bool {
 		return c.Method == http.MethodGet && isCollectionEndpoint(c.Path)
 	}, 100},
-	{func(c OperationContract, r string) bool {
-		return strings.Contains(wildcardPath(c.Path), relationshipPathPrefix+"{}/"+r+"s")
+	{func(c OperationContract, r, realmPath string) bool {
+		return strings.Contains(wildcardPath(c.Path), wildcardPath(realmPath)+"/"+r+"s")
 	}, 50},
-	{func(c OperationContract, _ string) bool {
+	{func(c OperationContract, _, _ string) bool {
 		return strings.Contains(c.Path, "/clients/") || strings.Contains(c.Path, "/roles/") || strings.Contains(c.Path, "/scope-mappings/")
 	}, -30},
-	{func(c OperationContract, _ string) bool { return strings.Contains(wildcardPath(c.Path), "/roles/{}") }, 40},
-	{func(c OperationContract, _ string) bool { return strings.Contains(c.Path, "/roles-by-id/") }, -20},
-	{func(c OperationContract, _ string) bool { return strings.Contains(c.Path, "/composites") }, -10},
+	{func(c OperationContract, _, _ string) bool {
+		return strings.Contains(wildcardPath(c.Path), "/roles/{}")
+	}, 40},
+	{func(c OperationContract, _, _ string) bool { return strings.Contains(c.Path, "/roles-by-id/") }, -20},
+	{func(c OperationContract, _, _ string) bool { return strings.Contains(c.Path, "/composites") }, -10},
 }
 
-func operationPriority(contract OperationContract, resourceType string) int {
+// operationPriority gives the score of an operation as the main operation of
+// resourceType. realmPath is Spec.RealmPath.
+func operationPriority(contract OperationContract, resourceType, realmPath string) int {
 	pathSegments := len(strings.Split(contract.Path, "/"))
 	score := (20 - pathSegments) * 5
 	for _, rule := range priorityRules {
-		if rule.check(contract, resourceType) {
+		if rule.check(contract, resourceType, realmPath) {
 			score += rule.score
 		}
 	}
@@ -494,7 +505,7 @@ func inferResourceTypeFromPath(path string) string {
 	var candidate string
 	for _, segment := range segments {
 		segment = strings.TrimSpace(segment)
-		if segment == "" || segment == "admin" || segment == "realms" {
+		if segment == "" {
 			continue
 		}
 		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {

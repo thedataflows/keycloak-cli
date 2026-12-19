@@ -21,7 +21,7 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	}
 	fetched, err := s.Fetch(ctx, FetchQuery{
 		Realm:                realm,
-		Resources:            compareFetchResources(resources, relationships),
+		Resources:            s.compareFetchResources(resources, relationships),
 		IncludeRelationships: len(relationships) > 0,
 		// The nested objects of the manifest are below their parents on the server.
 		Depth: s.compareFetchDepth(resources),
@@ -49,7 +49,7 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 
 // compareFetchResources returns the types that a compare fetches: the types
 // of the manifest and the types that its relationships connect.
-func compareFetchResources(resources []Resource, relationships []RelationshipOperation) string {
+func (s *service) compareFetchResources(resources []Resource, relationships []RelationshipOperation) string {
 	resourceSet := make(map[string]struct{})
 	for _, resource := range resources {
 		if resource.Type != "" {
@@ -62,7 +62,7 @@ func compareFetchResources(resources []Resource, relationships []RelationshipOpe
 		}
 	}
 	if len(resourceSet) == 0 {
-		resourceSet["realm"] = struct{}{}
+		resourceSet[s.Spec().RootType()] = struct{}{}
 	}
 	return strings.Join(slices.Sorted(maps.Keys(resourceSet)), ",")
 }

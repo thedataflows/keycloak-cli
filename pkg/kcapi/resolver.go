@@ -94,7 +94,7 @@ func (r *Resolver) ResolveResourceOperation(resourceType, parentType, method str
 	var best OperationContract
 	var bestScore int
 	for _, candidate := range candidates {
-		score := operationPriority(candidate, resourceType)
+		score := operationPriority(candidate, resourceType, r.spec.RealmPath())
 		if best.Path == "" || score > bestScore {
 			best = candidate
 			bestScore = score
@@ -134,7 +134,7 @@ func (r *Resolver) filterByParentType(candidates []OperationContract, parentType
 
 	var filtered []OperationContract
 	for _, c := range candidates {
-		firstParent := firstParentPlaceholderType(c.Path, placeholderMap)
+		firstParent := firstParentPlaceholderType(c.Path, placeholderMap, r.spec.RealmParam())
 		if firstParent == "" {
 			continue
 		}
@@ -149,7 +149,7 @@ func (r *Resolver) filterByParentType(candidates []OperationContract, parentType
 // placeholder that appears after the realm segment. For nested resources this
 // is the immediate parent type, which disambiguates endpoints where the parent
 // collection segment appears later in the path (e.g. role composites).
-func firstParentPlaceholderType(path string, placeholderMap map[string]string) string {
+func firstParentPlaceholderType(path string, placeholderMap map[string]string, realmParam string) string {
 	parts := strings.Split(path, "/")
 	seenRealm := false
 	for _, part := range parts {
@@ -157,7 +157,7 @@ func firstParentPlaceholderType(path string, placeholderMap map[string]string) s
 			continue
 		}
 		placeholder := part[1 : len(part)-1]
-		if placeholderMap[placeholder] == "realm" {
+		if placeholder == realmParam {
 			seenRealm = true
 			continue
 		}
@@ -193,7 +193,7 @@ func (r *Resolver) PathParams(resource Resource, op OperationContract) (map[stri
 	if op.Path == "" {
 		return params, nil
 	}
-	primary := primaryIdentifierParam(op.Path)
+	primary := primaryIdentifierParam(op.Path, realmParam)
 	// On a single-resource path (…/{primary}) the primary placeholder addresses
 	// the resource itself, so its own identifier must win over any same-named
 	// value left in Data. A nested group carries its parent's id under "groupId",
@@ -249,7 +249,9 @@ func RenderPath(path string, params map[string]string) string {
 	return result
 }
 
-func primaryIdentifierParam(path string) string {
+// primaryIdentifierParam returns the last placeholder of the path that is
+// not the realm placeholder.
+func primaryIdentifierParam(path, realmParam string) string {
 	parts := strings.Split(path, "/")
 	for i := len(parts) - 1; i >= 0; i-- {
 		part := parts[i]
@@ -257,7 +259,7 @@ func primaryIdentifierParam(path string) string {
 			continue
 		}
 		name := part[1 : len(part)-1]
-		if name != "realm" {
+		if name != realmParam {
 			return name
 		}
 	}
@@ -306,7 +308,7 @@ func (r *Resolver) ParentReferenceFieldTypes(resourceType string, op OperationCo
 	result := make(map[string]string)
 	for _, placeholder := range extractPathParams(op.Path) {
 		parentType := placeholderMap[placeholder]
-		if parentType == "realm" {
+		if placeholder == r.spec.RealmParam() {
 			continue
 		}
 		if parentType == "" || parentType == resourceType {
@@ -364,13 +366,13 @@ func (r *Resolver) ParentReferenceFieldNames(resourceType string, op OperationCo
 	if err != nil {
 		return nil
 	}
-	primary := primaryIdentifierParam(op.Path)
+	primary := primaryIdentifierParam(op.Path, r.spec.RealmParam())
 	// For single-resource endpoints the primary path parameter identifies the
 	// resource itself (e.g. {id}) and must not be stripped from the body.
 	skipPrimary := strings.HasSuffix(op.Path, "/{"+primary+"}")
 	var fields []string
 	for _, placeholder := range extractPathParams(op.Path) {
-		if placeholderMap[placeholder] == "realm" {
+		if placeholder == r.spec.RealmParam() {
 			continue
 		}
 		if skipPrimary && placeholder == primary {
@@ -453,7 +455,7 @@ func (r *Resolver) PathParents(path string) []PathParent {
 		if !ok {
 			resourceType = r.placeholderByName[name]
 		}
-		if resourceType == "realm" {
+		if name == r.spec.RealmParam() {
 			continue
 		}
 		parent := PathParent{
@@ -471,8 +473,7 @@ func (r *Resolver) PathParents(path string) []PathParent {
 			if err == nil && isCollectionEndpoint(op.Path) {
 				parent.CollectionPath = op.Path
 			}
-			sameType := slices.ContainsFunc(parents, func(earlier PathParent) bool { return earlier.Type == parent.Type })
-			for j := i - 1; sameType && j > 1 && !isPathPlaceholderSegment(parts[j]) && !isPathPlaceholderSegment(parts[j-1]); j-- {
+			for j := i - 1; j > 1 && !isPathPlaceholderSegment(parts[j]) && !isPathPlaceholderSegment(parts[j-1]); j-- {
 				mappings := strings.Join(parts[:j], "/")
 				if _, err := r.spec.OperationContract(mappings, http.MethodGet); err == nil {
 					parent.MappingsPath = mappings

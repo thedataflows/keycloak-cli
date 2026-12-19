@@ -11,15 +11,18 @@ import (
 // parentTypes is non-empty, only relationship kinds whose ResourceA is in the
 // set are fetched. A nil or empty parentTypes map fetches all known kinds.
 func (s *service) fetchRelationships(ctx context.Context, realms []string, parentTypes map[string]struct{}) ([]RelationshipOperation, []FetchFailure) {
-	return s.fetchRelationshipsWith(ctx, realms, parentTypes, func(realm string) *parentLister {
+	relationships, _, failures := s.fetchRelationshipsWith(ctx, realms, parentTypes, func(realm string) *parentLister {
 		return s.newParentLister(realm)
 	})
+	return relationships, failures
 }
 
 // fetchRelationshipsForResources fetches relationship kinds whose ResourceA is in
 // parentTypes, but only for the supplied resources. Top-level parents come from
-// those resources instead of whole collections from the server.
-func (s *service) fetchRelationshipsForResources(ctx context.Context, realms []string, parentTypes map[string]struct{}, resources []Resource) ([]RelationshipOperation, []FetchFailure) {
+// those resources instead of whole collections from the server. The second
+// value has the objects that the relationships name and that the server gave
+// (a parent of an other type, the item of a relationship list).
+func (s *service) fetchRelationshipsForResources(ctx context.Context, realms []string, parentTypes map[string]struct{}, resources []Resource) ([]RelationshipOperation, []Resource, []FetchFailure) {
 	index := indexResourcesByTypeRealm(resources)
 	return s.fetchRelationshipsWith(ctx, realms, parentTypes, func(realm string) *parentLister {
 		lister := s.newParentLister(realm)
@@ -32,13 +35,14 @@ func (s *service) fetchRelationshipsForResources(ctx context.Context, realms []s
 	})
 }
 
-func (s *service) fetchRelationshipsWith(ctx context.Context, realms []string, parentTypes map[string]struct{}, newLister func(realm string) *parentLister) ([]RelationshipOperation, []FetchFailure) {
+func (s *service) fetchRelationshipsWith(ctx context.Context, realms []string, parentTypes map[string]struct{}, newLister func(realm string) *parentLister) ([]RelationshipOperation, []Resource, []FetchFailure) {
 	var results []RelationshipOperation
+	var references []Resource
 	var failures []FetchFailure
 
 	patterns, err := s.Spec().DiscoverRelationshipPatterns()
 	if err != nil {
-		return nil, []FetchFailure{{Resource: "relationships", Err: err}}
+		return nil, nil, []FetchFailure{{Resource: "relationships", Err: err}}
 	}
 
 	for _, realm := range realms {
@@ -49,9 +53,13 @@ func (s *service) fetchRelationshipsWith(ctx context.Context, realms []string, p
 					continue
 				}
 			}
-			patternResults, patternFailures := s.fetchRelationshipsForPattern(ctx, lister, pattern)
+			patternResults, items, patternFailures := s.fetchRelationshipsForPattern(ctx, lister, pattern)
 			failures = append(failures, patternFailures...)
 			results = append(results, patternResults...)
+			references = append(references, items...)
+		}
+		for _, parents := range lister.lists {
+			references = append(references, parents...)
 		}
 	}
 
@@ -59,14 +67,15 @@ func (s *service) fetchRelationshipsWith(ctx context.Context, realms []string, p
 		failures = append(failures, FetchFailure{Resource: "relationships", Detail: "validation", Err: err})
 	}
 
-	return results, failures
+	return results, references, failures
 }
 
 // fetchRelationshipsForPattern reads the relationship collection of pattern
 // for each set of real parents. A 404 means that the parent or the collection
 // is absent: it gives no relationship and no failure.
-func (s *service) fetchRelationshipsForPattern(ctx context.Context, lister *parentLister, pattern kcapi.RelationshipOperationPattern) ([]RelationshipOperation, []FetchFailure) {
+func (s *service) fetchRelationshipsForPattern(ctx context.Context, lister *parentLister, pattern kcapi.RelationshipOperationPattern) ([]RelationshipOperation, []Resource, []FetchFailure) {
 	var results []RelationshipOperation
+	var references []Resource
 	var failures []FetchFailure
 
 	bindings, bindingFailures := lister.bindings(ctx, "relationships", pattern.Path, nil)
@@ -77,37 +86,43 @@ func (s *service) fetchRelationshipsForPattern(ctx context.Context, lister *pare
 		}
 	}
 	for _, binding := range bindings {
-		instanceResults, err := s.fetchRelationshipsForPatternInstance(ctx, lister.realm, pattern, binding.scope)
+		instanceResults, items, err := s.fetchRelationshipsForPatternInstance(ctx, lister.realm, pattern, binding.scope)
 		if err != nil && !isNotFound(err) {
 			failures = append(failures, fetchFailure("relationships", kcapi.RenderPath(pattern.Path, binding.scope), err))
 		}
 		results = append(results, instanceResults...)
+		references = append(references, items...)
 	}
-	return results, failures
+	return results, references, failures
 }
 
-func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, params map[string]string) ([]RelationshipOperation, error) {
+// fetchRelationshipsForPatternInstance reads one relationship collection. The
+// second value has the items of the collection as objects of the type
+// ResourceB of the pattern, when each item is one relationship.
+func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, realm string, pattern kcapi.RelationshipOperationPattern, params map[string]string) ([]RelationshipOperation, []Resource, error) {
 	var results []RelationshipOperation
+	var items []Resource
 
 	payload, err := s.specClient.FetchPathCollection(ctx, pattern.Path, params)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if pattern.BulkPayload {
 		if len(payload) == 0 {
-			return results, nil
+			return results, nil, nil
 		}
 		rel := s.buildRelationship(pattern, params, params, payload)
 		if rel != nil {
 			results = append(results, *rel)
 		}
-		return results, nil
+		return results, nil, nil
 	}
 
 	for _, item := range payload {
+		items = append(items, Resource{Type: pattern.ResourceB, Realm: realm, Data: item})
 		itemParams := copyParams(params, nil)
-		itemValue := extractItemValue(pattern.ItemParamName, item)
+		itemValue := coalesceString(item, append([]string{pattern.ItemParamName}, pattern.ItemParamAliases...)...)
 		if pattern.ItemParamName != "" {
 			if itemValue == "" {
 				continue
@@ -124,7 +139,7 @@ func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, real
 		}
 	}
 
-	return results, nil
+	return results, items, nil
 }
 
 func (s *service) buildRelationship(pattern kcapi.RelationshipOperationPattern, baseParams, itemParams map[string]string, data interface{}) *RelationshipOperation {
@@ -138,19 +153,6 @@ func (s *service) buildRelationship(pattern kcapi.RelationshipOperationPattern, 
 		rel.Path = kcapi.RenderPath(pattern.RelationshipTemplate, baseParams)
 	}
 	return &rel
-}
-
-func extractItemValue(paramName string, item map[string]interface{}) string {
-	if paramName == "" {
-		return ""
-	}
-	if paramName == "identityProvider" {
-		if v := stringValue(item, "identityProvider"); v != "" {
-			return v
-		}
-		return stringValue(item, "provider")
-	}
-	return stringValue(item, paramName)
 }
 
 func relationshipPayload(pattern kcapi.RelationshipOperationPattern, item map[string]interface{}) interface{} {

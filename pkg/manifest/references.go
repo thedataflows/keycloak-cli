@@ -27,7 +27,7 @@ func (s *service) resolveReferences(ctx context.Context, realmNames []string, re
 		seen[resourceKey(r)] = struct{}{}
 	}
 
-	idsByType := extractReferencedIDs(resources, seen)
+	idsByType := extractReferencedIDs(resources, seen, s.candidateResourceTypes())
 	if len(idsByType) == 0 {
 		return nil, nil
 	}
@@ -59,13 +59,14 @@ func (s *service) resolveReferences(ctx context.Context, realmNames []string, re
 
 // extractReferencedIDs walks all resource Data maps and returns, per resource
 // type, the IDs that appear as UUID-shaped strings but whose target resource is
-// not already present in the result set.
-func extractReferencedIDs(resources []Resource, seen map[string]struct{}) map[string]map[string]struct{} {
+// not already present in the result set. candidates has the types that such
+// an id can name.
+func extractReferencedIDs(resources []Resource, seen map[string]struct{}, candidates []string) map[string]map[string]struct{} {
 	idsByType := make(map[string]map[string]struct{})
 
 	for _, r := range resources {
 		collectUUIDs(r.Data, func(value string) {
-			for _, candidateType := range candidateResourceTypes(value, r.Type) {
+			for _, candidateType := range candidates {
 				key := strings.Join([]string{candidateType, r.Realm, value}, "|")
 				if _, ok := seen[key]; ok {
 					continue
@@ -99,22 +100,16 @@ func collectUUIDs(value interface{}, visitor func(string)) {
 	}
 }
 
-// candidateResourceTypes returns possible resource types for a referenced ID.
-// For now we consider all top-level realm-scoped resource types that can be
-// looked up by ID. This is intentionally broad so the fetch can discover
-// references without hardcoding field names.
-func candidateResourceTypes(value, sourceType string) []string {
-	return []string{
-		"authenticationflow",
-		"clientscope",
-		"client",
-		"group",
-		"role",
-		"user",
-		"identityprovider",
-		"organization",
-		"component",
+// candidateResourceTypes returns the possible resource types of a referenced
+// id: the types that the spec graph has directly below the root type. This
+// is broad on purpose: the fetch finds references with no list of field names.
+func (s *service) candidateResourceTypes() []string {
+	graph, _ := s.Spec().BuildDownwardGraph()
+	var types []string
+	for _, child := range graph[s.Spec().RootType()] {
+		types = append(types, child.ChildType)
 	}
+	return types
 }
 
 // fetchResourcesByIDs fetches resources of the given type in the realm and
@@ -242,6 +237,10 @@ func orderParentsFirst(sorted []Resource, parentValues func(Resource) []string) 
 // gives a warning result: the value is sent as it is.
 func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource, index resourceIdentityIndex, idMap map[string]string) {
 	for _, reference := range s.fieldReferences() {
+		if values, isMap := resource.Data[reference.Field].(map[string]interface{}); isMap && reference.MapValues && reference.Type == resource.Type {
+			s.resolveMapReferences(ctx, resource, reference, values, index, idMap)
+			continue
+		}
 		value := stringID(resource.Data, reference.Field)
 		if reference.Type != resource.Type || value == "" {
 			continue
@@ -259,15 +258,38 @@ func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource
 	}
 }
 
+// resolveMapReferences changes each value of a map field that is a reference
+// (the flow overrides of a client) to the id of the server. An entry whose
+// object is not in the manifest and not on the server is removed with a
+// warning result: Keycloak gives a server error for such an entry.
+func (s *service) resolveMapReferences(ctx context.Context, resource *Resource, reference fieldReference, values map[string]interface{}, index resourceIdentityIndex, idMap map[string]string) {
+	for key, raw := range values {
+		value, _ := raw.(string)
+		// An id that this apply got from the server is resolved.
+		if value == "" || slices.Contains(slices.Collect(maps.Values(idMap)), value) {
+			continue
+		}
+		if resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index, idMap); resolved != "" {
+			values[key] = resolved
+			continue
+		}
+		delete(values, key)
+		index.warn(resource.Type, resource.Realm, s.resourceDisplayName(*resource), fmt.Sprintf("removed %s %q: no %s %q in the manifest or on the server", reference.Field, key, reference.Target, value))
+	}
+	if len(values) == 0 {
+		delete(resource.Data, reference.Field)
+	}
+}
+
 // realmID returns the id of the realm on the server, or "" when it has none.
 func (s *service) realmID(ctx context.Context, realm string, index resourceIdentityIndex) string {
-	key := index.cacheKey("realm", realm, "")
+	key := index.cacheKey(s.Spec().RootType(), realm, "")
 	if id, ok := index.resolvedCache[key]; ok {
 		return id
 	}
 	operationCtx, cancel := s.operationContext(ctx)
 	defer cancel()
-	fetched, _, _ := s.specClient.FetchResource(operationCtx, Resource{Type: "realm", Realm: realm, Data: map[string]interface{}{"realm": realm}})
+	fetched, _, _ := s.specClient.FetchResource(operationCtx, s.Spec().RootResource(realm))
 	index.resolvedCache[key] = stringID(fetched.Data, "id")
 	return index.resolvedCache[key]
 }

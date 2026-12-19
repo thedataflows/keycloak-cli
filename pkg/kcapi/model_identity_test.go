@@ -51,7 +51,7 @@ func TestResourceIdentities_IdentifierFieldsFollowResolverSingleGet(t *testing.T
 
 			op, err := spec.Resolver().ResolveResourceOperation(resourceType, "", http.MethodGet, OperationSingle)
 			require.NoError(t, err)
-			assert.Equal(t, primaryIdentifierParam(op.Path), identity.IDParam)
+			assert.Equal(t, primaryIdentifierParam(op.Path, spec.RealmParam()), identity.IDParam)
 		})
 	}
 }

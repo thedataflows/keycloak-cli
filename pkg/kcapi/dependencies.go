@@ -9,29 +9,6 @@ import (
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
 
-// fallbackPlaceholderToResourceType types the placeholder labels that the
-// relationship registry uses in its own templates. The placeholders of a spec
-// get their type from Spec.PlaceholderToResourceType.
-var fallbackPlaceholderToResourceType = map[string]string{
-	"realm":           "realm",
-	"client-uuid":     "client",
-	"client":          "client",
-	"client-id":       "client",
-	"client-scope-id": "clientscope",
-	"clientScopeId":   "clientscope",
-	"group-id":        "group",
-	"groupId":         "group",
-	"user-id":         "user",
-	"userId":          "user",
-	"alias":           "identityprovider",
-	"provider":        "identityprovider",
-	"role-name":       "role",
-	"role-id":         "role",
-	"org-id":          "organization",
-	"flowAlias":       "authenticationflow",
-	"executionId":     "authenticationexecution",
-}
-
 // BuildDependencyGraph constructs a dependency graph from the spec contracts.
 // An edge from A to B means "A depends on B" (B must be created before A).
 func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
@@ -46,6 +23,7 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 	}
 
 	graph := make(map[string][]string)
+	root := s.RootType()
 
 	for resourceType, contract := range contracts {
 		postOp, hasPost := contract.Operations[http.MethodPost]
@@ -58,7 +36,7 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 
 		for i := range segments {
 			parentType, known := placeholderTypes[path][i]
-			if !known || parentType == "realm" {
+			if !known || parentType == root {
 				continue
 			}
 			if parentType == resourceType {
@@ -75,11 +53,11 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 		if _, exists := graph[resourceType]; exists {
 			continue
 		}
-		if resourceType == "realm" {
+		if resourceType == root {
 			graph[resourceType] = []string{}
 			continue
 		}
-		graph[resourceType] = []string{"realm"}
+		graph[resourceType] = []string{root}
 	}
 
 	return graph, nil
@@ -117,11 +95,11 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 			if !isCollectionEndpoint(path) {
 				continue
 			}
-			if _, isRelationship := DefaultRegistry().ByPath(path); isRelationship {
+			if _, isRelationship := DefaultRegistry().ByPath(s.NormalizeRelationshipPath(path)); isRelationship {
 				continue
 			}
 
-			parentType := parentTypeForPath(path, placeholderMap)
+			parentType := parentTypeForPath(path, placeholderMap, s.RootType())
 			if parentType == "" {
 				continue
 			}
@@ -148,12 +126,12 @@ type placeholderRef struct {
 	ptype string
 }
 
-// parentPlaceholderChain returns the ordered non-realm path placeholders of a
-// collection path with their resource types.
-func parentPlaceholderChain(path string, placeholderMap map[string]string) []placeholderRef {
+// parentPlaceholderChain returns the ordered path placeholders of a
+// collection path that are not of the root type, with their resource types.
+func parentPlaceholderChain(path string, placeholderMap map[string]string, root string) []placeholderRef {
 	var chain []placeholderRef
 	for _, param := range extractPathParams(path) {
-		if placeholderMap[param] == "realm" {
+		if placeholderMap[param] == root {
 			continue
 		}
 		chain = append(chain, placeholderRef{param: param, ptype: placeholderMap[param]})
@@ -193,7 +171,7 @@ func (s *Spec) ScopedChildCollection(parentType, parentParentType, childType str
 		if _, ok := collectionPaths[getPath]; !ok {
 			return "", nil, false
 		}
-		chain := parentPlaceholderChain(getPath, placeholderMap)
+		chain := parentPlaceholderChain(getPath, placeholderMap, s.RootType())
 		if len(chain) == 0 || chain[len(chain)-1].ptype != parentType {
 			return "", nil, false
 		}
@@ -308,21 +286,21 @@ func containsDownwardChild(children []DownwardChild, childType string) bool {
 	return false
 }
 
-// parentTypeForPath returns the resource type of the closest non-realm path
-// placeholder. A top-level resource under the realm returns "realm".
-func parentTypeForPath(path string, placeholderMap map[string]string) string {
+// parentTypeForPath returns the resource type of the closest path placeholder
+// that is not of the root type. A top-level resource returns the root type.
+func parentTypeForPath(path string, placeholderMap map[string]string, root string) string {
 	params := extractPathParams(path)
 	for i := len(params) - 1; i >= 0; i-- {
 		parentType, ok := placeholderMap[params[i]]
 		if !ok {
 			return ""
 		}
-		if parentType == "realm" {
+		if parentType == root {
 			continue
 		}
 		return parentType
 	}
-	return "realm"
+	return root
 }
 
 // InvertDependencyGraph returns a new graph where each edge A -> B is reversed
@@ -458,14 +436,15 @@ type RelationshipOperationPattern struct {
 	Method               string
 	Path                 string
 	PathParams           []string
-	ResourceA            string // First resource type in relationship
-	ResourceB            string // Second resource type in relationship
-	Direction            string // "one-way" or "bidirectional"
-	RelationshipTemplate string // Template for the relationship operation
-	RelationshipMethod   string // HTTP method for the relationship operation
-	ItemParamName        string // Item field to extract for leaf path param; empty if none
-	PayloadField         string // Item field to use as payload; empty means use the whole item
-	BulkPayload          bool   // True if the entire collection is sent as one operation
+	ResourceA            string   // First resource type in relationship
+	ResourceB            string   // Second resource type in relationship
+	Direction            string   // "one-way" or "bidirectional"
+	RelationshipTemplate string   // Template for the relationship operation
+	RelationshipMethod   string   // HTTP method for the relationship operation
+	ItemParamName        string   // Item field to extract for leaf path param; empty if none
+	ItemParamAliases     []string // Other item fields that can hold the value of ItemParamName
+	PayloadField         string   // Item field to use as payload; empty means use the whole item
+	BulkPayload          bool     // True if the entire collection is sent as one operation
 }
 
 // DiscoverRelationshipPatterns scans the spec for relationship endpoints.
@@ -480,7 +459,7 @@ func (s *Spec) DiscoverRelationshipPatterns() ([]RelationshipOperationPattern, e
 	// specTemplates finds the spec path of a write operation by its literal segments.
 	specTemplates := make(map[string]string)
 	s.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
-		template := normalizeRelationshipPath(path)
+		template := s.NormalizeRelationshipPath(path)
 		specTemplates[method+" "+wildcardPath(template)] = template
 	})
 
@@ -495,7 +474,7 @@ func (s *Spec) DiscoverRelationshipPatterns() ([]RelationshipOperationPattern, e
 			return
 		}
 
-		pattern := classifyRelationshipEndpoint(path)
+		pattern := s.classifyRelationshipEndpoint(path)
 		if pattern == nil {
 			return
 		}

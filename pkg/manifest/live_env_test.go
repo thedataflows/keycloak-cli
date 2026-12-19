@@ -3,6 +3,7 @@ package manifest_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +37,9 @@ import (
 const (
 	liveRealmPrefix = "kcapi-conformance-"
 	liveCoreTypes   = "realm,user,client,group,role,clientscope,identityprovider,organization,component,authenticationflow"
+	// liveStaleAfter is longer than one run of all live tests: an older
+	// throwaway realm is of a run that stopped.
+	liveStaleAfter = 2 * time.Hour
 )
 
 // liveTick limits all live tests together to 8 requests per second.
@@ -170,7 +175,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 
 	env := &liveEnv{svc: svc, client: client, transport: transport, specPath: specPath}
 	for _, realm := range env.serverRealms(t) {
-		if strings.HasPrefix(realm, liveRealmPrefix) {
+		if liveRealmIsStale(realm, time.Now()) {
 			t.Logf("delete throwaway realm %s that an earlier run left", realm)
 			env.deleteRealm(t, realm)
 		}
@@ -207,9 +212,71 @@ func (e *liveEnv) readOnlyRealms(t *testing.T) []string {
 // realm is deleted when the test ends, also after a failure.
 func (e *liveEnv) throwawayRealm(t *testing.T) string {
 	t.Helper()
-	realm := fmt.Sprintf("%s%d", liveRealmPrefix, time.Now().Unix())
+	realm := liveRealmName(time.Now())
 	t.Cleanup(func() { e.deleteRealm(t, realm) })
 	return realm
+}
+
+// liveRealmName returns a new throwaway realm name: the prefix, the unix
+// second and a random part, so that two runs at the same time do not share a
+// realm.
+func liveRealmName(now time.Time) string {
+	return fmt.Sprintf("%s%d-%s", liveRealmPrefix, now.Unix(), rand.Text()[:8])
+}
+
+// liveRealmIsStale is true for a throwaway realm whose name has a time that
+// is older than liveStaleAfter. A newer realm can be of a run that is active.
+func liveRealmIsStale(realm string, now time.Time) bool {
+	rest, ok := strings.CutPrefix(realm, liveRealmPrefix)
+	if !ok {
+		return false
+	}
+	second, _, _ := strings.Cut(rest, "-")
+	created, err := strconv.ParseInt(second, 10, 64)
+	return err == nil && now.Sub(time.Unix(created, 0)) > liveStaleAfter
+}
+
+// liveFetchClass gives the result of the fetch of one type from the number of
+// its objects and the statuses of its failures: "read", "absent" (no object,
+// and the server says with 403, 404 or 501 that it does not have the
+// collection) or "failed". Status 400 is an answer of the server only when
+// the same fetch also gave objects: a wrong request of the library gives 400
+// for each parent.
+func liveFetchClass(objects int, statuses []int) string {
+	for _, status := range statuses {
+		switch status {
+		case http.StatusForbidden, http.StatusNotFound, http.StatusNotImplemented:
+		case http.StatusBadRequest:
+			if objects == 0 {
+				return "failed"
+			}
+		default:
+			return "failed"
+		}
+	}
+	if objects == 0 && len(statuses) > 0 {
+		return "absent"
+	}
+	return "read"
+}
+
+// liveHasKey is true when value has one of the keys, at any depth.
+func liveHasKey(value interface{}, keys []string) bool {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		for key, item := range typed {
+			if slices.Contains(keys, key) || liveHasKey(item, keys) {
+				return true
+			}
+		}
+	case []interface{}:
+		for _, item := range typed {
+			if liveHasKey(item, keys) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *liveEnv) deleteRealm(t *testing.T, realm string) {
@@ -299,6 +366,25 @@ func liveActions(report manifest.ApplyReport) map[string]int {
 		actions[result.Action]++
 	}
 	return actions
+}
+
+// assertUpdatedHaveWriteOnlyValue fails for each "updated" result of an
+// apply whose manifest object has no write-only field of its type.
+func (e *liveEnv) assertUpdatedHaveWriteOnlyValue(t *testing.T, loaded manifest.LoadResult, report manifest.ApplyReport) {
+	t.Helper()
+	for _, result := range report.Results {
+		if result.Action != "updated" {
+			continue
+		}
+		fields, err := e.svc.Spec().WriteOnlyFields(result.Resource)
+		require.NoError(t, err)
+		index := slices.IndexFunc(loaded.Resources, func(resource manifest.Resource) bool {
+			return resource.Type == result.Resource && (resource.Name() == result.Name || resource.DisplayName() == result.Name)
+		})
+		if index < 0 || !liveHasKey(loaded.Resources[index].Data, fields) {
+			t.Errorf("updated again with no write-only value (%v) in the manifest: %s %q", fields, result.Resource, result.Name)
+		}
+	}
 }
 
 // export fetches the core types of the realm with relationships at depth 2

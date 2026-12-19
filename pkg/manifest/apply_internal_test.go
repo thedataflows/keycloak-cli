@@ -7,7 +7,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
 )
+
+// testService returns a service on the bundled spec for tests of its methods.
+func testService(t *testing.T) *service {
+	t.Helper()
+	created, err := NewService(Config{BaseURL: "http://localhost", SpecPath: testutil.KeycloakSpecPath(t)})
+	require.NoError(t, err)
+	return created.(*service)
+}
 
 func TestSanitizeResourceDataStripsNilAndEmptyMaps(t *testing.T) {
 	tests := []struct {
@@ -87,7 +96,7 @@ func TestSanitizeResourceDataStripsNilAndEmptyMaps(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, sanitizeResourceData("client", tt.data))
+			assert.Equal(t, tt.want, testService(t).sanitizeResourceData("client", tt.data))
 		})
 	}
 }
@@ -107,9 +116,9 @@ func TestSanitizeResourceDataStripsClientTimeoutAttributes(t *testing.T) {
 			"other.attr": "keep",
 		},
 	}
-	assert.Equal(t, want, sanitizeResourceData("client", data))
+	assert.Equal(t, want, testService(t).sanitizeResourceData("client", data))
 	// Other resource types should leave attributes untouched.
-	assert.Equal(t, data, sanitizeResourceData("user", data))
+	assert.Equal(t, data, testService(t).sanitizeResourceData("user", data))
 }
 
 func TestOperationContextIgnoresParentDeadline(t *testing.T) {
@@ -135,8 +144,8 @@ func TestOperationContextIgnoresParentDeadline(t *testing.T) {
 }
 
 func TestSanitizeResourceDataStripsRealmForNonRealmResources(t *testing.T) {
-	assert.Equal(t, map[string]interface{}{"alias": "browser"}, sanitizeResourceData("authenticationflow", map[string]interface{}{"alias": "browser", "realm": "demo"}))
-	assert.Equal(t, map[string]interface{}{"alias": "browser", "realm": "demo"}, sanitizeResourceData("realm", map[string]interface{}{"alias": "browser", "realm": "demo"}))
+	assert.Equal(t, map[string]interface{}{"alias": "browser"}, testService(t).sanitizeResourceData("authenticationflow", map[string]interface{}{"alias": "browser", "realm": "demo"}))
+	assert.Equal(t, map[string]interface{}{"alias": "browser", "realm": "demo"}, testService(t).sanitizeResourceData("realm", map[string]interface{}{"alias": "browser", "realm": "demo"}))
 }
 
 func TestPriorityMapWithInlineReferencesOrdersReferencerAfterReferenced(t *testing.T) {

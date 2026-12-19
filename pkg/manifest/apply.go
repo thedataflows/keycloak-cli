@@ -51,26 +51,25 @@ type ApplyResult struct {
 
 func (s *service) Apply(ctx context.Context, resources []Resource, relationships []RelationshipOperation, options ApplyOptions) (ApplyReport, error) {
 	realmFinalization := make([]Resource, 0)
-	// "member" is a read-only artifact of an org-group members read (ISSUE 0007):
-	// the members endpoint is GET-only, so there is no write path. Filter such
-	// resources out of validation and apply entirely and record each as skipped —
-	// otherwise ValidateManifest mis-resolves them to the org-level members POST
-	// and rejects the body. (Org-level membership is written via the
-	// organization-member relationship, not as a member resource.)
+	// A relationship view (the members of an organization group, ISSUE 0007) is
+	// the read side of a relationship: it is written as a relationship, not as
+	// a resource. Such resources are not validated and not applied; each is
+	// recorded as skipped. The registry of pkg/kcapi gives the views (ADR 0005).
+	rootType := s.Spec().RootType()
 	readOnlyResources := make([]Resource, 0)
 	applyResources := make([]Resource, 0, len(resources))
 	for i := range resources {
 		raw := resources[i].Data
 		// The deferred fields come from the registry of pkg/kcapi (ADR 0005).
 		deferred := s.Spec().DeferredFields(resources[i].Type)
-		resources[i].Data = sanitizeResourceData(resources[i].Type, resources[i].Data, deferred...)
-		if resources[i].Type == "member" {
+		resources[i].Data = s.sanitizeResourceData(resources[i].Type, resources[i].Data, deferred...)
+		if s.Spec().IsRelationshipView(resources[i].Type) {
 			readOnlyResources = append(readOnlyResources, resources[i])
 			continue
 		}
 		// sanitizeResourceData drops the deferred realm fields, so read them from
 		// the unsanitized data and give the final pass a copy that has them.
-		if resources[i].Type == "realm" && !options.Delete && !resources[i].Delete && hasDeferredConfig(raw, deferred) {
+		if resources[i].Type == rootType && !options.Delete && !resources[i].Delete && hasDeferredConfig(raw, deferred) {
 			final := resources[i]
 			final.Data = maps.Clone(resources[i].Data)
 			for key, value := range raw {
@@ -282,7 +281,7 @@ func hasDeferredConfig(data map[string]interface{}, deferred []string) bool {
 func (s *service) applyRealmsLast(ctx context.Context, resources []Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) []ApplyResult {
 	var results []ApplyResult
 	for _, resource := range resources {
-		if resource.Type != "realm" {
+		if resource.Type != s.Spec().RootType() {
 			continue
 		}
 		result := s.applyResource(ctx, resource, contracts, idMap, index, options)
@@ -525,7 +524,7 @@ func (s *service) existingRelationships(ctx context.Context) func(rel Relationsh
 			actual, ok := read[key]
 			if !ok {
 				operationCtx, cancel := s.operationContext(ctx)
-				actual, _ = s.fetchRelationshipsForPatternInstance(operationCtx, rel.PathParams[s.Spec().RealmParam()], pattern, rel.PathParams)
+				actual, _, _ = s.fetchRelationshipsForPatternInstance(operationCtx, rel.PathParams[s.Spec().RealmParam()], pattern, rel.PathParams)
 				cancel()
 				read[key] = actual
 			}
@@ -637,14 +636,6 @@ func (s *service) resourceDisplayName(resource Resource) string {
 }
 
 func (s *service) applyResource(ctx context.Context, resource Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) ApplyResult {
-	overridesBefore, _ := resource.Data["authenticationFlowBindingOverrides"].(map[string]interface{})
-	resource.Data = stripUnresolvedClientFlowBindingOverrides(resource.Data, idMap)
-	overridesAfter, _ := resource.Data["authenticationFlowBindingOverrides"].(map[string]interface{})
-	for binding, flow := range overridesBefore {
-		if _, kept := overridesAfter[binding]; !kept && flow != "" {
-			index.warn(resource.Type, resource.Realm, s.resourceDisplayName(resource), fmt.Sprintf("removed authentication flow override %q: flow %v is not in the manifest", binding, flow))
-		}
-	}
 	resource.Data = remapResourceDataIDs(resource.Data, idMap)
 	s.resolveParentReferences(ctx, &resource, index, idMap)
 	if !options.DryRun {
@@ -663,11 +654,9 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 		Name:     s.resourceDisplayName(resource),
 	}
 
-	// Keycloak auto-creates a default authorization resource for clients with
-	// authorization enabled. Re-creating it fails because the request must
-	// include a valid owner id, so skip it and leave the auto-created resource
-	// in place.
-	if resource.Type == "resource" && resource.Name() == "Default Resource" {
+	// An object that the server makes by itself and that a create rejects
+	// (the registry of pkg/kcapi gives them): it stays as the server made it.
+	if s.Spec().DoNotCreate(resource) {
 		result.Action = "skipped"
 		result.Status = http.StatusOK
 		return result
@@ -710,6 +699,8 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	defer cancel()
 
 	originalID := stringID(resource.Data, "id")
+	// Before the lookup: it copies the masked values of the server into the data.
+	writeOnly := s.carriedWriteOnlyFields(resource)
 
 	existing, resourceExists, lookupErr := s.locateExistingResource(operationCtx, &resource, idMap, index)
 	if lookupErr != nil {
@@ -743,7 +734,32 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	if resourceExists && s.alreadySatisfied(resource, existing) {
 		return s.newResourceResult(resource, "unchanged", http.StatusOK, nil, "")
 	}
-	return s.applyUpdate(operationCtx, resource)
+	result = s.applyUpdate(operationCtx, resource)
+	if result.Action == "updated" && len(writeOnly) > 0 {
+		result.Warning = fmt.Sprintf("write-only value sent (%s): the server does not return it, so apply cannot compare it and sends it on each run", strings.Join(writeOnly, ", "))
+	}
+	return result
+}
+
+// carriedWriteOnlyFields returns the write-only fields of the type that the
+// data of the resource has, at any depth of its objects, in sorted order.
+func (s *service) carriedWriteOnlyFields(resource Resource) []string {
+	fields, _ := s.Spec().WriteOnlyFields(resource.Type)
+	var carried []string
+	var walk func(data map[string]interface{})
+	walk = func(data map[string]interface{}) {
+		for key, value := range data {
+			if slices.Contains(fields, key) && !slices.Contains(carried, key) {
+				carried = append(carried, key)
+			}
+			if nested, ok := value.(map[string]interface{}); ok {
+				walk(nested)
+			}
+		}
+	}
+	walk(resource.Data)
+	slices.Sort(carried)
+	return carried
 }
 
 // alreadySatisfied reports whether the server object has each value that an
@@ -759,9 +775,28 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 	have, _ := kcapi.WithoutVolatileFields(existing.Data).(map[string]interface{})
 	want, _ := kcapi.WithoutVolatileFields(body).(map[string]interface{})
 	unordered := s.Spec().UnorderedFields(resource.Type)
+	merged := s.Spec().MergedFields(resource.Type)
 	for key, value := range want {
+		// For the measurement of the zero rule: which keys it hides.
+		serverOnlyZero := func(nested string) {
+			log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("field", key).Str("key", nested).Msg("compare: a zero value that only the server has is no difference")
+		}
 		// A field that the manifest does not have keeps its value in an update.
-		if !sameValue(value, have[key], slices.Contains(unordered, key)) {
+		server := have[key]
+		// The server merges an update into a map that the registry names as
+		// merged: a key that only the server has keeps its value too.
+		if wantMap, isMap := value.(map[string]interface{}); isMap && slices.Contains(merged, key) {
+			if haveMap, ok := server.(map[string]interface{}); ok {
+				kept := make(map[string]interface{}, len(wantMap))
+				for name := range wantMap {
+					if serverValue, has := haveMap[name]; has {
+						kept[name] = serverValue
+					}
+				}
+				server = kept
+			}
+		}
+		if !sameValue(value, server, slices.Contains(unordered, key), serverOnlyZero) {
 			log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("name", s.resourceName(resource)).Str("field", key).Msg("update: the field differs from the server")
 			return false
 		}
@@ -770,12 +805,12 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 }
 
 // sameSet reports whether two lists of the same length have the same items in any order.
-func sameSet(wantList, haveList []interface{}) bool {
+func sameSet(wantList, haveList []interface{}, serverOnlyZero func(key string)) bool {
 	paired := make([]bool, len(haveList))
 	for _, item := range wantList {
 		match := -1
 		for i := range haveList {
-			if !paired[i] && sameValue(item, haveList[i], true) {
+			if !paired[i] && sameValue(item, haveList[i], true, serverOnlyZero) {
 				match = i
 				break
 			}
@@ -791,11 +826,16 @@ func sameSet(wantList, haveList []interface{}) bool {
 // sameValue reports whether an update with the value want changes nothing in
 // have. An update replaces a nested object or a list as a whole, so these must
 // be equal; a null and an empty collection are the same as an absent value.
-// A value that only the server has is not a difference when it is the zero
+// A value that only one side has is not a difference when it is the zero
 // value (false, 0, "", or the text "false" or "0" of an attribute): the
-// server writes that default again. With unordered,
-// each list in the value is a set: the order of its items is not a difference.
-func sameValue(want, have interface{}, unordered bool) bool {
+// server writes that default again, and does not show it in each answer.
+// serverOnlyZero, when not nil, gets each key of such a value that only the
+// server has. With unordered, each list in the value is a set: the order of
+// its items is not a difference.
+func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key string)) bool {
+	if have == nil && isZeroValue(want) {
+		return true
+	}
 	if isBlank(want) || isBlank(have) {
 		return isBlank(want) && isBlank(have)
 	}
@@ -806,14 +846,20 @@ func sameValue(want, have interface{}, unordered bool) bool {
 			return false
 		}
 		for key, value := range wantTyped {
-			if !sameValue(value, haveTyped[key], unordered) {
+			if !sameValue(value, haveTyped[key], unordered, serverOnlyZero) {
 				return false
 			}
 		}
 		for key, value := range haveTyped {
+			if _, ok := wantTyped[key]; ok || isBlank(value) {
+				continue
+			}
 			// shortcut: wrong for a nested field whose server default is not zero; then compare against the schema default.
-			if _, ok := wantTyped[key]; !ok && !isBlank(value) && !reflect.ValueOf(value).IsZero() && value != "false" && value != "0" {
+			if !isZeroValue(value) {
 				return false
+			}
+			if serverOnlyZero != nil {
+				serverOnlyZero(key)
 			}
 		}
 		return true
@@ -823,16 +869,21 @@ func sameValue(want, have interface{}, unordered bool) bool {
 			return false
 		}
 		if unordered {
-			return sameSet(wantTyped, haveTyped)
+			return sameSet(wantTyped, haveTyped, serverOnlyZero)
 		}
 		for i := range wantTyped {
-			if !sameValue(wantTyped[i], haveTyped[i], false) {
+			if !sameValue(wantTyped[i], haveTyped[i], false, serverOnlyZero) {
 				return false
 			}
 		}
 		return true
 	}
 	return sameScalar(want, have)
+}
+
+// isZeroValue reports whether value is false, 0, "", or the text "false" or "0".
+func isZeroValue(value interface{}) bool {
+	return value != nil && !isBlank(value) && (reflect.ValueOf(value).IsZero() || value == "false" || value == "0")
 }
 
 // sameScalar compares two values that are not objects or lists. A number is
@@ -977,21 +1028,28 @@ func remapResourceDataIDs(data map[string]interface{}, idMap map[string]string) 
 // rejects those same nulls on create/update. A collection that is explicitly
 // empty in the input ({} or []) is preserved and sent, so a caller can clear
 // that collection on the target rather than have it silently omitted (ISSUE
-// 0011). It also strips a few copy-incompatible client attributes whose values
-// depend on the target realm's session timeouts.
-func sanitizeResourceData(resourceType string, data map[string]interface{}, deferred ...string) map[string]interface{} {
+// 0011). It also removes the keys that the registry names as not portable
+// (their values depend on the settings of the source realm).
+func (s *service) sanitizeResourceData(resourceType string, data map[string]interface{}, deferred ...string) map[string]interface{} {
 	if data == nil {
 		return nil
 	}
+	notPortable := s.Spec().NotPortableKeys(resourceType)
+	// The field that names the realm is data only of the realm itself.
+	realmFields, isRoot := s.Spec().RootResource("-").Data, resourceType == s.Spec().RootType()
 	cleaned := make(map[string]interface{}, len(data))
 	for key, value := range data {
-		if resourceType == "client" && key == "attributes" {
-			value = stripClientTimeoutAttributes(value)
+		if nested, ok := value.(map[string]interface{}); ok && len(notPortable[key]) > 0 {
+			nested = maps.Clone(nested)
+			for _, name := range notPortable[key] {
+				delete(nested, name)
+			}
+			value = nested
 		}
 		if slices.Contains(deferred, key) {
 			continue
 		}
-		if key == "realm" && resourceType != "realm" {
+		if _, namesRealm := realmFields[key]; namesRealm && !isRoot {
 			continue
 		}
 		sanitized := sanitizeValue(value)
@@ -1019,59 +1077,6 @@ func sanitizeMap(data map[string]interface{}) map[string]interface{} {
 		cleaned[key] = sanitized
 	}
 	return cleaned
-}
-
-// stripClientTimeoutAttributes removes client-specific session timeout
-// attributes that are tied to the source realm's SSO session settings. When
-// those attributes are copied to a realm with stricter timeouts, Keycloak
-// rejects the client create/update request.
-func stripClientTimeoutAttributes(value interface{}) interface{} {
-	attrs, ok := value.(map[string]interface{})
-	if !ok {
-		return value
-	}
-	cleaned := make(map[string]interface{}, len(attrs))
-	for k, v := range attrs {
-		if k == "client.session.idle.timeout" || k == "client.session.max.lifespan" {
-			continue
-		}
-		cleaned[k] = v
-	}
-	return cleaned
-}
-
-// stripUnresolvedClientFlowBindingOverrides removes per-client authentication
-// flow binding overrides whose target flow IDs are not present in the idMap.
-// Keycloak throws an uncaught 500 when a client references a missing flow, so
-// unresolved overrides are dropped and the client falls back to realm defaults.
-func stripUnresolvedClientFlowBindingOverrides(data map[string]interface{}, idMap map[string]string) map[string]interface{} {
-	if data == nil {
-		return nil
-	}
-	overrides, ok := data["authenticationFlowBindingOverrides"].(map[string]interface{})
-	if !ok {
-		return data
-	}
-	cleaned := make(map[string]interface{}, len(overrides))
-	for binding, value := range overrides {
-		flowID, ok := value.(string)
-		if !ok || flowID == "" {
-			continue
-		}
-		if !looksLikeUUID(flowID) {
-			cleaned[binding] = value
-			continue
-		}
-		if _, resolved := idMap[flowID]; resolved {
-			cleaned[binding] = value
-		}
-	}
-	if len(cleaned) == 0 {
-		delete(data, "authenticationFlowBindingOverrides")
-	} else {
-		data["authenticationFlowBindingOverrides"] = cleaned
-	}
-	return data
 }
 
 func sanitizeValue(value interface{}) interface{} {
@@ -1199,17 +1204,6 @@ func classifyError(err error, statusCode int, operation, resource string) error 
 	}
 }
 
-func isOrganizationDisabledError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var httpErr *kcapi.Error
-	if errors.As(err, &httpErr) {
-		return httpErr.Status == http.StatusBadRequest && strings.Contains(httpErr.Body, "Organizations not enabled")
-	}
-	return false
-}
-
 // tryCreate creates the resource. The last value is false when the create had
 // a conflict and the object was found on the server: the caller updates it.
 func (s *service) tryCreate(ctx context.Context, resource Resource, originalID string, idMap map[string]string, index resourceIdentityIndex) (ApplyResult, Resource, bool) {
@@ -1247,9 +1241,6 @@ func (s *service) tryCreate(ctx context.Context, resource Resource, originalID s
 		}
 	}
 	if err != nil {
-		if resource.Type == "organization" && isOrganizationDisabledError(err) {
-			return s.newResourceResult(resource, "skipped", http.StatusOK, nil, ""), Resource{}, true
-		}
 		return s.newResourceResult(resource, "failed", status, classifyError(err, status, "apply", resource.Type), ""), Resource{}, true
 	}
 	return s.newResourceResult(resource, "failed", status, fmt.Errorf("unknown error"), ""), Resource{}, true
@@ -1259,9 +1250,6 @@ func (s *service) applyUpdate(ctx context.Context, resource Resource) ApplyResul
 	status, err := s.specClient.UpdateResource(ctx, s.withDeclaredFields(resource, http.MethodPut))
 	if err == nil {
 		return s.newResourceResult(resource, "updated", status, nil, "")
-	}
-	if resource.Type == "organization" && isOrganizationDisabledError(err) {
-		return s.newResourceResult(resource, "skipped", http.StatusOK, nil, "")
 	}
 	return s.newResourceResult(resource, "failed", status, classifyError(err, status, "apply", resource.Type), "")
 }
@@ -1600,7 +1588,7 @@ func (s *service) validateDelete(resource Resource) error {
 		}
 	}
 	_, contract, params, err := s.Spec().Resolver().ResolveResourcePath(resource, http.MethodDelete, kcapi.OperationSingle)
-	if err != nil || resource.Type == "realm" {
+	if err != nil || resource.Type == s.Spec().RootType() {
 		return nil
 	}
 	if err := s.Spec().ValidateOperationRequest(contract.Path, http.MethodDelete, kcapi.RequestValidation{PathParams: params}); err != nil {

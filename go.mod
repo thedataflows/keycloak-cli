@@ -4,7 +4,6 @@ go 1.27
 
 require (
 	github.com/alecthomas/kong v1.16.1
-	github.com/alecthomas/kong-yaml v0.2.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/joho/godotenv v1.5.1

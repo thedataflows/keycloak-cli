@@ -24,7 +24,7 @@ func TestBuiltinOrgGroupKinds(t *testing.T) {
 		if specPaths[method] == nil {
 			specPaths[method] = map[string]struct{}{}
 		}
-		specPaths[method][readPathKey(path)] = struct{}{}
+		specPaths[method][readPathKey(spec.NormalizeRelationshipPath(path))] = struct{}{}
 	})
 	resolves := func(method, template string) bool {
 		_, ok := specPaths[method][readPathKey(template)]

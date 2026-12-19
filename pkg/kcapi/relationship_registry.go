@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,27 +15,25 @@ import (
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
 
-// relationshipPathPrefix is the admin prefix that a registry label or a
-// manifest path can have. It is used only to compare and to shorten such
-// paths; a request takes its prefix from the spec (Spec.RealmCollectionPath).
-const relationshipPathPrefix = "/admin/realms/"
-
 // RelationshipKind describes a family of Keycloak relationships discovered from
 // the OpenAPI spec or supplied through an override file.
 type RelationshipKind struct {
-	Name                 string
-	ResourceA            string
-	ResourceB            string
-	Direction            string
-	ReadMethod           string
-	ReadPath             string
-	WriteMethod          string
-	WriteTemplate        string
-	DeleteMethod         string
-	DeleteTemplate       string
-	DeleteItemParam      string
-	DeletePayloadField   string
-	ItemParamName        string
+	Name               string
+	ResourceA          string
+	ResourceB          string
+	Direction          string
+	ReadMethod         string
+	ReadPath           string
+	WriteMethod        string
+	WriteTemplate      string
+	DeleteMethod       string
+	DeleteTemplate     string
+	DeleteItemParam    string
+	DeletePayloadField string
+	ItemParamName      string
+	// ItemParamAliases are other fields of an item that can hold the value of
+	// ItemParamName.
+	ItemParamAliases     []string
 	PayloadField         string
 	BulkPayload          bool
 	ParamTypes           map[string]string
@@ -54,6 +53,7 @@ func (k RelationshipKind) Pattern() RelationshipOperationPattern {
 		RelationshipTemplate: k.WriteTemplate,
 		RelationshipMethod:   k.WriteMethod,
 		ItemParamName:        k.ItemParamName,
+		ItemParamAliases:     k.ItemParamAliases,
 		PayloadField:         k.PayloadField,
 		BulkPayload:          k.BulkPayload,
 	}
@@ -78,6 +78,13 @@ type Registry struct {
 	byWriteTemplate map[string]RelationshipKind
 	fieldRules      []FieldRule
 	queryParams     map[string]string
+	// pathPrefix is the admin prefix of the spec that the registry was
+	// installed for. It is empty before an install.
+	pathPrefix string
+	// rootType is the root type of that spec.
+	rootType string
+	// edgeNames are the curated names of the structural edges.
+	edgeNames map[string]string
 }
 
 // NewRegistry creates an empty relationship registry.
@@ -117,15 +124,16 @@ func (r *Registry) ByName(name string) (RelationshipKind, bool) {
 	return kind, ok
 }
 
-// ByPath looks up a relationship kind by its read path. Only the literal
-// segments must match: a {placeholder} matches any parameter name.
+// ByPath looks up a relationship kind by its read path, with no admin prefix
+// (Spec.NormalizeRelationshipPath). Only the literal segments must match: a
+// {placeholder} matches any parameter name.
 func (r *Registry) ByPath(path string) (RelationshipKind, bool) {
 	kind, ok := r.byPath[readPathKey(path)]
 	return kind, ok
 }
 
-// readPathKey is the registry key of a read path: no admin/realms prefix, no
-// realm segment, and no parameter names.
+// readPathKey is the registry key of a read path that has no admin prefix:
+// no realm segment and no parameter names.
 func readPathKey(path string) string {
 	return strings.TrimPrefix(wildcardPath(normalizeRelationshipPath(path)), "{}/")
 }
@@ -174,6 +182,7 @@ func newDefaultRegistry() *Registry {
 	}
 	r.fieldRules = defaultFieldRules()
 	r.queryParams = defaultQueryParams()
+	r.edgeNames = maps.Clone(displayOverrides)
 	return r
 }
 
@@ -207,10 +216,32 @@ func InstallDefaultRegistry(specPath string, spec *Spec) error {
 	if err := ApplyQueryParamOverrides(registry, file.QueryParams); err != nil {
 		return err
 	}
+	for edge, name := range file.EdgeNames {
+		registry.edgeNames[edge] = name
+	}
 
 	defaultRelationshipRegistry = registry
+	registry.pathPrefix = spec.RealmCollectionPath() + "/"
+	registry.rootType = spec.RootType()
 	RelationshipParamTypes = registry.specParamTypes(spec)
 	return nil
+}
+
+// NormalizeRelationshipPath returns a relationship path in the form of a
+// manifest: no admin prefix and no leading slash. The admin prefix is the
+// prefix of the spec that the registry was installed for.
+func (r *Registry) NormalizeRelationshipPath(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if r.pathPrefix != "" {
+		trimmed = strings.TrimPrefix(trimmed, r.pathPrefix)
+	}
+	return normalizeRelationshipPath(trimmed)
+}
+
+// RootType returns Spec.RootType of the spec that the registry was installed
+// for. It is empty before an install.
+func (r *Registry) RootType() string {
+	return r.rootType
 }
 
 // specParamTypes returns the parameter types of each kind under the parameter
@@ -220,7 +251,8 @@ func InstallDefaultRegistry(specPath string, spec *Spec) error {
 func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
 	specTemplates := make(map[string]string)
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
-		specTemplates[method+" "+writeTemplateKey(path)] = normalizeRelationshipPath(path)
+		template := spec.NormalizeRelationshipPath(path)
+		specTemplates[method+" "+writeTemplateKey(template)] = template
 	})
 	byKind := make(map[string]map[string]string, len(r.kinds))
 	for name, kind := range r.kinds {
@@ -258,7 +290,9 @@ var RelationshipParamTypes = func(kind string) map[string]string {
 // which Call{Resource}/Ref{Type} resolve by). Each entry names the relationship
 // family whose spec paths span both edge placeholders. Pairs spanned by several
 // families (organizations->groups is claimed by both organization-group-member
-// and organization-group-child) stay unnamed rather than arbitrating.
+// and organization-group-child) stay unnamed rather than arbitrating. The
+// edgeNames map of relationship-overrides.yaml changes a name; an empty name
+// disables the entry.
 var displayOverrides = map[string]string{
 	"realms->default-groups":                 "default-group-membership",
 	"realms->default-default-client-scopes":  "realm-default-client-scope",
@@ -274,27 +308,52 @@ var displayOverrides = map[string]string{
 // displayOverride returns the curated display name for an edge pair, if the
 // registry curates one.
 func displayOverride(parent, child string) (string, bool) {
-	name, ok := displayOverrides[parent+"->"+child]
-	return name, ok
+	name := DefaultRegistry().edgeNames[parent+"->"+child]
+	return name, name != ""
+}
+
+// fallbackPlaceholderToResourceType types the placeholder labels that the
+// kinds of the registry use in their own templates. The paramTypes map of a
+// kind in relationship-overrides.yaml replaces them for that kind. The
+// placeholders of a spec get their type from Spec.PlaceholderToResourceType.
+var fallbackPlaceholderToResourceType = map[string]string{
+	"realm":           "realm",
+	"client-uuid":     "client",
+	"client":          "client",
+	"client-id":       "client",
+	"client-scope-id": "clientscope",
+	"clientScopeId":   "clientscope",
+	"group-id":        "group",
+	"groupId":         "group",
+	"user-id":         "user",
+	"userId":          "user",
+	"alias":           "identityprovider",
+	"provider":        "identityprovider",
+	"role-name":       "role",
+	"role-id":         "role",
+	"org-id":          "organization",
+	"flowAlias":       "authenticationflow",
+	"executionId":     "authenticationexecution",
 }
 
 // RelationshipOverride describes a single override entry in a relationship
 // overrides YAML file.
 type RelationshipOverride struct {
-	Name           string            `yaml:"name"`
-	ResourceA      string            `yaml:"resourceA"`
-	ResourceB      string            `yaml:"resourceB"`
-	Direction      string            `yaml:"direction"`
-	ReadPath       string            `yaml:"readPath"`
-	WriteTemplate  string            `yaml:"writeTemplate"`
-	WriteMethod    string            `yaml:"writeMethod"`
-	DeleteTemplate string            `yaml:"deleteTemplate,omitempty"`
-	DeleteMethod   string            `yaml:"deleteMethod,omitempty"`
-	ItemParamName  string            `yaml:"itemParamName,omitempty"`
-	PayloadField   string            `yaml:"payloadField,omitempty"`
-	BulkPayload    bool              `yaml:"bulkPayload,omitempty"`
-	ParamTypes     map[string]string `yaml:"paramTypes,omitempty"`
-	Disabled       bool              `yaml:"disabled,omitempty"`
+	Name             string            `yaml:"name"`
+	ResourceA        string            `yaml:"resourceA"`
+	ResourceB        string            `yaml:"resourceB"`
+	Direction        string            `yaml:"direction"`
+	ReadPath         string            `yaml:"readPath"`
+	WriteTemplate    string            `yaml:"writeTemplate"`
+	WriteMethod      string            `yaml:"writeMethod"`
+	DeleteTemplate   string            `yaml:"deleteTemplate,omitempty"`
+	DeleteMethod     string            `yaml:"deleteMethod,omitempty"`
+	ItemParamName    string            `yaml:"itemParamName,omitempty"`
+	ItemParamAliases []string          `yaml:"itemParamAliases,omitempty"`
+	PayloadField     string            `yaml:"payloadField,omitempty"`
+	BulkPayload      bool              `yaml:"bulkPayload,omitempty"`
+	ParamTypes       map[string]string `yaml:"paramTypes,omitempty"`
+	Disabled         bool              `yaml:"disabled,omitempty"`
 }
 
 // RelationshipOverridesFile is the top-level shape of an override file.
@@ -303,6 +362,8 @@ type RelationshipOverridesFile struct {
 	FieldRules []FieldRule            `yaml:"fieldRules,omitempty"`
 	// QueryParams gives the name of a query parameter by its role.
 	QueryParams map[string]string `yaml:"queryParams,omitempty"`
+	// EdgeNames gives the name of a structural edge by "parent->child".
+	EdgeNames map[string]string `yaml:"edgeNames,omitempty"`
 }
 
 // LoadRelationshipOverrides reads relationship overrides from a YAML file.
@@ -354,20 +415,21 @@ func ApplyRelationshipOverrides(r *Registry, overrides []RelationshipOverride) e
 		}
 
 		kind := RelationshipKind{
-			Name:           override.Name,
-			ResourceA:      override.ResourceA,
-			ResourceB:      override.ResourceB,
-			Direction:      override.Direction,
-			ReadMethod:     http.MethodGet,
-			ReadPath:       override.ReadPath,
-			WriteMethod:    override.WriteMethod,
-			WriteTemplate:  override.WriteTemplate,
-			DeleteMethod:   override.DeleteMethod,
-			DeleteTemplate: override.DeleteTemplate,
-			ItemParamName:  override.ItemParamName,
-			PayloadField:   override.PayloadField,
-			BulkPayload:    override.BulkPayload,
-			ParamTypes:     override.ParamTypes,
+			Name:             override.Name,
+			ResourceA:        override.ResourceA,
+			ResourceB:        override.ResourceB,
+			Direction:        override.Direction,
+			ReadMethod:       http.MethodGet,
+			ReadPath:         override.ReadPath,
+			WriteMethod:      override.WriteMethod,
+			WriteTemplate:    override.WriteTemplate,
+			DeleteMethod:     override.DeleteMethod,
+			DeleteTemplate:   override.DeleteTemplate,
+			ItemParamName:    override.ItemParamName,
+			ItemParamAliases: override.ItemParamAliases,
+			PayloadField:     override.PayloadField,
+			BulkPayload:      override.BulkPayload,
+			ParamTypes:       override.ParamTypes,
 		}
 		if kind.Direction == "" {
 			kind.Direction = "one-way"
@@ -471,6 +533,10 @@ func defaultRelationshipKinds() []RelationshipKind {
 			PayloadField:       p.payloadField,
 			BulkPayload:        p.bulkPayload,
 			ParamTypes:         inferParamTypesForTemplate(p.relationshipTemplate),
+		}
+		if kind.Name == "user-federated-identity" {
+			// A federated identity names its provider in one of two fields.
+			kind.ItemParamAliases = []string{"provider"}
 		}
 		kinds = append(kinds, kind)
 	}

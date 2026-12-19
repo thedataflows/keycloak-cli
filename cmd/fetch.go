@@ -91,7 +91,7 @@ func (c *FetchCmd) outputResources(report manifest.FetchReport) error {
 	resources := report.Resources
 	relationships := report.Relationships
 	if c.Canonicalize {
-		resources, relationships = manifest.NormalizeForApply(resources, relationships, report.RealmIDs...)
+		resources, relationships = manifest.NormalizeExport(report)
 	}
 	sanitized := output.SanitizeResources(resources, c.ExcludeFields)
 

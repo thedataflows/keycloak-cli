@@ -7,8 +7,8 @@ import (
 // classifyRelationshipEndpoint matches a spec path against the relationship
 // registry and returns the corresponding pattern metadata. It returns nil for
 // unrecognized paths.
-func classifyRelationshipEndpoint(path string) *RelationshipOperationPattern {
-	kind, ok := DefaultRegistry().ByPath(path)
+func (s *Spec) classifyRelationshipEndpoint(path string) *RelationshipOperationPattern {
+	kind, ok := DefaultRegistry().ByPath(s.NormalizeRelationshipPath(path))
 	if !ok {
 		return nil
 	}

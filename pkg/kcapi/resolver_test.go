@@ -85,7 +85,7 @@ func TestPrimaryIdentifierParam(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			assert.Equal(t, tt.want, primaryIdentifierParam(tt.path))
+			assert.Equal(t, tt.want, primaryIdentifierParam(tt.path, "realm"))
 		})
 	}
 }

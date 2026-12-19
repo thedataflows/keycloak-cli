@@ -93,7 +93,7 @@ func TestApplyRelationshipOverrides_DisableRemovesPathLookups(t *testing.T) {
 
 	_, ok := r.ByName("remove-me")
 	assert.False(t, ok)
-	_, ok = r.ByPath("/admin/realms/{realm}/to-remove/{some-id}/items")
+	_, ok = r.ByPath("{realm}/to-remove/{some-id}/items")
 	assert.False(t, ok, "read path lookup")
 	_, ok = r.ByWriteTemplate("{realm}/to-remove/{some-id}/items")
 	assert.False(t, ok, "write template lookup")

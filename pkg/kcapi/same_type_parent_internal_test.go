@@ -39,7 +39,7 @@ func TestSameTypeParentNestingsAreRecorded(t *testing.T) {
 			if !isCollectionEndpoint(op.Path) {
 				continue
 			}
-			primary := primaryIdentifierParam(op.Path)
+			primary := primaryIdentifierParam(op.Path, spec.RealmParam())
 			skipPrimary := strings.HasSuffix(op.Path, "/{"+primary+"}")
 			for _, ph := range extractPathParams(op.Path) {
 				if ph == "realm" || (skipPrimary && ph == primary) {

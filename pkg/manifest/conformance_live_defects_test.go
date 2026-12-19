@@ -102,10 +102,45 @@ func TestConformance_ServerOnlyDefaultAttributeIsUnchanged(t *testing.T) {
 	assert.Equal(t, map[string]int{"unchanged": 1}, conformanceActions(report))
 	assert.Empty(t, fk.Writes())
 
-	// A server-only attribute with an other value is a difference.
-	report, err = service.Apply(context.Background(), realm(map[string]interface{}{"scimApiEnabled": "false"}), nil, manifest.ApplyOptions{})
+	// An attribute of the manifest with an other value is a difference.
+	report, err = service.Apply(context.Background(), realm(map[string]interface{}{"frontendUrl": "https://other.test"}), nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(report))
+}
+
+// TestConformance_PartialNestedMapConverges (ADR 0002, live defect of
+// TestLive_PartialNestedMapConverges): the server keeps its own keys in the
+// attributes of a realm (cibaBackchannelTokenDeliveryMode=poll), also after
+// an update. A manifest with a part of the map is satisfied: the registry
+// names the field as merged. A map with no such rule is compared as a whole.
+func TestConformance_PartialNestedMapConverges(t *testing.T) {
+	fk := newFakeKeycloak(t)
+	fk.serverDefaults = true
+	service := newServiceForTest(t, fk.URL())
+	apply := func(resources ...manifest.Resource) manifest.ApplyReport {
+		t.Helper()
+		fk.ResetRequests()
+		report, err := service.Apply(context.Background(), resources, nil, manifest.ApplyOptions{})
+		require.NoError(t, err)
+		require.Empty(t, conformanceFailures(report))
+		return report
+	}
+	realm := func(frontendURL string) manifest.Resource {
+		return manifest.Resource{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo", "enabled": true, "attributes": map[string]interface{}{"frontendUrl": frontendURL}}}
+	}
+	apply(realm("https://kc.test"))
+	for run := 2; run <= 3; run++ {
+		assert.Equal(t, map[string]int{"unchanged": 1}, conformanceActions(apply(realm("https://kc.test"))), "run %d", run)
+		assert.Empty(t, fk.Writes(), "run %d", run)
+	}
+	attributes, _ := fk.Objects("/admin/realms")[0]["attributes"].(map[string]interface{})
+	assert.Equal(t, "poll", attributes["cibaBackchannelTokenDeliveryMode"], "the server keeps its key")
+	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(apply(realm("https://other.test"))), "a key of the manifest with an other value")
+
+	// No rule for the attributes of a client: a key that only the server has is a difference.
+	fk.Seed("POST", "/admin/realms/demo/clients", map[string]interface{}{"clientId": "app", "attributes": map[string]interface{}{"a": "1", "pkce.code.challenge.method": "S256"}})
+	client := manifest.Resource{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "app", "attributes": map[string]interface{}{"a": "1"}}}
+	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(apply(client)))
 }
 
 // TestConformance_ExportHasFixedOrderForSets (ADR 0003, live defect of

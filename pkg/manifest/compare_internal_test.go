@@ -9,12 +9,16 @@ import (
 )
 
 func TestCompareFetchResources(t *testing.T) {
+	created, err := NewService(Config{BaseURL: "http://localhost", SpecPath: testutil.KeycloakSpecPath(t)})
+	require.NoError(t, err)
+	s := created.(*service)
 	resources := []Resource{
 		{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice"}},
 		{Type: "group", Realm: "demo", Data: map[string]interface{}{"name": "devs"}},
 	}
-	assert.Equal(t, "group,user", compareFetchResources(resources, nil))
-	result := compareFetchResources(resources[:1], []RelationshipOperation{{Kind: "user-group-membership", Path: "demo/users/a/groups/b"}})
+	assert.Equal(t, "group,user", s.compareFetchResources(resources, nil))
+	assert.Equal(t, "realm", s.compareFetchResources(nil, nil), "an empty manifest: the root type of the spec")
+	result := s.compareFetchResources(resources[:1], []RelationshipOperation{{Kind: "user-group-membership", Path: "demo/users/a/groups/b"}})
 	assert.Contains(t, result, "user")
 	assert.Contains(t, result, "group")
 }
