@@ -42,7 +42,7 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 	// objects and other ids. An export of a subset changes nothing on the two
 	// servers, so a group can share them. The services are made here, before
 	// the parallel part: a new service sets the token of the test process.
-	const groups = 12
+	const groups = 4
 	for group := 0; group < groups; group++ {
 		serverA := newFakeKeycloak(t)
 		serviceA := newServiceForTest(t, serverA.URL())

@@ -32,6 +32,10 @@ func NewSpec(path string) (*Spec, error) {
 }
 
 func NewSpecFromBytes(data []byte) (*Spec, error) {
+	// libopenapi keeps each parsed document in process-wide caches. Clear them
+	// when the build is done, or a long process keeps each spec that it loads.
+	defer libopenapi.ClearAllCaches()
+
 	document, err := libopenapi.NewDocument(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create document: %w", err)

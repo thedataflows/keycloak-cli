@@ -846,6 +846,14 @@ Safety rules of the live tests:
 - All live tests together send a maximum of 8 requests per second.
 - The existing realms are read-only. A large realm needs many requests: select the realms with `KEYCLOAK_LIVE_REALMS`.
 
+Memory limit of the tests: the tests of `pkg/manifest` and `pkg/kcapi` set a hard memory limit for the test process (`testutil.LimitMemory`). On Linux, the address space limit (`RLIMIT_AS`) is 10 GiB and the Go memory limit is 8 GiB. On other systems, only the Go memory limit is set. A test that keeps too much memory fails, and does not use all the memory of the machine.
+
+Run the tests of `pkg/manifest` with the race detector. This needs about 440 s, with a memory peak of 1.47 GB:
+
+```bash
+go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/
+```
+
 Run vet:
 
 ```bash

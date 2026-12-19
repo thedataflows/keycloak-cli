@@ -175,7 +175,17 @@ and measured again after the last review fixes with the same numbers.
 - 486 top-level tests: 478 pass, 0 fail, 8 are skipped.
 - The 8 skipped tests are the 8 `TestLive_*` tests (`KEYCLOAK_LIVE_BASE_URL` is not set). The Docker integration test is deleted.
 - 95 tests have the name `TestConformance_*`: 24 in `pkg/kcapi`, 70 in `pkg/manifest`, 1 in `pkg/mcpserver`. All 95 pass.
-- `go test -race ./pkg/manifest/` needs about 333 s to 780 s. Run it with `-timeout 30m`. This number is from the lead of the work, not from this measurement.
+- `go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/` needs about 440 s, with a memory peak of 1.47 GB. `go test ./pkg/manifest/` has a memory peak of 445 MB in 27 s. These numbers are from the lead of the work, not from this measurement.
+
+### Memory leak found and fixed
+
+The process-wide caches of the `libopenapi` library kept each parsed spec:
+about 10 MB for each `kcapi.NewSpec`. 10 loads kept 104 MB. `NewSpecFromBytes`
+now clears these caches after each load, and 10 loads keep 19 MB. The test
+`TestNewSpec_DoesNotKeepEarlierDocuments` proves this. The tests of
+`pkg/manifest` and `pkg/kcapi` also set a hard memory limit for the test
+process (`testutil.LimitMemory`: `RLIMIT_AS` 10 GiB on Linux, Go memory limit
+8 GiB).
 
 ### Live results after the gap closure
 
