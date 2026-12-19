@@ -76,6 +76,20 @@ func newFakeKeycloak(t *testing.T) *fakeKeycloak {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"u2"}`))
 	})
+	mux.HandleFunc("GET /admin/realms/{realm}/clients", fake.jsonReply(`[{"clientId":5}]`)) // not as the spec declares
+	mux.HandleFunc("GET /admin/realms/{realm}/localization/{locale}/{key}", func(w http.ResponseWriter, r *http.Request) {
+		fake.record(r)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("Hello: world"))
+	})
+	mux.HandleFunc("POST /admin/realms/{realm}/workflows", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		fake.record(r)
+		fake.mu.Lock()
+		fake.reqs = append(fake.reqs, r.Header.Get("Content-Type")+" "+string(body))
+		fake.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+	})
 	fake.server = httptest.NewServer(mux)
 	t.Cleanup(fake.server.Close)
 	return fake
@@ -252,6 +266,60 @@ func TestKcInvokeWriteWithConfirmPasses(t *testing.T) {
 	require.False(t, res.IsError, toolText(t, res))
 	assert.Contains(t, fake.requests(), "POST /admin/realms/master/users")
 	assert.Contains(t, toolText(t, res), `"id":"u2"`)
+}
+
+// kc_invoke returns a response that is not JSON as text.
+func TestKcInvokeReturnsTextResponse(t *testing.T) {
+	client, fake := newTestClient(t)
+	session := newSession(t, newTestServer(t, client, fake))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kc_invoke", Arguments: map[string]any{
+		"path":   "/admin/realms/{realm}/localization/{locale}/{key}",
+		"verb":   "GET",
+		"realm":  "master",
+		"params": map[string]any{"locale": "en", "key": "greeting"},
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, toolText(t, res))
+	assert.Equal(t, "Hello: world", toolText(t, res))
+}
+
+// A response that does not agree with the spec is returned, and the
+// validation error comes after it.
+func TestKcInvokeReturnsBodyThenValidationError(t *testing.T) {
+	client, fake := newTestClient(t)
+	session := newSession(t, newTestServer(t, client, fake))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kc_invoke", Arguments: map[string]any{
+		"resource": "clients",
+		"verb":     "GET",
+		"realm":    "master",
+	}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	require.Len(t, res.Content, 2)
+	assert.JSONEq(t, `[{"clientId":5}]`, toolText(t, res))
+	problem, ok := res.Content[1].(*mcp.TextContent)
+	require.True(t, ok)
+	assert.Contains(t, problem.Text, "clientId")
+}
+
+// kc_invoke selects one of the request media types that the operation declares.
+func TestKcInvokeContentType(t *testing.T) {
+	client, fake := newTestClient(t)
+	session := newSession(t, newTestServer(t, client, fake))
+
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "kc_invoke", Arguments: map[string]any{
+		"path":        "/admin/realms/{realm}/workflows",
+		"verb":        "POST",
+		"realm":       "master",
+		"contentType": "application/yaml",
+		"body":        `"name: w"`,
+		"confirm":     true,
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, toolText(t, res))
+	assert.Contains(t, fake.requests(), "application/yaml name: w")
 }
 
 // toolText returns the first text content of a tool result.

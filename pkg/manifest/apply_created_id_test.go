@@ -41,6 +41,9 @@ func TestApplyCreatePopulatesCreatedID(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/newuser":
 					http.Error(w, "not found", http.StatusNotFound)
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+					// A user without id is also looked for by name in the collection.
+					writeJSON(t, w, []map[string]interface{}{})
 				case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/users":
 					if tc.location != "" {
 						w.Header().Set("Location", tc.location)
@@ -88,7 +91,8 @@ func TestApplyUpdateDoesNotPopulateCreatedID(t *testing.T) {
 	report, err := service.Apply(context.Background(), []manifest.Resource{{
 		Type:  "user",
 		Realm: "demo",
-		Data:  map[string]interface{}{"username": "alice"},
+		// The first name is not on the server, so an update is necessary.
+		Data: map[string]interface{}{"username": "alice", "firstName": "Alice"},
 	}}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)

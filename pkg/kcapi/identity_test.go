@@ -24,8 +24,9 @@ overrides:
 `)
 	require.NoError(t, os.WriteFile(path, data, 0o644))
 
-	overrides, err := LoadFieldOverrides(path)
+	file, err := loadFieldOverridesFile(path)
 	require.NoError(t, err)
+	overrides := file.Overrides
 	require.Len(t, overrides, 1)
 	assert.Equal(t, "user", overrides[0].Type)
 	assert.Equal(t, []string{"customTimestamp"}, overrides[0].AddVolatile)

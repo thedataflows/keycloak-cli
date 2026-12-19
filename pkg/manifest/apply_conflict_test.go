@@ -16,6 +16,9 @@ func TestApplyFallsBackToUpdateOnConflict(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/stale-id":
 			http.Error(w, "not found", http.StatusNotFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/server-id":
+			// The object that the list names is read in full before the update.
+			writeJSON(t, w, map[string]interface{}{"id": "server-id", "clientId": "client-1", "name": "Client 1"})
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients":
 			writeJSON(t, w, []map[string]interface{}{
 				{"id": "server-id", "clientId": "client-1", "name": "Client 1"},
@@ -33,7 +36,8 @@ func TestApplyFallsBackToUpdateOnConflict(t *testing.T) {
 	report, err := service.Apply(context.Background(), []manifest.Resource{{
 		Type:  "client",
 		Realm: "demo",
-		Data:  map[string]interface{}{"id": "stale-id", "clientId": "client-1", "name": "Client 1"},
+		// The name is not the name on the server, so an update is necessary.
+		Data: map[string]interface{}{"id": "stale-id", "clientId": "client-1", "name": "Client One"},
 	}}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)

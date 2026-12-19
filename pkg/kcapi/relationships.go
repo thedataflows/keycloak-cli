@@ -16,8 +16,6 @@ import (
 	"github.com/pb33f/libopenapi/orderedmap"
 )
 
-const relationshipPathPrefix = "/admin/realms/"
-
 var placeholderSegment = regexp.MustCompile(`\{[^/{}]*\}`)
 
 // wildcardPath replaces every {placeholder} with {} so that paths with the
@@ -161,7 +159,7 @@ func validateRelationshipOperation(spec *Spec, rel *RelationshipOperation, match
 		request.Body = payload
 	}
 
-	return spec.ValidateOperationRequest(relationshipPathPrefix+selected.template.Template, selected.template.Method, request)
+	return spec.ValidateOperationRequest(spec.RealmCollectionPath()+"/"+selected.template.Template, selected.template.Method, request)
 }
 
 func CollectRelationshipTemplates(spec *Spec) ([]RelationshipTemplate, error) {
@@ -192,7 +190,7 @@ func CollectRelationshipTemplates(spec *Spec) ([]RelationshipTemplate, error) {
 			}
 		}
 
-		template := strings.TrimPrefix(path, relationshipPathPrefix)
+		template := strings.TrimPrefix(path, spec.RealmCollectionPath()+"/")
 		requiresBody := operation.RequestBody != nil && operation.RequestBody.Required != nil && *operation.RequestBody.Required
 		entries = append(entries, RelationshipTemplate{
 			Template:       template,
@@ -320,6 +318,12 @@ func (m templateMatcher) match(path string) (map[string]string, bool) {
 		}
 	}
 	return params, true
+}
+
+// NormalizeRelationshipPath returns a relationship path or template in the
+// form of a manifest: no admin prefix and no leading slash.
+func NormalizeRelationshipPath(path string) string {
+	return normalizeRelationshipPath(path)
 }
 
 func normalizeRelationshipPath(path string) string {

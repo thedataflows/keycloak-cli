@@ -14,16 +14,20 @@ import (
 // the first/max query parameters.
 const DefaultPageSize = 100
 
-// declaresPaging reports whether the operation declares both first and max
-// as query parameters. Only such an operation can be walked page by page.
-func declaresPaging(contract OperationContract) bool {
+// declaresPaging reports whether the operation declares both the page offset
+// and the page size parameter of the registry (first and max) as query
+// parameters. Only such an operation can be walked page by page.
+func declaresPaging(contract OperationContract, offsetParam, sizeParam string) bool {
+	if offsetParam == "" || sizeParam == "" {
+		return false
+	}
 	var first, limit bool
 	for _, p := range contract.Parameters {
 		if p.In != "query" {
 			continue
 		}
-		first = first || p.Name == "first"
-		limit = limit || p.Name == "max"
+		first = first || p.Name == offsetParam
+		limit = limit || p.Name == sizeParam
 	}
 	return first && limit
 }
@@ -37,7 +41,9 @@ func declaresPaging(contract OperationContract) bool {
 // never mutated. Any other operation gets one request, and its items are
 // returned as they are.
 //
-// Invoke errors propagate as-is. A body that is not a JSON array is an
+// Invoke errors propagate as-is. A page that does not agree with the response
+// schema of the spec stays in the result: ListAll returns all items together
+// with the first such validation error. A body that is not a JSON array is an
 // error. A full page that starts with the same item as the page before it is
 // an error: the server ignores first and the walk would not end. An empty body ends the walk, returning whatever has accumulated so
 // far (nil when nothing did).
@@ -45,26 +51,31 @@ func (c *Client) ListAll(ctx context.Context, call Call) ([]json.RawMessage, err
 	spec, _ := c.snapshot()
 	// A resolve failure leaves paged false; the Invoke below reports it.
 	op, _, _ := resolveCall(spec, call)
-	paged := declaresPaging(op.contract)
+	offsetParam, sizeParam := spec.QueryParamName(QueryParamPageOffset), spec.QueryParamName(QueryParamPageSize)
+	paged := declaresPaging(op.contract, offsetParam, sizeParam)
 
 	var all []json.RawMessage
 	var prevFirst json.RawMessage
+	var mismatch error // first response validation error; the items are still returned
 	for first := 0; ; first += DefaultPageSize {
 		page := call
 		if paged {
 			params := make(P, len(call.Params)+2)
 			maps.Copy(params, call.Params)
-			params["first"] = strconv.Itoa(first)
-			params["max"] = strconv.Itoa(DefaultPageSize)
+			params[offsetParam] = strconv.Itoa(first)
+			params[sizeParam] = strconv.Itoa(DefaultPageSize)
 			page.Params = params
 		}
 
 		raw, err := c.Invoke(ctx, page)
-		if err != nil {
+		if err != nil && raw == nil {
 			return nil, err
 		}
+		if mismatch == nil {
+			mismatch = err
+		}
 		if raw == nil {
-			return all, nil // empty body: nothing more to page
+			return all, mismatch // empty body: nothing more to page
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
@@ -72,7 +83,7 @@ func (c *Client) ListAll(ctx context.Context, call Call) ([]json.RawMessage, err
 		}
 		all = append(all, items...)
 		if !paged || len(items) < DefaultPageSize {
-			return all, nil
+			return all, mismatch
 		}
 		if prevFirst != nil && bytes.Equal(items[0], prevFirst) {
 			return nil, &Error{Kind: KindServer, Op: callLabel(call), Err: errors.New("server returned the same page two times; it ignores the first parameter")}

@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +23,7 @@ func TestInvokeCmdBuildsCall(t *testing.T) {
 		body     json.RawMessage
 		resource string
 		verb     string
+		path     string
 		want     kcapi.Call
 		wantErr  string
 	}{
@@ -51,6 +54,26 @@ func TestInvokeCmdBuildsCall(t *testing.T) {
 			},
 		},
 		{
+			name:   "path+verb mode sets the exact template",
+			realm:  "demo",
+			path:   "/admin/realms/{realm}/groups/count",
+			verb:   "GET",
+			params: map[string]string{"search": "a"},
+			want: kcapi.Call{
+				Path:   "/admin/realms/{realm}/groups/count",
+				Verb:   kcapi.Get,
+				Realm:  "demo",
+				Params: kcapi.P{"search": "a"},
+			},
+		},
+		{
+			name:     "path and resource together are rejected",
+			path:     "/admin/realms/{realm}/groups/count",
+			resource: "groups",
+			verb:     "GET",
+			wantErr:  "not both",
+		},
+		{
 			name:   "no body leaves Body nil",
 			opID:   "getUser",
 			params: map[string]string{"id": "u-1"},
@@ -73,13 +96,13 @@ func TestInvokeCmdBuildsCall(t *testing.T) {
 		},
 		{
 			name:    "no resolution mode is rejected",
-			wantErr: "operationId or --resource",
+			wantErr: "--path or --resource",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := invokeCall(tt.opID, tt.realm, tt.params, tt.body, tt.resource, tt.verb)
+			got, err := invokeCall(tt.opID, tt.realm, tt.params, tt.body, tt.resource, tt.verb, tt.path)
 			if tt.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantErr)
@@ -201,4 +224,67 @@ func TestInvokeCmdParsesFlags(t *testing.T) {
 			tt.check(t, cli.Invoke)
 		})
 	}
+}
+
+// With the default environment variable names of the CLI, --path must not
+// take its value from $PATH: each call would then set two resolution modes.
+func TestInvokeCmdPathFlagIgnoresPathEnvironmentVariable(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin")
+	var cli CLI
+	parser, err := kong.New(&cli, kong.Name("keycloak-cli"), kong.Exit(func(int) {}), kong.DefaultEnvars(""))
+	require.NoError(t, err)
+
+	_, err = parser.Parse([]string{"--spec-path", "spec.json", "invoke", "--resource", "users"})
+	require.NoError(t, err)
+	assert.Empty(t, cli.Invoke.Path)
+
+	_, err = parser.Parse([]string{"--spec-path", "spec.json", "invoke", "--path", "/admin/realms/{realm}/groups/count"})
+	require.NoError(t, err)
+	assert.Equal(t, "/admin/realms/{realm}/groups/count", cli.Invoke.Path)
+}
+
+// A response that fails the check of the spec is printed first; the
+// validation error is reported after it.
+func TestInvokeCmdPrintsBodyBeforeValidationError(t *testing.T) {
+	mismatch := errors.New("response does not agree with the spec")
+
+	var out bytes.Buffer
+	err := writeInvokeResponse(&out, kcapi.Response{ContentType: "application/json", Body: []byte(`{"name":5}`)}, mismatch)
+	require.ErrorIs(t, err, mismatch)
+	assert.JSONEq(t, `{"name":5}`, out.String())
+
+	out.Reset()
+	err = writeInvokeResponse(&out, kcapi.Response{}, mismatch)
+	require.ErrorIs(t, err, mismatch)
+	assert.Empty(t, out.String(), "an error with no response prints nothing")
+
+	out.Reset()
+	require.NoError(t, writeInvokeResponse(&out, kcapi.Response{ContentType: "text/plain", Body: []byte("plain")}, nil))
+	assert.Equal(t, "plain", out.String())
+
+	out.Reset()
+	require.NoError(t, writeInvokeResponse(&out, kcapi.Response{Status: 204, Body: []byte{}}, nil))
+	assert.Equal(t, "null\n", out.String(), "an empty body prints null")
+}
+
+// With the default environment variable names of the CLI, --content-type
+// must not take its value from $CONTENT_TYPE (a CGI variable).
+func TestInvokeCmdContentTypeFlagIgnoresEnvironmentVariable(t *testing.T) {
+	t.Setenv("CONTENT_TYPE", "text/html")
+	var cli CLI
+	parser, err := kong.New(&cli, kong.Name("keycloak-cli"), kong.Exit(func(int) {}), kong.DefaultEnvars(""))
+	require.NoError(t, err)
+	_, err = parser.Parse([]string{"--spec-path", "spec.json", "invoke", "--resource", "users"})
+	require.NoError(t, err)
+	assert.Empty(t, cli.Invoke.ContentType)
+}
+
+func TestInvokeCmdContentTypeFlag(t *testing.T) {
+
+	var cli CLI
+	parser, err := kong.New(&cli, kong.Name("keycloak-cli"), kong.Exit(func(int) {}))
+	require.NoError(t, err)
+	_, err = parser.Parse([]string{"--spec-path", "spec.json", "invoke", "--path", "/x", "--verb", "POST", "--content-type", "application/yaml", "--body", `"name: w"`})
+	require.NoError(t, err)
+	assert.Equal(t, "application/yaml", cli.Invoke.ContentType)
 }

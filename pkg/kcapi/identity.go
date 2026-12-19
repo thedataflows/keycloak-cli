@@ -3,6 +3,7 @@ package kcapi
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,38 +26,19 @@ type ResourceIdentity struct {
 	DisplayField     string
 }
 
-var defaultPlaceholderResource = map[string]string{
-	"realm":           "realm",
-	"user-id":         "user",
-	"client-uuid":     "client",
-	"client":          "client",
-	"group-id":        "group",
-	"groupId":         "group",
-	"role-name":       "role",
-	"role-id":         "role",
-	"roleName":        "role",
-	"alias":           "identityprovider",
-	"org-id":          "organization",
-	"client-scope-id": "clientscope",
-	"flowAlias":       "authenticationflow",
-	"executionId":     "authenticationexecution",
-}
-
-var defaultPlaceholderFields = map[string][]string{
-	"realm":           {"realm"},
-	"user-id":         {"id", "username"},
-	"client-uuid":     {"id", "clientId"},
-	"client":          {"clientId", "id"},
-	"group-id":        {"id", "name", "path"},
-	"groupId":         {"id", "name", "path"},
-	"role-name":       {"name", "id"},
-	"role-id":         {"id", "name"},
-	"roleName":        {"name", "id"},
-	"alias":           {"alias", "id"},
-	"org-id":          {"id", "alias"},
-	"client-scope-id": {"id", "name"},
-	"flowAlias":       {"alias", "id"},
-	"executionId":     {"id", "alias"},
+// defaultIdentifierFields gives the identifier fields of a resource type. The
+// key is the type that the identifier placeholder addresses, not its name.
+var defaultIdentifierFields = map[string][]string{
+	"realm":                   {"realm"},
+	"user":                    {"id", "username"},
+	"client":                  {"id", "clientId"},
+	"group":                   {"id", "name", "path"},
+	"role":                    {"name", "id"},
+	"identityprovider":        {"alias", "id"},
+	"organization":            {"id", "alias"},
+	"clientscope":             {"id", "name"},
+	"authenticationflow":      {"alias", "id"},
+	"authenticationexecution": {"id", "alias"},
 }
 
 var defaultDisplayFields = map[string]string{
@@ -93,33 +75,48 @@ var defaultWriteOnlyFields = map[string][]string{
 	"identityprovider": {"clientSecret"},
 }
 
+// The built-in values of the field tables. An override replaces an entry of
+// a table and never changes a list in place, so a shallow copy is enough.
+var (
+	builtinIdentifierFields = maps.Clone(defaultIdentifierFields)
+	builtinDisplayFields    = maps.Clone(defaultDisplayFields)
+	builtinVolatileFields   = maps.Clone(defaultVolatileFields)
+	builtinWriteOnlyFields  = maps.Clone(defaultWriteOnlyFields)
+	builtinListSortKeys     = listSortKeys
+)
+
 // FieldOverride describes per-resource-type additions or removals to the
 // volatile and write-only field sets used for normalization and apply.
+// Identifiers and Display replace the identifier fields and the display
+// field of the type.
 type FieldOverride struct {
 	Type            string   `yaml:"type"`
 	AddVolatile     []string `yaml:"addVolatile,omitempty"`
 	RemoveVolatile  []string `yaml:"removeVolatile,omitempty"`
 	AddWriteOnly    []string `yaml:"addWriteOnly,omitempty"`
 	RemoveWriteOnly []string `yaml:"removeWriteOnly,omitempty"`
+	Identifiers     []string `yaml:"identifiers,omitempty"`
+	Display         string   `yaml:"display,omitempty"`
 }
 
 // FieldOverridesFile is the top-level shape of a field overrides YAML file.
 type FieldOverridesFile struct {
 	Overrides []FieldOverride `yaml:"overrides"`
+	// SortKeys replaces the fields that give the order of a list of objects.
+	SortKeys []string `yaml:"sortKeys,omitempty"`
 }
 
-// LoadFieldOverrides reads field overrides from a YAML file.
-func LoadFieldOverrides(path string) ([]FieldOverride, error) {
+func loadFieldOverridesFile(path string) (FieldOverridesFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read field overrides: %w", err)
+		return FieldOverridesFile{}, fmt.Errorf("read field overrides: %w", err)
 	}
 
 	var file FieldOverridesFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("parse field overrides: %w", err)
+		return FieldOverridesFile{}, fmt.Errorf("parse field overrides: %w", err)
 	}
-	return file.Overrides, nil
+	return file, nil
 }
 
 // ApplyFieldOverrides mutates the default volatile and write-only field maps.
@@ -138,6 +135,12 @@ func ApplyFieldOverrides(overrides []FieldOverride) error {
 			override.AddWriteOnly,
 			override.RemoveWriteOnly,
 		)
+		if len(override.Identifiers) > 0 {
+			defaultIdentifierFields[override.Type] = override.Identifiers
+		}
+		if override.Display != "" {
+			defaultDisplayFields[override.Type] = override.Display
+		}
 	}
 	return nil
 }
@@ -163,16 +166,24 @@ func patchFieldList(current, add, remove []string) []string {
 
 // InstallDefaultFieldOverrides loads field overrides from the directory
 // containing the spec. It is safe to call when no override file exists.
+// Each install starts from the built-in values: the overrides of an earlier
+// install do not stay.
 func InstallDefaultFieldOverrides(specPath string) error {
 	specDir := filepath.Dir(specPath)
 	overridePath := filepath.Join(specDir, "field-overrides.yaml")
+
+	defaultIdentifierFields = maps.Clone(builtinIdentifierFields)
+	defaultDisplayFields = maps.Clone(builtinDisplayFields)
+	defaultVolatileFields = maps.Clone(builtinVolatileFields)
+	defaultWriteOnlyFields = maps.Clone(builtinWriteOnlyFields)
+	listSortKeys = builtinListSortKeys
 
 	// Install catalog defaults unconditionally so that spec-derived volatile and
 	// write-only fields are available even when no override file exists.
 	InstallVolatileFields(volatileFieldMap())
 	InstallWriteOnlyFields(writeOnlyFieldMap())
 
-	overrides, err := LoadFieldOverrides(overridePath)
+	file, err := loadFieldOverridesFile(overridePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -180,8 +191,11 @@ func InstallDefaultFieldOverrides(specPath string) error {
 		return err
 	}
 
-	if err := ApplyFieldOverrides(overrides); err != nil {
+	if err := ApplyFieldOverrides(file.Overrides); err != nil {
 		return err
+	}
+	if len(file.SortKeys) > 0 {
+		listSortKeys = file.SortKeys
 	}
 	InstallVolatileFields(volatileFieldMap())
 	InstallWriteOnlyFields(writeOnlyFieldMap())
@@ -212,74 +226,218 @@ func writeOnlyFieldMap() map[string]map[string]struct{} {
 	return result
 }
 
-// PlaceholderToResourceType maps path-parameter placeholders to their resource types.
-func (s *Spec) PlaceholderToResourceType() (map[string]string, error) {
+// RealmParam returns the name that the spec gives the realm placeholder: the
+// placeholder of RealmPath.
+func (s *Spec) RealmParam() string {
+	segment := s.RealmPath()[strings.LastIndex(s.RealmPath(), "/")+1:]
+	if !isPathPlaceholderSegment(segment) {
+		return "realm"
+	}
+	return segment[1 : len(segment)-1]
+}
+
+// RealmPath returns the item path of a realm: the leading part, up to and
+// including the first placeholder, that most operations of the spec share. It
+// is the prefix of all realm-scoped paths. The path is derived one time for
+// each Spec. It is empty when the spec has no path with a placeholder.
+func (s *Spec) RealmPath() string {
 	if s == nil {
-		return nil, internal.ErrSpecNotInitialized
+		return ""
 	}
-	contracts, err := s.ResourceContracts()
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[string]string, len(defaultPlaceholderResource))
-	for k, v := range defaultPlaceholderResource {
-		result[k] = v
-	}
-	s.ForEachOperation(func(path, method string, op *v3.Operation, item *v3.PathItem) {
-		if method != http.MethodPost {
-			return
-		}
-		parts := strings.Split(path, "/")
-		for i, part := range parts {
-			if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
-				continue
+	s.cache.realmPathOnce.Do(func() {
+		counts := make(map[string]int)
+		s.ForEachOperation(func(path, _ string, _ *v3.Operation, _ *v3.PathItem) {
+			parts := strings.Split(path, "/")
+			if i := slices.IndexFunc(parts, isPathPlaceholderSegment); i >= 0 {
+				counts[strings.Join(parts[:i+1], "/")]++
 			}
-			placeholder := part[1 : len(part)-1]
-			if placeholder == "realm" || result[placeholder] != "" {
-				continue
-			}
-			resourceType := inferResourceTypeFromPlaceholder(placeholder, parts, i, contracts)
-			if resourceType != "" {
-				result[placeholder] = resourceType
+		})
+		for prefix, count := range counts {
+			best := s.cache.realmPath
+			if count > counts[best] || (count == counts[best] && prefix < best) {
+				s.cache.realmPath = prefix
 			}
 		}
 	})
-	return result, nil
+	return s.cache.realmPath
 }
 
-func inferResourceTypeFromPlaceholder(placeholder string, parts []string, idx int, contracts map[string]ResourceContract) string {
-	if resourceType, ok := defaultPlaceholderResource[placeholder]; ok {
-		return resourceType
+// RealmCollectionPath returns the path of the realm collection: RealmPath
+// without the realm placeholder.
+func (s *Spec) RealmCollectionPath() string {
+	return s.RealmPath()[:max(strings.LastIndex(s.RealmPath(), "/"), 0)]
+}
+
+// PlaceholderToResourceType maps path-parameter placeholders to their resource
+// types. The type comes from the position of the placeholder in the path, not
+// from its name: the item GET at the placeholder, then the collection GET
+// right before it, then the type that the same collection segment has at other
+// positions, then the singular of the segment. A name that the spec uses at
+// positions of different types gets the type of more than half of them, or
+// no type. The map is shared by all calls: do not change it.
+func (s *Spec) PlaceholderToResourceType() (map[string]string, error) {
+	byName, _, err := s.placeholderTypes()
+	return byName, err
+}
+
+// placeholderTypes returns the type of each placeholder name, and for each
+// path the type of the placeholder at each segment index. The maps are derived
+// one time for each Spec and shared by all calls: do not change them.
+func (s *Spec) placeholderTypes() (map[string]string, map[string]map[int]string, error) {
+	if s == nil {
+		return nil, nil, internal.ErrSpecNotInitialized
 	}
-	base := stripSuffixes(placeholder, []string{"-id", "-uuid", "-name", "Id", "ID", "Uuid", "UUID", "Name"})
-	candidate := normalizeSchemaResourceType(base)
-	if _, ok := contracts[candidate]; ok {
-		return candidate
+	c := &s.cache
+	c.placeholdersOnce.Do(func() { c.placeholderByName, c.placeholderByPath, c.placeholdersErr = s.derivePlaceholderTypes() })
+	return c.placeholderByName, c.placeholderByPath, c.placeholdersErr
+}
+
+func (s *Spec) derivePlaceholderTypes() (map[string]string, map[string]map[int]string, error) {
+	contracts, err := s.ResourceContracts()
+	if err != nil {
+		return nil, nil, err
 	}
-	if idx > 0 {
-		prev := parts[idx-1]
-		prev = strings.TrimPrefix(prev, "{")
-		prev = strings.TrimSuffix(prev, "}")
-		candidate = singularOf(prev)
-		if _, ok := contracts[candidate]; ok {
-			return candidate
+
+	type getResponse struct {
+		resourceType string
+		array        bool
+	}
+	gets := make(map[string]getResponse)
+	pathSet := make(map[string]struct{})
+	s.ForEachOperation(func(path, method string, op *v3.Operation, _ *v3.PathItem) {
+		pathSet[path] = struct{}{}
+		if method == http.MethodGet {
+			resourceType, array := responseResourceType(op)
+			gets[path] = getResponse{resourceType, array}
+		}
+	})
+
+	direct := func(parts []string, i int) string {
+		if item, ok := gets[strings.Join(parts[:i+1], "/")]; ok && !item.array && item.resourceType != "" {
+			return item.resourceType
+		}
+		if collection, ok := gets[strings.Join(parts[:i], "/")]; ok && collection.array {
+			return collection.resourceType
+		}
+		return ""
+	}
+	vote := func(votes map[string]map[string]int, key, resourceType string) {
+		if votes[key] == nil {
+			votes[key] = make(map[string]int)
+		}
+		votes[key][resourceType]++
+	}
+	winner := func(votes map[string]int) string {
+		best := ""
+		for resourceType, count := range votes {
+			if count > votes[best] || (count == votes[best] && resourceType < best) {
+				best = resourceType
+			}
+		}
+		return best
+	}
+
+	segmentVotes := make(map[string]map[string]int)
+	for path := range pathSet {
+		parts := strings.Split(path, "/")
+		for i, part := range parts {
+			if i == 0 || !isPathPlaceholderSegment(part) {
+				continue
+			}
+			if resourceType := direct(parts, i); resourceType != "" {
+				vote(segmentVotes, parts[i-1], resourceType)
+			}
 		}
 	}
-	return ""
+	nameVotes := make(map[string]map[string]int)
+	byPath := make(map[string]map[int]string, len(pathSet))
+	for path := range pathSet {
+		byPath[path] = make(map[int]string)
+		parts := strings.Split(path, "/")
+		for i, part := range parts {
+			if i == 0 || !isPathPlaceholderSegment(part) {
+				continue
+			}
+			resourceType := direct(parts, i)
+			if resourceType == "" {
+				resourceType = winner(segmentVotes[parts[i-1]])
+			}
+			if resourceType == "" {
+				if _, ok := contracts[singularOf(parts[i-1])]; ok {
+					resourceType = singularOf(parts[i-1])
+				}
+			}
+			if resourceType != "" {
+				byPath[path][i] = resourceType
+				vote(nameVotes, part[1:len(part)-1], resourceType)
+			}
+		}
+	}
+
+	byName := make(map[string]string, len(nameVotes))
+	for name, votes := range nameVotes {
+		total := 0
+		for _, count := range votes {
+			total += count
+		}
+		// A name with no majority type (for example {id}) stays untyped: a
+		// guess would give a wrong parent type to most of its paths.
+		if resourceType := winner(votes); votes[resourceType]*2 > total {
+			byName[name] = resourceType
+		}
+	}
+	return byName, byPath, nil
 }
 
-// ResourceIdentities derives identity metadata for every discovered resource type.
+// responseResourceType returns the resource type of the named schema that an
+// operation answers with, and whether the answer is an array of that schema.
+func responseResourceType(operation *v3.Operation) (string, bool) {
+	if operation == nil || operation.Responses == nil {
+		return "", false
+	}
+	for pair := operation.Responses.Codes.First(); pair != nil; pair = pair.Next() {
+		response := pair.Value()
+		if response == nil || response.Content == nil {
+			continue
+		}
+		media := firstJSONMedia(response.Content)
+		if media == nil || media.Schema == nil {
+			continue
+		}
+		if name := schemaNameFromProxy(media.Schema); name != "" {
+			return normalizeSchemaResourceType(name), false
+		}
+		schema, err := media.Schema.BuildSchema()
+		if err == nil && schema != nil && schema.Items != nil && schema.Items.IsA() && schema.Items.A != nil {
+			return normalizeSchemaResourceType(schemaNameFromProxy(schema.Items.A)), true
+		}
+	}
+	return "", false
+}
+
+// ResourceIdentities derives identity metadata for every discovered resource
+// type. The map is derived one time for each Spec and shared by all calls: do
+// not change it.
 func (s *Spec) ResourceIdentities() (map[string]ResourceIdentity, error) {
 	if s == nil {
 		return nil, internal.ErrSpecNotInitialized
 	}
+	s.cache.identitiesOnce.Do(func() { s.cache.identities, s.cache.identitiesErr = s.deriveResourceIdentities() })
+	return s.cache.identities, s.cache.identitiesErr
+}
+
+func (s *Spec) deriveResourceIdentities() (map[string]ResourceIdentity, error) {
 	contracts, err := s.ResourceContracts()
+	if err != nil {
+		return nil, err
+	}
+	placeholders, err := s.PlaceholderToResourceType()
 	if err != nil {
 		return nil, err
 	}
 	identities := make(map[string]ResourceIdentity)
 	for resourceType, contract := range contracts {
-		idParam, primaryKey, fields := s.inferIdentity(resourceType, contract)
+		idParam, primaryKey, fields := s.inferIdentity(resourceType, contract, placeholders)
 		display := defaultDisplayFields[resourceType]
 		if display == "" {
 			display = primaryKey
@@ -295,7 +453,7 @@ func (s *Spec) ResourceIdentities() (map[string]ResourceIdentity, error) {
 	return identities, nil
 }
 
-func (s *Spec) inferIdentity(resourceType string, contract ResourceContract) (idParam, primaryKey string, fields []string) {
+func (s *Spec) inferIdentity(resourceType string, contract ResourceContract, placeholders map[string]string) (idParam, primaryKey string, fields []string) {
 	idParam = ""
 	primaryKey = "id"
 	fields = []string{"id"}
@@ -305,10 +463,10 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract) (id
 	resolver := &Resolver{spec: s, contracts: map[string]ResourceContract{resourceType: contract}}
 	if single, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, OperationSingle); err == nil && !isCollectionEndpoint(single.Path) {
 		idParam = primaryIdentifierParam(single.Path)
-		if idParam == "" && lastPlaceholderName(strings.Split(single.Path, "/")) == "realm" {
+		if last := lastPlaceholderName(strings.Split(single.Path, "/")); idParam == "" && placeholders[last] == "realm" {
 			// GET /admin/realms/{realm}: {realm} addresses the realm itself,
 			// where primaryIdentifierParam skips it as every other type's anchor.
-			idParam = "realm"
+			idParam = last
 		}
 	}
 	if idParam == "" {
@@ -322,12 +480,25 @@ func (s *Spec) inferIdentity(resourceType string, contract ResourceContract) (id
 		}
 	}
 
-	if candidateFields, ok := defaultPlaceholderFields[idParam]; ok {
+	if resourceType != "realm" && placeholders[idParam] == "realm" {
+		idParam = "" // the realm placeholder is the anchor of the type, not its identifier
+	}
+
+	// The identifier table applies only when the placeholder addresses the type
+	// itself: a type below a client must not get the fields of the client.
+	if candidateFields, ok := defaultIdentifierFields[resourceType]; ok && placeholders[idParam] == resourceType {
 		fields = candidateFields
 		primaryKey = candidateFields[0]
 	} else if idParam != "" {
+		// The type has no hint: the schema properties that can name an object
+		// are identifier candidates too, so a lookup by name finds it.
 		fields = []string{idParam, "id"}
 		primaryKey = idParam
+		for _, candidate := range inferIdentifierFieldsFromSchema(contract.Schema) {
+			if !slices.Contains(fields, candidate) {
+				fields = append(fields, candidate)
+			}
+		}
 	} else {
 		fields = inferIdentifierFieldsFromSchema(contract.Schema)
 		if len(fields) > 0 {
@@ -432,15 +603,6 @@ func DisplayNameOf(resource Resource, identity ResourceIdentity) string {
 	return IdentifierOf(resource, identity)
 }
 
-func stripSuffixes(s string, suffixes []string) string {
-	for _, suffix := range suffixes {
-		if strings.HasSuffix(s, suffix) {
-			return s[:len(s)-len(suffix)]
-		}
-	}
-	return s
-}
-
 func singularOf(s string) string {
 	if strings.HasSuffix(s, "ies") && len(s) > 3 {
 		return s[:len(s)-3] + "y"
@@ -463,7 +625,7 @@ func schemaPropertyExists(schema *base.Schema, key string) bool {
 
 func schemaReadOnlyFields(proxy *base.SchemaProxy) []string {
 	schema, err := proxy.BuildSchema()
-	if err != nil {
+	if err != nil || schema == nil { // a type without a schema has a nil proxy
 		return nil
 	}
 	var fields []string
@@ -483,7 +645,7 @@ func schemaReadOnlyFields(proxy *base.SchemaProxy) []string {
 
 func schemaWriteOnlyFields(proxy *base.SchemaProxy) []string {
 	schema, err := proxy.BuildSchema()
-	if err != nil {
+	if err != nil || schema == nil { // a type without a schema has a nil proxy
 		return nil
 	}
 	var fields []string

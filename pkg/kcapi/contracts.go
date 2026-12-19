@@ -89,6 +89,14 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 		}
 		entries = append(entries, entry{path, method, resourceType, schemaName, schema, operation, item})
 	})
+	siblingType := func(path string) string {
+		for _, sibling := range []string{http.MethodGet, http.MethodPut, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+			if resourceType := siblingTypes[path][sibling]; resourceType != "" {
+				return resourceType
+			}
+		}
+		return ""
+	}
 	for _, e := range entries {
 		path, method, schemaName, schema := e.path, e.method, e.schemaName, e.schema
 		resourceType := e.resourceType
@@ -97,14 +105,15 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			// (for example DELETE) is about the same resource as the other
 			// operations on its path. An operation with an unnamed body (for
 			// example a list of roles) keeps the path guess.
-			for _, sibling := range []string{http.MethodGet, http.MethodPut, http.MethodPost, http.MethodPatch, http.MethodDelete} {
-				if resourceType = siblingTypes[path][sibling]; resourceType != "" {
-					break
-				}
-			}
+			resourceType = siblingType(path)
 		}
 		if resourceType == "" {
 			resourceType = inferResourceTypeFromPath(path)
+		}
+		if resourceType == "" {
+			// The path gives no guess (the create of a realm has an unnamed
+			// body): the operation is about the resource of its path.
+			resourceType = siblingType(path)
 		}
 		if resourceType == "" {
 			continue
@@ -159,12 +168,11 @@ func (s *Spec) ValidateOperationRequest(path, method string, input RequestValida
 	return validateOperationInput(contract, input)
 }
 
-// ValidateCall checks a pending Invoke call against the operation contract at
-// path+method without sending anything: every path placeholder of the
-// template must be present and non-empty in the call's Params (Realm fills
-// {realm} when the params do not carry it), required query params must be
-// present, and a body, when set, must match the operation's request schema.
-// It is the exported validation half of Client.Invoke, reusable on its own.
+// ValidateCall checks a pending Invoke call against the operation at
+// path+method without sending anything. It applies the rules of Client.Invoke:
+// every path placeholder must have a value (Realm fills the realm placeholder
+// of the spec), each parameter must be declared by the operation and match
+// its schema, and a body must match the request schema.
 func ValidateCall(spec *Spec, path, method string, call Call) error {
 	if spec == nil {
 		return fmt.Errorf("spec not initialized")
@@ -173,33 +181,27 @@ func ValidateCall(spec *Spec, path, method string, call Call) error {
 	if err != nil {
 		return err
 	}
-
-	values := callParamValues(call)
-	for _, name := range pathPlaceholderNames(path) {
-		if value, ok := values[name]; !ok || value == "" {
-			return fmt.Errorf("missing required path parameter %s", name)
-		}
+	operation, _, err := spec.Operation(path, method)
+	if err != nil {
+		return err
 	}
-
-	// A json.RawMessage body is an encoded JSON value, not a byte-string
-	// argument: decode it so validation sees the JSON value it carries
-	// (cmd/invoke.go and other callers hand RawMessage bodies straight in).
-	body := call.Body
-	if raw, ok := body.(json.RawMessage); ok {
-		var decoded interface{}
-		if err := json.Unmarshal(raw, &decoded); err != nil {
-			return fmt.Errorf("%s request body: invalid JSON: %w", path, err)
-		}
-		body = decoded
+	op := resolvedOp{verb: Verb(contract.Method), path: path, contract: contract}
+	contentType, media, err := requestMedia(operation, op, call)
+	if err != nil {
+		return err
 	}
-
-	return validateOperationInput(contract, RequestValidation{
-		PathParams:  values,
-		QueryParams: callQueryParams(path, call),
-		Body:        body,
-	})
+	payload, err := decodeBody(op, call.Body)
+	if err != nil {
+		return err
+	}
+	return validateInvoke(spec, op, contentType, media, call, payload)
 }
 
+// ValidateOperationResponse checks a decoded JSON response body against the
+// response schema of the operation. It accepts two things that Keycloak sends
+// and the spec does not declare: a null value for a property, and a list where
+// the spec declares one object (the workflow list), when each item agrees
+// with the declared schema.
 func (s *Spec) ValidateOperationResponse(path, method string, body interface{}) error {
 	contract, err := s.OperationContract(path, method)
 	if err != nil {
@@ -209,7 +211,40 @@ func (s *Spec) ValidateOperationResponse(path, method string, body interface{}) 
 		return nil
 	}
 	label := path + " " + strings.ToUpper(method) + " response"
-	return validateSchemaProxy(contract.ResponseSchema, body, label)
+	body = withoutNullProperties(body)
+	err = validateSchemaProxy(contract.ResponseSchema, body, label)
+	items, isList := body.([]interface{})
+	if err == nil || !isList {
+		return err
+	}
+	for _, item := range items {
+		if validateSchemaProxy(contract.ResponseSchema, item, label) != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withoutNullProperties returns a copy of a decoded JSON value without the
+// object properties that are null. The value itself is not changed.
+func withoutNullProperties(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		cleaned := make(map[string]interface{}, len(typed))
+		for key, item := range typed {
+			if item != nil {
+				cleaned[key] = withoutNullProperties(item)
+			}
+		}
+		return cleaned
+	case []interface{}:
+		cleaned := make([]interface{}, len(typed))
+		for i, item := range typed {
+			cleaned[i] = withoutNullProperties(item)
+		}
+		return cleaned
+	}
+	return value
 }
 
 func (s *Spec) ValidateResource(resource Resource, method string) error {
@@ -430,15 +465,12 @@ var priorityRules = []struct {
 		return c.Method == http.MethodGet && isCollectionEndpoint(c.Path)
 	}, 100},
 	{func(c OperationContract, r string) bool {
-		return c.Method == http.MethodGet && strings.Contains(c.Path, "/{"+r+"-")
-	}, -5},
-	{func(c OperationContract, r string) bool {
-		return strings.Contains(c.Path, "/admin/realms/{realm}/"+r+"s")
+		return strings.Contains(wildcardPath(c.Path), relationshipPathPrefix+"{}/"+r+"s")
 	}, 50},
 	{func(c OperationContract, _ string) bool {
 		return strings.Contains(c.Path, "/clients/") || strings.Contains(c.Path, "/roles/") || strings.Contains(c.Path, "/scope-mappings/")
 	}, -30},
-	{func(c OperationContract, _ string) bool { return strings.Contains(c.Path, "/roles/{role-name}") }, 40},
+	{func(c OperationContract, _ string) bool { return strings.Contains(wildcardPath(c.Path), "/roles/{}") }, 40},
 	{func(c OperationContract, _ string) bool { return strings.Contains(c.Path, "/roles-by-id/") }, -20},
 	{func(c OperationContract, _ string) bool { return strings.Contains(c.Path, "/composites") }, -10},
 }

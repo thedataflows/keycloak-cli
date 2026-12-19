@@ -3,7 +3,7 @@ type: ADR
 title: Spec-driven dynamic API access
 description: The library composes each request from the OpenAPI spec, for all Keycloak versions.
 tags: [adr, openapi, kcapi]
-timestamp: 2026-12-18T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # ADR 0001: Spec-driven dynamic API access
@@ -67,4 +67,4 @@ that the bundled spec does not have. `kcapi.Invoke` must send them with
 no code change. A search of the request path of the code must find no
 literal endpoint path and no literal parameter name.
 
-Current conformance: see the [conformance report of 2026-12-18](conformance-2026-12-18.md)
+Current conformance: see the [conformance report of 2026-12-19](conformance-2026-12-19.md)

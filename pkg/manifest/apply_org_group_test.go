@@ -101,7 +101,8 @@ func TestApplyOrgScopedGroupUpdatesViaOrganizationEndpoint(t *testing.T) {
 		Type:       "group",
 		Realm:      "demo",
 		ParentType: "organization",
-		Data:       map[string]interface{}{"id": "group-1", "name": "acme-engineering", "path": "/acme-engineering", "orgId": "org-1"},
+		// The description is not on the server, so an update is necessary.
+		Data: map[string]interface{}{"id": "group-1", "name": "acme-engineering", "path": "/acme-engineering", "description": "Engineering", "orgId": "org-1"},
 	}}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)

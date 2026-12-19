@@ -9,6 +9,9 @@ import (
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
 
+// fallbackPlaceholderToResourceType types the placeholder labels that the
+// relationship registry uses in its own templates. The placeholders of a spec
+// get their type from Spec.PlaceholderToResourceType.
 var fallbackPlaceholderToResourceType = map[string]string{
 	"realm":           "realm",
 	"client-uuid":     "client",
@@ -37,14 +40,9 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 		return nil, err
 	}
 
-	placeholderMap, err := s.PlaceholderToResourceType()
+	_, placeholderTypes, err := s.placeholderTypes()
 	if err != nil {
 		return nil, err
-	}
-	for k, v := range fallbackPlaceholderToResourceType {
-		if _, ok := placeholderMap[k]; !ok {
-			placeholderMap[k] = v
-		}
 	}
 
 	graph := make(map[string][]string)
@@ -58,17 +56,9 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 		path := postOp.Path
 		segments := strings.Split(path, "/")
 
-		for _, seg := range segments {
-			if !strings.HasPrefix(seg, "{") || !strings.HasSuffix(seg, "}") {
-				continue
-			}
-			placeholder := seg[1 : len(seg)-1]
-			if placeholder == "realm" {
-				continue
-			}
-
-			parentType, known := placeholderMap[placeholder]
-			if !known {
+		for i := range segments {
+			parentType, known := placeholderTypes[path][i]
+			if !known || parentType == "realm" {
 				continue
 			}
 			if parentType == resourceType {
@@ -117,11 +107,6 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range fallbackPlaceholderToResourceType {
-		if _, ok := placeholderMap[k]; !ok {
-			placeholderMap[k] = v
-		}
-	}
 
 	collectionPaths := s.collectionGetPaths()
 	graph := make(map[string][]DownwardChild)
@@ -168,7 +153,7 @@ type placeholderRef struct {
 func parentPlaceholderChain(path string, placeholderMap map[string]string) []placeholderRef {
 	var chain []placeholderRef
 	for _, param := range extractPathParams(path) {
-		if param == "realm" {
+		if placeholderMap[param] == "realm" {
 			continue
 		}
 		chain = append(chain, placeholderRef{param: param, ptype: placeholderMap[param]})
@@ -191,11 +176,6 @@ func (s *Spec) ScopedChildCollection(parentType, parentParentType, childType str
 	placeholderMap, err := s.PlaceholderToResourceType()
 	if err != nil {
 		return "", nil, false
-	}
-	for k, v := range fallbackPlaceholderToResourceType {
-		if _, ok := placeholderMap[k]; !ok {
-			placeholderMap[k] = v
-		}
 	}
 	collectionPaths := s.collectionGetPaths()
 
@@ -333,13 +313,12 @@ func containsDownwardChild(children []DownwardChild, childType string) bool {
 func parentTypeForPath(path string, placeholderMap map[string]string) string {
 	params := extractPathParams(path)
 	for i := len(params) - 1; i >= 0; i-- {
-		param := params[i]
-		if param == "realm" {
-			continue
-		}
-		parentType, ok := placeholderMap[param]
+		parentType, ok := placeholderMap[params[i]]
 		if !ok {
 			return ""
+		}
+		if parentType == "realm" {
+			continue
 		}
 		return parentType
 	}
@@ -487,30 +466,6 @@ type RelationshipOperationPattern struct {
 	ItemParamName        string // Item field to extract for leaf path param; empty if none
 	PayloadField         string // Item field to use as payload; empty means use the whole item
 	BulkPayload          bool   // True if the entire collection is sent as one operation
-}
-
-// ParentResourceTypes maps each path placeholder to its resource type using
-// the placeholderToResourceType map. It returns an error if a placeholder is
-// unknown.
-func (p RelationshipOperationPattern) ParentResourceTypes(placeholderMap map[string]string) ([]string, error) {
-	if placeholderMap == nil {
-		placeholderMap = fallbackPlaceholderToResourceType
-	}
-	types := make([]string, 0, len(p.PathParams))
-	for _, param := range p.PathParams {
-		if param == "realm" {
-			continue
-		}
-		resourceType, ok := placeholderMap[param]
-		if !ok {
-			resourceType = fallbackPlaceholderToResourceType[param]
-		}
-		if resourceType == "" {
-			return nil, fmt.Errorf("unknown path parameter '%s' in pattern %s", param, p.Path)
-		}
-		types = append(types, resourceType)
-	}
-	return types, nil
 }
 
 // DiscoverRelationshipPatterns scans the spec for relationship endpoints.

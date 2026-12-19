@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 )
 
 func TestBuildQueryParamsFullRepresentation(t *testing.T) {
@@ -50,9 +52,11 @@ func TestBuildQueryParamsFullRepresentation(t *testing.T) {
 		},
 	}
 
+	spec, err := kcapi.NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildQueryParams(tt.query)
+			got := buildQueryParams(spec, tt.query)
 
 			if tt.want == nil {
 				assert.Nil(t, got)

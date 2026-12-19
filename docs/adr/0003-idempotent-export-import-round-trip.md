@@ -3,7 +3,7 @@ type: ADR
 title: Idempotent export and import
 description: An export that is imported again gives the same state, for all objects in all combinations.
 tags: [adr, fetch, apply, idempotence, round-trip]
-timestamp: 2026-12-18T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # ADR 0003: Idempotent export and import
@@ -64,4 +64,4 @@ The test does this for each object type of the spec and for mixed
 subsets of object types. It also applies the export to an empty
 server, and a fetch from that server must give an equal export.
 
-Current conformance: see the [conformance report of 2026-12-18](conformance-2026-12-18.md)
+Current conformance: see the [conformance report of 2026-12-19](conformance-2026-12-19.md)

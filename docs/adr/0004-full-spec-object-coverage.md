@@ -3,7 +3,7 @@ type: ADR
 title: Full coverage of the objects in the spec
 description: The library covers all Keycloak objects that the OpenAPI spec defines, dynamically.
 tags: [adr, openapi, coverage, catalog]
-timestamp: 2026-12-18T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # ADR 0004: Full coverage of the objects in the spec
@@ -63,4 +63,4 @@ A second test adds a new resource to a copy of the spec. The resource
 has no relationship to an other resource. Discovery, fetch, and apply
 must work for it with no code change.
 
-Current conformance: see the [conformance report of 2026-12-18](conformance-2026-12-18.md)
+Current conformance: see the [conformance report of 2026-12-19](conformance-2026-12-19.md)

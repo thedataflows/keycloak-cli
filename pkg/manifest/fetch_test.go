@@ -202,7 +202,8 @@ func TestFetchDepthTwoFetchesChildRelationships(t *testing.T) {
 			writeJSON(t, w, []map[string]interface{}{{"id": "client-1", "clientId": "app"}})
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/client-1/roles":
 			writeJSON(t, w, []map[string]interface{}{{"id": "role-1", "name": "app-role"}})
-		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/roles-by-id/role-1/composites":
+		// A role of a client is read through its client, not through the realm role path.
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/client-1/roles/app-role/composites":
 			writeJSON(t, w, []map[string]interface{}{{"id": "role-2", "name": "composite-role"}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -218,7 +219,8 @@ func TestFetchDepthTwoFetchesChildRelationships(t *testing.T) {
 	t.Logf("failures: %v", report.Failures)
 	require.NotEmpty(t, report.Relationships)
 	kinds := relationshipKindsFromFetch(report.Relationships)
-	assert.Contains(t, kinds, "role-composite-mapping")
+	assert.Contains(t, kinds, "client-role-composite")
+	assert.NotContains(t, requestPaths, "/admin/realms/demo/roles-by-id/role-1/composites")
 }
 
 func TestFetchDepthOneResolvesIDReferences(t *testing.T) {
@@ -683,7 +685,7 @@ func TestFetchNestedCollectionsDoNotInheritScopingParams(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "false", values.Get("briefRepresentation"))
 	assert.False(t, values.Has("search"), "search must not leak into nested collections")
-	assert.False(t, values.Has("max"), "max must not leak into nested collections")
+	assert.Equal(t, "100", values.Get("max"), "the max of the query must not leak into nested collections: only the page size is sent")
 	assert.False(t, values.Has("exact"), "exact must not leak into nested collections")
 }
 
@@ -702,5 +704,5 @@ func TestFetchWithoutFullRepresentationSendsNoNestedQuery(t *testing.T) {
 
 	nested := queries["/admin/realms/demo/organizations/org-1/groups"]
 	require.Len(t, nested, 1)
-	assert.Empty(t, nested[0], "nested request must be unchanged when the flag is unset")
+	assert.Equal(t, "first=0&max=100", nested[0], "the nested request has only the paging parameters that the operation declares")
 }

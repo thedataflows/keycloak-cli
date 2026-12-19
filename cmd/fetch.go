@@ -25,7 +25,7 @@ type FetchCmd struct {
 	Search             string   `short:"s" help:"Search parameter for filtering resources"`
 	Max                int      `help:"Maximum number of results to return"`
 	Depth              int      `help:"Fetch child resources up to N levels deep" default:"1"`
-	Parent             string   `short:"p" help:"Parent resource identifier for nested resources (e.g. authentication flow alias for executions)"`
+	Parent             string   `short:"p" help:"Parent of a nested resource type, by name or id (e.g. the clientId for protocolmapper). Comma-separated when the path has more than one parent. Default: all parents"`
 	Relationships      bool     `help:"Fetch supported relationship state in addition to resources" default:"false"`
 	FullRepresentation bool     `help:"Request Keycloak's complete representation on collection fetches (briefRepresentation=false), so attributes are returned for users, groups and organizations" default:"false"`
 	Canonicalize       bool     `help:"Strip server-managed fields and write a clean manifest suitable for re-apply" default:"false"`
@@ -91,7 +91,7 @@ func (c *FetchCmd) outputResources(report manifest.FetchReport) error {
 	resources := report.Resources
 	relationships := report.Relationships
 	if c.Canonicalize {
-		resources, relationships = manifest.NormalizeForApply(resources, relationships)
+		resources, relationships = manifest.NormalizeForApply(resources, relationships, report.RealmIDs...)
 	}
 	sanitized := output.SanitizeResources(resources, c.ExcludeFields)
 

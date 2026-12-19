@@ -65,15 +65,8 @@ func inferEdges(spec *Spec) []Edge {
 		return nil
 	}
 
-	placeholderMap, err := spec.PlaceholderToResourceType()
-	if err != nil {
-		placeholderMap = make(map[string]string) // degrade to the curated fallback below
-	}
-	for k, v := range fallbackPlaceholderToResourceType {
-		if _, ok := placeholderMap[k]; !ok {
-			placeholderMap[k] = v
-		}
-	}
+	_, placeholderTypes, _ := spec.placeholderTypes() // on error: no typed placeholder, so no edge
+	realmSegment := "{" + spec.RealmParam() + "}"
 
 	// First pass: the set of spec paths (for the parent-collection check) and
 	// the collections that have a standalone top-level DELETE item
@@ -86,7 +79,7 @@ func inferEdges(spec *Spec) []Edge {
 			return
 		}
 		segments := strings.Split(path, "/")
-		if len(segments) == 6 && segments[3] == "{realm}" && isPathPlaceholderSegment(segments[5]) {
+		if len(segments) == 6 && segments[3] == realmSegment && isPathPlaceholderSegment(segments[5]) {
 			standaloneDeletes[segments[4]] = struct{}{}
 		}
 	})
@@ -106,7 +99,7 @@ func inferEdges(spec *Spec) []Edge {
 			if !isPathPlaceholderSegment(segment) {
 				continue
 			}
-			resource := placeholderMap[segment[1:len(segment)-1]]
+			resource := placeholderTypes[path][i]
 			if resource == "" {
 				continue // an untyped placeholder cannot anchor an edge
 			}

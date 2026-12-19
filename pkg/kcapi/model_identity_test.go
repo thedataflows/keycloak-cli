@@ -2,6 +2,7 @@ package kcapi
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,4 +54,60 @@ func TestResourceIdentities_IdentifierFieldsFollowResolverSingleGet(t *testing.T
 			assert.Equal(t, primaryIdentifierParam(op.Path), identity.IDParam)
 		})
 	}
+}
+
+// A resource type that the spec gives no schema (a count) has no write-only
+// and no read-only fields of the schema: the lookup must not fail.
+func TestSchemaFields_TypeWithoutSchema(t *testing.T) {
+	spec, err := NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	contracts, err := spec.ResourceContracts()
+	require.NoError(t, err)
+	require.Contains(t, contracts, "count")
+	require.Nil(t, contracts["count"].Schema, "the test needs a type without a schema")
+
+	writeOnly, err := spec.WriteOnlyFields("count")
+	require.NoError(t, err)
+	assert.Empty(t, writeOnly)
+	volatile, err := spec.VolatileFields("count")
+	require.NoError(t, err)
+	assert.Empty(t, volatile)
+}
+
+// The identifier table of a type applies to that type only. The single GET of
+// a user session is below a client: the session must not get the identifier
+// fields of the client.
+func TestResourceIdentities_IdentifierTableOnlyForItsOwnType(t *testing.T) {
+	spec, err := NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	identities, err := spec.ResourceIdentities()
+	require.NoError(t, err)
+
+	session, ok := identities["usersession"]
+	require.True(t, ok)
+	assert.NotContains(t, session.IdentifierFields, "clientId")
+	assert.Equal(t, []string{"id", "clientId"}, identities["client"].IdentifierFields)
+}
+
+// Apply asks for these models for each resource: a Spec derives them one time.
+func TestSpecModels_AreDerivedOneTime(t *testing.T) {
+	spec, err := NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	samePointer := func(a, b interface{}) bool { return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() }
+
+	firstIdentities, err := spec.ResourceIdentities()
+	require.NoError(t, err)
+	secondIdentities, err := spec.ResourceIdentities()
+	require.NoError(t, err)
+	assert.True(t, samePointer(firstIdentities, secondIdentities), "ResourceIdentities")
+
+	firstPlaceholders, err := spec.PlaceholderToResourceType()
+	require.NoError(t, err)
+	secondPlaceholders, err := spec.PlaceholderToResourceType()
+	require.NoError(t, err)
+	assert.True(t, samePointer(firstPlaceholders, secondPlaceholders), "PlaceholderToResourceType")
+	assert.Equal(t, "realm", spec.RealmParam())
+
+	var none *Spec
+	assert.Equal(t, "realm", none.RealmParam(), "a nil spec keeps the default name")
 }

@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/thedataflows/keycloak-cli/pkg/auth"
@@ -18,6 +19,10 @@ type Config struct {
 	// backward compatibility. The syncengine migration injects a
 	// client_credentials provider here.
 	Auth auth.Service
+
+	// HTTP optionally overrides the HTTP client used for Keycloak requests.
+	// The token request of Auth does not use it.
+	HTTP *http.Client
 }
 
 // Service is the public manifest API used by command handlers.
@@ -29,6 +34,9 @@ type Service interface {
 	// realm-wide reference-resolution sweep. See fetch.go for the contract.
 	FetchChildren(ctx context.Context, parent Resource, childType string, query ChildFetchQuery) (FetchReport, error)
 	Apply(ctx context.Context, resources []Resource, relationships []RelationshipOperation, options ApplyOptions) (ApplyReport, error)
+	// Compare reads from the realm what the manifest holds and compares it
+	// with the manifest. See compare.go.
+	Compare(ctx context.Context, realm string, resources []Resource, relationships []RelationshipOperation) (ComparisonReport, error)
 }
 
 type service struct {
@@ -50,6 +58,7 @@ func NewService(config Config) (Service, error) {
 		BaseURL:  config.BaseURL,
 		SpecPath: config.SpecPath,
 		Timeout:  config.Timeout,
+		HTTP:     config.HTTP,
 	}, authSvc)
 	if err != nil {
 		return nil, err

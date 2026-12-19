@@ -103,7 +103,9 @@ func TestApplyClientRoleUpdatesViaClientEndpoint(t *testing.T) {
 	defer server.Close()
 
 	service := newServiceForTest(t, server.URL)
-	report, err := service.Apply(context.Background(), []manifest.Resource{clientRoleResource(false)}, nil, manifest.ApplyOptions{})
+	role := clientRoleResource(false)
+	role.Data["description"] = "reader" // not on the server, so an update is necessary
+	report, err := service.Apply(context.Background(), []manifest.Resource{role}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, report.Failed)
 

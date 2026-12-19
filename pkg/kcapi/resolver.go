@@ -2,6 +2,9 @@ package kcapi
 
 import (
 	"fmt"
+	"net/http"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -19,6 +22,15 @@ const (
 type Resolver struct {
 	spec      *Spec
 	contracts map[string]ResourceContract
+
+	// The model behind PathParents, built on first use: the resource type of
+	// each GET collection path, the placeholder types by name and by path
+	// position, and the identity of each type.
+	pathModelOnce     sync.Once
+	collectionOwners  map[string]string
+	placeholderByName map[string]string
+	placeholderByPath map[string]map[int]string
+	identities        map[string]ResourceIdentity
 }
 
 // resolverCache holds the Resolver of one Spec, built on first use.
@@ -141,17 +153,17 @@ func firstParentPlaceholderType(path string, placeholderMap map[string]string) s
 	parts := strings.Split(path, "/")
 	seenRealm := false
 	for _, part := range parts {
-		if part == "{realm}" {
+		if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
+			continue
+		}
+		placeholder := part[1 : len(part)-1]
+		if placeholderMap[placeholder] == "realm" {
 			seenRealm = true
 			continue
 		}
 		if !seenRealm {
 			continue
 		}
-		if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
-			continue
-		}
-		placeholder := part[1 : len(part)-1]
 		if resourceType, ok := placeholderMap[placeholder]; ok {
 			return resourceType
 		}
@@ -176,7 +188,8 @@ func (r *Resolver) ResolveResourcePath(resource Resource, method string, shape O
 
 // PathParams extracts path parameters for a resource given an operation contract.
 func (r *Resolver) PathParams(resource Resource, op OperationContract) (map[string]string, error) {
-	params := map[string]string{"realm": resource.Realm}
+	realmParam := r.spec.RealmParam()
+	params := map[string]string{realmParam: resource.Realm}
 	if op.Path == "" {
 		return params, nil
 	}
@@ -190,7 +203,7 @@ func (r *Resolver) PathParams(resource Resource, op OperationContract) (map[stri
 	selfPrimary := strings.HasSuffix(op.Path, "/{"+primary+"}")
 	placeholders := extractPathParams(op.Path)
 	for _, name := range placeholders {
-		if name == "realm" {
+		if name == realmParam {
 			continue
 		}
 		preferIdentifier := selfPrimary && name == primary
@@ -292,10 +305,10 @@ func (r *Resolver) ParentReferenceFieldTypes(resourceType string, op OperationCo
 	}
 	result := make(map[string]string)
 	for _, placeholder := range extractPathParams(op.Path) {
-		if placeholder == "realm" {
+		parentType := placeholderMap[placeholder]
+		if parentType == "realm" {
 			continue
 		}
-		parentType := placeholderMap[placeholder]
 		if parentType == "" || parentType == resourceType {
 			continue
 		}
@@ -357,7 +370,7 @@ func (r *Resolver) ParentReferenceFieldNames(resourceType string, op OperationCo
 	skipPrimary := strings.HasSuffix(op.Path, "/{"+primary+"}")
 	var fields []string
 	for _, placeholder := range extractPathParams(op.Path) {
-		if placeholder == "realm" {
+		if placeholderMap[placeholder] == "realm" {
 			continue
 		}
 		if skipPrimary && placeholder == primary {
@@ -378,6 +391,165 @@ func (r *Resolver) ParentReferenceFieldNames(resourceType string, op OperationCo
 		return nil
 	}
 	return fields
+}
+
+// PathParent describes one parent placeholder of a nested path.
+type PathParent struct {
+	// Placeholder is the name of the path parameter.
+	Placeholder string
+	// Field is the data field of a child that holds the value of the placeholder.
+	Field string
+	// Type is the resource type of the parent, or "" when the spec does not show it.
+	Type string
+	// CollectionPath is the GET collection path that lists the parents, or ""
+	// when the spec has none. It can have placeholders of earlier parents.
+	CollectionPath string
+	// MappingsPath is a GET path in front of the placeholder, under the earlier
+	// parents, whose answer names the parents that have data at this path
+	// (/clients/{client-uuid}/scope-mappings for the second client of
+	// /clients/{client-uuid}/scope-mappings/clients/{client}). It is set only
+	// for a placeholder that has the type of an earlier one, where a request
+	// for each pair of parents is not practical. "" when the spec has no such path.
+	MappingsPath string
+	// ByID is true when the path addresses the parent by its id, not by the
+	// identifier of its type: the placeholder is not an item of a collection
+	// that lists the type (/roles-by-id/{role-id}, and not /roles/{role-name}).
+	ByID bool
+	// AddressField is the field of the parent that fills the placeholder when
+	// the registry has an entry for this position (ADR 0005), or "".
+	AddressField string
+}
+
+// PathParents returns the parent placeholders of path in path order, without
+// the realm placeholder. The type of a placeholder comes from its position in
+// the path, not from its name. The parents of a placeholder are listed by the
+// path in front of it when the spec has a collection GET there (the items of
+// /clients/{client-uuid}/roles fill {role-name} of
+// /clients/{client-uuid}/roles/{role-name}/composites). If not, the parents
+// are the top-level collection of the resource type of the placeholder.
+func (r *Resolver) PathParents(path string) []PathParent {
+	r.pathModelOnce.Do(func() {
+		collectionPaths := r.spec.collectionGetPaths()
+		r.collectionOwners = make(map[string]string)
+		for resourceType, contract := range r.contracts {
+			for _, op := range contract.AllOperations[http.MethodGet] {
+				if _, ok := collectionPaths[op.Path]; ok && isCollectionEndpoint(op.Path) {
+					r.collectionOwners[op.Path] = resourceType
+				}
+			}
+		}
+		r.placeholderByName, r.placeholderByPath, _ = r.spec.placeholderTypes()
+		r.identities, _ = r.spec.ResourceIdentities()
+	})
+
+	var parents []PathParent
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		if i == 0 || !isPathPlaceholderSegment(part) {
+			continue
+		}
+		name := part[1 : len(part)-1]
+		resourceType, ok := r.placeholderByPath[path][i]
+		if !ok {
+			resourceType = r.placeholderByName[name]
+		}
+		if resourceType == "realm" {
+			continue
+		}
+		parent := PathParent{
+			Placeholder:  name,
+			Field:        kebabToCamelCase(name),
+			Type:         resourceType,
+			AddressField: r.spec.ParentAddressField(path, i),
+		}
+		prefix := strings.Join(parts[:i], "/")
+		if owner, ok := r.collectionOwners[prefix]; ok {
+			parent.Type, parent.CollectionPath = owner, prefix
+		} else if parent.Type != "" {
+			parent.ByID = true
+			op, err := r.ResolveResourceOperation(parent.Type, "", http.MethodGet, OperationCollection)
+			if err == nil && isCollectionEndpoint(op.Path) {
+				parent.CollectionPath = op.Path
+			}
+			sameType := slices.ContainsFunc(parents, func(earlier PathParent) bool { return earlier.Type == parent.Type })
+			for j := i - 1; sameType && j > 1 && !isPathPlaceholderSegment(parts[j]) && !isPathPlaceholderSegment(parts[j-1]); j-- {
+				mappings := strings.Join(parts[:j], "/")
+				if _, err := r.spec.OperationContract(mappings, http.MethodGet); err == nil {
+					parent.MappingsPath = mappings
+					break
+				}
+			}
+		}
+		parents = append(parents, parent)
+	}
+	return parents
+}
+
+// ParentPathValue returns the value of resource that fills the placeholder of
+// parent in a nested path: the field of the registry entry for this position,
+// or the id when the path addresses the parent by id, or else the identifier
+// of the resource type (the name of a role, the alias of an identity
+// provider, the id of a client). The name of the placeholder has no effect.
+func (r *Resolver) ParentPathValue(parent PathParent, resource Resource) string {
+	if value := rawStringField(resource.Data, parent.AddressField); value != "" {
+		return value
+	}
+	// Some representations write the id with a leading underscore ("_id").
+	id := rawFirstStringField(resource.Data, r.spec.IDFields(parent.Type))
+	if parent.ByID && id != "" {
+		return id
+	}
+	if identity, ok := r.identities[parent.Type]; ok {
+		if value := IdentifierOf(resource, identity); value != "" {
+			return value
+		}
+	}
+	return id
+}
+
+// SiblingCollectionPaths returns the GET collection paths that list a resource
+// type that has an item path and no collection GET of its own: the collections
+// of other paths that end in the collection segment of the item path
+// (/authentication/executions/{executionId} is listed by
+// /authentication/flows/{flowAlias}/executions).
+func (r *Resolver) SiblingCollectionPaths(resourceType string) []string {
+	r.PathParents("") // builds collectionOwners
+	var paths []string
+	for _, op := range r.contracts[resourceType].AllOperations[http.MethodGet] {
+		parts := strings.Split(op.Path, "/")
+		if len(parts) < 2 || !isPathPlaceholderSegment(parts[len(parts)-1]) {
+			continue
+		}
+		suffix := "/" + parts[len(parts)-2]
+		for collection := range r.collectionOwners {
+			if strings.HasSuffix(collection, suffix) && !slices.Contains(paths, collection) {
+				paths = append(paths, collection)
+			}
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// OwnedParent is a parent resource that the collection of its type does not
+// list. It is read with a GET on Path, under each owner that has OwnerField
+// set to true.
+type OwnedParent struct {
+	Type       string
+	OwnerType  string
+	Path       string
+	OwnerField string
+}
+
+// OwnedParents returns the owned parents of resourceType: the registry rules
+// (ADR 0005) that agree with the spec. Path is the path of the spec, with its
+// parameter names.
+func (r *Resolver) OwnedParents(resourceType string) []OwnedParent {
+	var matched []OwnedParent
+	for _, rule := range r.spec.OwnedParentRules(resourceType) {
+		matched = append(matched, OwnedParent{Type: rule.Target, OwnerType: rule.Type, Path: rule.Path, OwnerField: rule.When})
+	}
+	return matched
 }
 
 func parentReferenceValue(parent Resource, placeholder string) string {

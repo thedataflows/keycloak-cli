@@ -1,6 +1,8 @@
 package kcapi
 
 import (
+	"sync"
+
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi/internal"
@@ -10,6 +12,28 @@ type Spec struct {
 	internal *internal.Spec
 
 	resolverCache resolverCache
+	cache         specCache
+}
+
+// specCache holds values that are derived from the spec one time, on first use.
+type specCache struct {
+	pathKeysOnce sync.Once
+	pathKeys     map[string]string
+
+	realmPathOnce sync.Once
+	realmPath     string
+
+	queryParamsOnce sync.Once
+	queryParams     map[string]struct{}
+
+	placeholdersOnce  sync.Once
+	placeholderByName map[string]string
+	placeholderByPath map[string]map[int]string
+	placeholdersErr   error
+
+	identitiesOnce sync.Once
+	identities     map[string]ResourceIdentity
+	identitiesErr  error
 }
 
 func NewSpec(path string) (*Spec, error) {

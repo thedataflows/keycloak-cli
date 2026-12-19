@@ -54,11 +54,24 @@ func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	log.Logger.Info().Str("pkg", PKG_CMD).Msgf("uploaded %d resources (%d failed)", len(report.Results), report.Failed)
+	total := countApplied(report.Results)
+	log.Logger.Info().Str("pkg", PKG_CMD).Msgf("uploaded %d resources (%d failed)", total, report.Failed)
 	if report.Failed > 0 {
-		return fmt.Errorf("upload failed for %d of %d resources", report.Failed, len(report.Results))
+		return fmt.Errorf("upload failed for %d of %d resources", report.Failed, total)
 	}
 	return nil
+}
+
+// countApplied returns the number of results that are an object or a
+// relationship. A warning result is a note, not a resource.
+func countApplied(results []manifest.ApplyResult) int {
+	total := 0
+	for _, result := range results {
+		if result.Action != "warning" {
+			total++
+		}
+	}
+	return total
 }
 
 func (c *UploadCmd) outputResults(results []manifest.ApplyResult) error {

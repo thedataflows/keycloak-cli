@@ -84,19 +84,6 @@ func TestCompareCmdResolveRealm(t *testing.T) {
 	assert.Contains(t, err.Error(), "multiple realms")
 }
 
-func TestCompareFetchResources(t *testing.T) {
-	resources := compareFetchResources(manifest.LoadResult{Resources: []manifest.Resource{
-		{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice"}},
-		{Type: "group", Realm: "demo", Data: map[string]interface{}{"name": "devs"}},
-	}})
-	assert.Equal(t, "group,user", resources)
-	loaded := manifest.LoadResult{Resources: []manifest.Resource{{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice"}}}}
-	loaded.Relationships = []manifest.RelationshipOperation{{Kind: "user-group-membership", Path: "demo/users/a/groups/b"}}
-	result := compareFetchResources(loaded)
-	assert.Contains(t, result, "user")
-	assert.Contains(t, result, "group")
-}
-
 func setValidAdminTokens(t *testing.T) {
 	t.Helper()
 	previousAccessToken, hadAccessToken := os.LookupEnv(auth.AccessTokenEnvVar)
@@ -160,4 +147,43 @@ func TestCompareCmdRun_OutputFileNotCreatedDuringRequests(t *testing.T) {
 
 	require.Positive(t, requests.Load())
 	assert.Zero(t, existed.Load())
+}
+
+// TestCompareCmdRun_FetchesNestedTypesOfManifest: a manifest with a nested
+// object (a role of a client) is compared with the nested objects of the
+// server. The other child types of the client are not in the manifest and
+// are not a difference.
+func TestCompareCmdRun_FetchesNestedTypesOfManifest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/admin/realms/demo/clients":
+			writeCompareJSON(t, w, []map[string]interface{}{{"id": "c1", "clientId": "app"}})
+		case "/admin/realms/demo/clients/c1/roles":
+			writeCompareJSON(t, w, []map[string]interface{}{{"id": "r1", "name": "reader", "clientRole": true, "containerId": "c1"}})
+		case "/admin/realms/demo/clients/c1/protocol-mappers/models":
+			writeCompareJSON(t, w, []map[string]interface{}{{"id": "m1", "name": "locale", "protocol": "openid-connect"}})
+		default:
+			http.Error(w, "not found", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	setValidAdminTokens(t)
+	manifestPath := filepath.Join(t.TempDir(), "client.json")
+	require.NoError(t, os.WriteFile(manifestPath, []byte(`[
+		{"type":"client","realm":"demo","data":{"clientId":"app"}},
+		{"type":"role","realm":"demo","parentType":"client","data":{"name":"reader","clientRole":true,"clientUuid":"c1"}}
+	]`), 0o644))
+
+	cmd := &CompareCmd{InputFiles: []string{manifestPath}, Realm: "demo", Format: "json", Output: filepath.Join(t.TempDir(), "report.json")}
+	cli := &CLI{Globals: Globals{KeycloakBaseURL: server.URL, SpecPath: testutil.KeycloakSpecPath(t), Timeout: time.Second}}
+	require.NoError(t, cmd.Run(nil, cli))
+
+	// A role of the client that the server does not have is a difference.
+	require.NoError(t, os.WriteFile(manifestPath, []byte(`[
+		{"type":"client","realm":"demo","data":{"clientId":"app"}},
+		{"type":"role","realm":"demo","parentType":"client","data":{"name":"writer","clientRole":true,"clientUuid":"c1"}}
+	]`), 0o644))
+	cmd.Force = true
+	require.Error(t, cmd.Run(nil, cli))
 }

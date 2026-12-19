@@ -136,5 +136,5 @@ func TestRelationshipRealms(t *testing.T) {
 		{PathParams: map[string]string{"realm": "prod"}},
 		{PathParams: map[string]string{"realm": "demo"}},
 	}
-	assert.Equal(t, []string{"demo", "prod"}, relationshipRealms(rels))
+	assert.Equal(t, []string{"demo", "prod"}, relationshipRealms(rels, "realm"))
 }

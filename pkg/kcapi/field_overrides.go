@@ -72,7 +72,7 @@ func CloneResource(resource Resource, preserveIDs map[string]struct{}) Resource 
 		ParentType: resource.ParentType,
 	}
 	if len(resource.Data) > 0 {
-		clone.Data = normalizeMapForRoundTrip(resource.Data, true)
+		clone.Data = normalizeMapForRoundTrip(resource.Data, true, true)
 	}
 	if clone.Realm == "" {
 		clone.Realm = rawStringField(clone.Data, "realm")
@@ -110,7 +110,7 @@ func deleteWriteOnlyFields(data map[string]interface{}, fields map[string]struct
 	}
 }
 
-func normalizeMapForRoundTrip(values map[string]interface{}, stripVolatile bool) map[string]interface{} {
+func normalizeMapForRoundTrip(values map[string]interface{}, stripVolatile, sortLists bool) map[string]interface{} {
 	if len(values) == 0 {
 		return nil
 	}
@@ -121,7 +121,7 @@ func normalizeMapForRoundTrip(values map[string]interface{}, stripVolatile bool)
 			continue
 		}
 		// attributes and config hold user data: a volatile name in them stays.
-		result[key] = NormalizeValueForRoundTrip(value, stripVolatile && key != "attributes" && key != "config")
+		result[key] = normalizeValue(value, stripVolatile && key != "attributes" && key != "config", sortLists)
 	}
 	return result
 }
@@ -135,25 +135,34 @@ func isVolatileField(name string) bool {
 // optionally stripping volatile fields; exported for pkg/manifest's
 // relationship round-trip path (renamed from normalizeValueForRoundTrip).
 func NormalizeValueForRoundTrip(value interface{}, stripVolatile bool) interface{} {
+	return normalizeValue(value, stripVolatile, true)
+}
+
+// WithoutVolatileFields returns a copy of a parsed JSON value with no
+// volatile field. Each list keeps its order: an update writes the order.
+func WithoutVolatileFields(value interface{}) interface{} {
+	return normalizeValue(value, true, false)
+}
+
+func normalizeValue(value interface{}, stripVolatile, sortLists bool) interface{} {
 	switch typed := value.(type) {
 	case map[string]interface{}:
-		return normalizeMapForRoundTrip(typed, stripVolatile)
+		return normalizeMapForRoundTrip(typed, stripVolatile, sortLists)
 	case []interface{}:
 		normalized := make([]interface{}, len(typed))
-		keys := make([]string, len(typed))
-		canSort := true
+		canSort := sortLists
 		for idx, item := range typed {
-			normalized[idx] = NormalizeValueForRoundTrip(item, stripVolatile)
-			key, ok := sortIdentity(normalized[idx])
-			if !ok {
+			normalized[idx] = normalizeValue(item, stripVolatile, sortLists)
+			if _, ok := sortIdentity(normalized[idx]); !ok {
 				canSort = false
-				continue
 			}
-			keys[idx] = key
 		}
 		if canSort {
+			// The key is read from the element: the sort moves the elements.
 			sort.SliceStable(normalized, func(left, right int) bool {
-				return keys[left] < keys[right]
+				leftKey, _ := sortIdentity(normalized[left])
+				rightKey, _ := sortIdentity(normalized[right])
+				return leftKey < rightKey
 			})
 		}
 		return normalized
@@ -162,12 +171,17 @@ func NormalizeValueForRoundTrip(value interface{}, stripVolatile bool) interface
 	}
 }
 
+// listSortKeys are the fields that give the order of a list of objects: the
+// first one that an object has is its sort key. The sortKeys list of
+// field-overrides.yaml replaces them.
+var listSortKeys = []string{"name", "username", "clientId", "alias", "realm", "provider", "identityProvider", "path", "type"}
+
 func sortIdentity(value interface{}) (string, bool) {
 	mapped, ok := value.(map[string]interface{})
 	if !ok {
 		return "", false
 	}
-	for _, key := range []string{"name", "username", "clientId", "alias", "realm", "provider", "identityProvider", "path", "type"} {
+	for _, key := range listSortKeys {
 		if s, ok := mapped[key].(string); ok && strings.TrimSpace(s) != "" {
 			return key + ":" + strings.TrimSpace(s), true
 		}

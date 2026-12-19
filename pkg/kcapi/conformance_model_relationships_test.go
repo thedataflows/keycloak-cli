@@ -1,0 +1,151 @@
+package kcapi
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
+)
+
+// specOperations returns the "METHOD wildcard-path" keys of a spec, without
+// the admin/realms prefix.
+func specOperations(spec *Spec) map[string]struct{} {
+	operations := make(map[string]struct{})
+	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
+		operations[method+" "+writeTemplateKey(path)] = struct{}{}
+	})
+	return operations
+}
+
+func discoveredKinds(t *testing.T, spec *Spec) map[string]RelationshipOperationPattern {
+	t.Helper()
+	patterns, err := spec.DiscoverRelationshipPatterns()
+	require.NoError(t, err)
+	byKind := make(map[string]RelationshipOperationPattern, len(patterns))
+	for _, pattern := range patterns {
+		byKind[pattern.Kind] = pattern
+	}
+	return byKind
+}
+
+// ADR 0005 compliance check: each relationship that the administration guide
+// gives, and that the REST API exposes as a sub-resource, has a registry kind
+// that matches the bundled spec.
+func TestConformance_AdminGuideRelationshipsHaveRegistryKinds(t *testing.T) {
+	guidePath := filepath.Join(filepath.Dir(testutil.KeycloakSpecPath(t)), "..", "docs", "keycloak-admin.md")
+	guide, err := os.ReadFile(guidePath)
+	require.NoError(t, err)
+
+	spec, err := NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	operations := specOperations(spec)
+	discovered := discoveredKinds(t, spec)
+
+	relationships := []struct {
+		relationship string
+		section      string // title of the guide section that gives the relationship
+		kind         string
+	}{
+		{"user is a member of a group", "Groups", "user-group-membership"},
+		{"user has a realm role", "Assigning role mappings", "user-realm-role-mapping"},
+		{"user has a client role", "Assigning role mappings", "user-client-role-mapping"},
+		{"group has a realm role", "Groups", "group-realm-role-mapping"},
+		{"group has a client role", "Groups", "group-client-role-mapping"},
+		{"realm role is a composite of roles", "Converting a role to a composite role", "role-composite-mapping"},
+		{"client role is a composite of roles", "Converting a role to a composite role", "client-role-composite"},
+		{"client scope is limited to realm roles", "Role scope mappings", "client-realm-scope-mapping"},
+		{"client scope is limited to client roles", "Role scope mappings", "client-client-scope-mapping"},
+		{"client scope has realm roles in its scope", "Client scopes", "client-scope-realm-role-mapping"},
+		{"client scope has client roles in its scope", "Client scopes", "client-scope-client-role-mapping"},
+		{"client has a default client scope", "Link client scope with the client", "client-default-scope"},
+		{"client has an optional client scope", "Link client scope with the client", "client-optional-scope"},
+		{"realm has a default client scope", "Realm default client scopes", "realm-default-client-scope"},
+		{"realm has an optional client scope", "Realm default client scopes", "realm-optional-client-scope"},
+		{"realm has a default group", "Using default groups", "default-group-membership"},
+		{"user is linked to an identity provider account", "Link existing user to the identity provider", "user-federated-identity"},
+		{"organization has a member", "Managing members", "organization-member"},
+		{"organization is linked to an identity provider", "Linking an identity provider to an organization", "organization-identity-provider"},
+		{"organization group has a child group", "Creating groups", "organization-group-child"},
+		{"organization group has a member", "Adding members to groups", "organization-group-member"},
+		{"organization group has a realm role", "Assigning roles to groups", "organization-group-realm-role-mapping"},
+		{"organization group has a client role", "Assigning roles to groups", "organization-group-client-role-mapping"},
+	}
+
+	covered := make(map[string]struct{})
+	for _, tc := range relationships {
+		t.Run(tc.kind, func(t *testing.T) {
+			assert.True(t, strings.Contains(string(guide), ")"+tc.section+"\n"), "the guide must have the section %q for: %s", tc.section, tc.relationship)
+
+			kind, ok := DefaultRegistry().ByName(tc.kind)
+			require.True(t, ok, "no registry kind for: %s", tc.relationship)
+			_, isDiscovered := discovered[tc.kind]
+			assert.True(t, isDiscovered, "the read path %s must be discovered on the bundled spec", kind.ReadPath)
+			_, hasWrite := operations[kind.WriteMethod+" "+writeTemplateKey(kind.WriteTemplate)]
+			assert.True(t, hasWrite, "the spec must have %s %s", kind.WriteMethod, kind.WriteTemplate)
+		})
+		covered[tc.kind] = struct{}{}
+	}
+
+	// Each registry entry must be in the list above: a kind with no guide
+	// section is knowledge that the guide does not give.
+	for _, kind := range defaultRelationshipKinds() {
+		_, ok := covered[kind.Name]
+		assert.True(t, ok, "registry kind %s has no guide section in this test", kind.Name)
+	}
+}
+
+// ADR 0005 gap 2: organization group role mappings are registry kinds.
+func TestConformance_OrganizationGroupRoleMappingKinds(t *testing.T) {
+	spec, err := NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	discovered := discoveredKinds(t, spec)
+
+	for _, tc := range []struct {
+		kind    string
+		parents []string
+	}{
+		{"organization-group-realm-role-mapping", []string{"organization", "group"}},
+		{"organization-group-client-role-mapping", []string{"organization", "group", "client"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			pattern, ok := discovered[tc.kind]
+			require.True(t, ok, "the kind must be discovered on the bundled spec")
+			assert.Equal(t, "group", pattern.ResourceA)
+			assert.Equal(t, "role", pattern.ResourceB)
+			assert.Equal(t, http.MethodPost, pattern.RelationshipMethod)
+			assert.True(t, pattern.BulkPayload)
+
+			assert.Equal(t, tc.parents, pathParentTypes(t, spec, pattern.Path))
+			assert.NotEmpty(t, RelationshipParamTypes(tc.kind))
+		})
+	}
+
+	// The realm group kinds keep their own paths.
+	assert.Equal(t, "/admin/realms/{realm}/groups/{group-id}/role-mappings/realm", discovered["group-realm-role-mapping"].Path)
+}
+
+// ADR 0001 gap 7: the parameter types of a relationship kind use the
+// parameter names of the supplied spec.
+func TestConformance_RelationshipParamTypesFollowRenamedSpec(t *testing.T) {
+	restoreDefaultRegistry(t)
+
+	specPath := filepath.Join(t.TempDir(), "renamed.spec.json")
+	require.NoError(t, os.WriteFile(specPath, renamedSpecBytes(t, renamedParam, nil), 0o644))
+	spec, err := NewSpec(specPath)
+	require.NoError(t, err)
+	require.NoError(t, InstallDefaultRegistry(specPath, spec))
+
+	for _, kind := range DefaultRegistry().Kinds() {
+		want := make(map[string]string, len(kind.ParamTypes))
+		for label, resourceType := range kind.ParamTypes {
+			want[renamedParam(label)] = resourceType
+		}
+		assert.Equal(t, want, RelationshipParamTypes(kind.Name), "kind %s", kind.Name)
+	}
+}

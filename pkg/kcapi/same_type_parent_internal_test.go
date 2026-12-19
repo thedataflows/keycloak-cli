@@ -1,6 +1,7 @@
 package kcapi
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,8 +23,9 @@ func TestSameTypeParentNestingsAreRecorded(t *testing.T) {
 	require.NoError(t, err)
 	contracts, err := spec.ResourceContracts()
 	require.NoError(t, err)
-	placeholderMap, err := spec.PlaceholderToResourceType()
+	shared, err := spec.PlaceholderToResourceType()
 	require.NoError(t, err)
+	placeholderMap := maps.Clone(shared) // the map of the spec is shared: do not change it
 	for k, v := range fallbackPlaceholderToResourceType {
 		if placeholderMap[k] == "" {
 			placeholderMap[k] = v

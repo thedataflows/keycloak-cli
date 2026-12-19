@@ -112,7 +112,8 @@ func TestApplyNestedRealmGroupUpdateAddressesChildAndStripsParentBinding(t *test
 		Type:       "group",
 		Realm:      "demo",
 		ParentType: "group",
-		Data:       map[string]interface{}{"id": "child-1", "name": "platform", "groupId": "parent-1"},
+		// The description is not on the server, so an update is necessary.
+		Data: map[string]interface{}{"id": "child-1", "name": "platform", "description": "Platform team", "groupId": "parent-1"},
 	}}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)

@@ -9,14 +9,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/goccy/go-yaml"
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 )
-
-const relationshipPathPrefix = "/admin/realms/"
 
 // Resource and RelationshipOperation are owned by pkg/kcapi since the
 // kcapi library absorbed the catalog; aliased here for API stability.
@@ -193,21 +192,106 @@ func NormalizeRoundTrip(resources []Resource, relationships []RelationshipOperat
 }
 
 // NormalizeForApply returns a canonical manifest suitable for re-applying to a
-// different Keycloak server. Like NormalizeRoundTrip it strips volatile fields,
-// but it preserves the id of any resource that is referenced by another
-// resource in the manifest so that inline UUID references can be remapped.
-func NormalizeForApply(resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
-	preserveIDs := collectReferencedIDs(resources)
+// different Keycloak server. Like NormalizeRoundTrip it strips volatile fields.
+// A field that holds the id of its parent or of an object that a field rule
+// of the registry names is written as the name of that object: apply changes
+// the name to the id of its server. The id of a resource stays only when a
+// value in the manifest still holds it (a name that is not unique, a
+// reference that has no rule), so that apply can map it.
+func NormalizeForApply(resources []Resource, relationships []RelationshipOperation, realmIDs ...string) ([]Resource, []RelationshipOperation) {
 	index := buildResourceIndex(resources)
-	return normalizeResourcesForRoundTrip(resources, preserveIDs), normalizeRelationshipsForRoundTrip(relationships, index)
+	normalizedRelationships := normalizeRelationshipsForRoundTrip(relationships, index)
+	if len(resources) == 0 {
+		return nil, normalizedRelationships
+	}
+	byID := resourcesByID(resources)
+	normalized := make([]Resource, 0, len(resources))
+	for _, resource := range resources {
+		clone := kcapi.CloneResource(resource, nil)
+		referencesToNames(clone, byID, index, realmIDs...)
+		normalized = append(normalized, clone)
+	}
+	preserveIDs := collectReferencedIDs(normalized)
+	for _, relationship := range normalizedRelationships {
+		for _, value := range relationship.PathParams {
+			if looksLikeUUID(value) {
+				preserveIDs[value] = struct{}{}
+			}
+		}
+	}
+	for i, resource := range resources {
+		if id := stringID(resource.Data, "id"); id != "" && normalized[i].Data != nil {
+			if _, ok := preserveIDs[id]; ok {
+				normalized[i].Data["id"] = id
+			}
+		}
+	}
+	sort.Slice(normalized, func(left, right int) bool {
+		return resourceSortKey(normalized[left]) < resourceSortKey(normalized[right])
+	})
+	return normalized, normalizedRelationships
+}
+
+func resourcesByID(resources []Resource) map[string]Resource {
+	byID := make(map[string]Resource, len(resources))
+	for _, resource := range resources {
+		if id := stringID(resource.Data, "id"); id != "" {
+			byID[id] = resource
+		}
+	}
+	return byID
+}
+
+// referencesToNames changes each top-level field of the resource that holds
+// the id of a manifest object to the name of that object, when the field is
+// a reference that apply resolves: the object is the parent of the resource
+// (its type is the parent type), or a field rule of the registry names its
+// type. The id stays when the name is not unique, or when the object is
+// nested (its name is unique only below its parent). A field with a rule
+// that holds the id of the realm (the realm object is in byID, or its id is
+// in realmIDs) is removed: the realm is the default.
+func referencesToNames(resource Resource, byID map[string]Resource, index resourceIndex, realmIDs ...string) {
+	for field, value := range resource.Data {
+		id, _ := value.(string)
+		target, known := byID[id]
+		isRealm := id != "" && slices.Contains(realmIDs, id)
+		if !known && !isRealm {
+			continue
+		}
+		ruleTarget := ""
+		for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+			if rule.Role == kcapi.FieldRuleReference && rule.ByID && rule.Type == resource.Type && rule.Field == field {
+				ruleTarget = rule.Target
+			}
+		}
+		switch {
+		case ruleTarget != "" && (isRealm || target.Type == "realm"):
+			delete(resource.Data, field)
+		case known && target.ParentType == "" && (target.Type == resource.ParentType || target.Type == ruleTarget):
+			name := index.lookup(target.Type, id)
+			if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
+				resource.Data[field] = name
+			}
+		}
+	}
 }
 
 // CompareRoundTrip compares expected manifests with actual fetched state using
 // round-trip normalization. Resource comparison is subset-based per matching
 // resource key, while relationship comparison is exact on normalized entries.
+// The two sides get the canonical form first (names in the reference fields),
+// so a canonical export and a raw export compare with a raw fetch.
 func CompareRoundTrip(expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
-	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(expectedResources, expectedRelationships)
-	normalizedActualResources, normalizedActualRelationships := NormalizeRoundTrip(actualResources, actualRelationships)
+	canonicalResources, canonicalRelationships := NormalizeForApply(expectedResources, expectedRelationships)
+	// A manifest can hold the id of a server object that it has with no id
+	// (or does not have): the actual side gives the name of that id.
+	actualByID, actualIndex := resourcesByID(actualResources), buildResourceIndex(actualResources)
+	for _, resource := range canonicalResources {
+		referencesToNames(resource, actualByID, actualIndex)
+	}
+	canonicalRelationships = normalizeRelationshipsForRoundTrip(canonicalRelationships, actualIndex)
+	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(canonicalResources, canonicalRelationships)
+	normalizedActualResources, normalizedActualRelationships := NormalizeRoundTrip(NormalizeForApply(actualResources, actualRelationships))
 
 	report := ComparisonReport{
 		Match:                   true,
@@ -218,24 +302,42 @@ func CompareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 		UnexpectedRelationships: make([]RelationshipOperation, 0),
 	}
 
-	actualByKey := make(map[string]Resource, len(normalizedActualResources))
+	// More than one object can have a key (type, parent type, name): a name is
+	// unique only below one parent, and not at all for some types. Each expected
+	// object is paired with one actual object of its key: one that has its
+	// values (the parent is one of them), or else one that is not paired.
+	actualByKey := make(map[string][]int, len(normalizedActualResources))
+	paired := make([]bool, len(normalizedActualResources))
 	expectedKeys := make(map[string]struct{}, len(normalizedExpectedResources))
-	for _, resource := range normalizedActualResources {
-		if isIgnoredActualResource(resource) {
-			continue
-		}
-		actualByKey[roundTripResourceKey(resource)] = resource
+	for i, resource := range normalizedActualResources {
+		key := roundTripResourceKey(resource)
+		actualByKey[key] = append(actualByKey[key], i)
 	}
+	var unmatched []Resource
 	for _, resource := range normalizedExpectedResources {
 		key := roundTripResourceKey(resource)
 		expectedKeys[key] = struct{}{}
-		actual, ok := actualByKey[key]
-		if !ok {
-			report.MissingResources = append(report.MissingResources, resource)
+		match := slices.IndexFunc(actualByKey[key], func(i int) bool {
+			return !paired[i] && isValueSubset(resource.Data, normalizedActualResources[i].Data)
+		})
+		if match < 0 {
+			unmatched = append(unmatched, resource)
 			continue
 		}
-		if !isValueSubset(resource.Data, actual.Data) {
-			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: actual})
+		paired[actualByKey[key][match]] = true
+	}
+	for _, resource := range unmatched {
+		key := roundTripResourceKey(resource)
+		rest := slices.IndexFunc(actualByKey[key], func(i int) bool { return !paired[i] })
+		switch {
+		case len(actualByKey[key]) == 0:
+			report.MissingResources = append(report.MissingResources, resource)
+		case rest < 0:
+			// Each actual object of the key belongs to an other expected object.
+			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: normalizedActualResources[actualByKey[key][0]]})
+		default:
+			paired[actualByKey[key][rest]] = true
+			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: normalizedActualResources[actualByKey[key][rest]]})
 		}
 	}
 	for _, resource := range normalizedActualResources {
@@ -325,7 +427,12 @@ func parseSingleResource(data []byte, unmarshal unmarshalFunc) ([]Resource, bool
 	return []Resource{resource}, true, "", nil
 }
 
-type resourceIndex map[string]map[string]string
+// resourceIndex gives the display name of a resource by type and identifier
+// (names), and the number of resources by type, realm and display name (count).
+type resourceIndex struct {
+	names map[string]map[string]string
+	count map[string]int
+}
 
 func isBuiltinResource(resource Resource) bool {
 	if builtin, ok := resource.Data["builtIn"].(bool); ok {
@@ -405,7 +512,7 @@ func normalizeRelationshipsForRoundTrip(relationships []RelationshipOperation, i
 }
 
 func buildResourceIndex(resources []Resource) resourceIndex {
-	index := make(resourceIndex)
+	index := resourceIndex{names: make(map[string]map[string]string), count: make(map[string]int)}
 	for _, resource := range resources {
 		display := strings.TrimSpace(resource.Name())
 		if display == "" {
@@ -414,11 +521,16 @@ func buildResourceIndex(resources []Resource) resourceIndex {
 		if display == "" {
 			continue
 		}
-		byType, exists := index[resource.Type]
+		byType, exists := index.names[resource.Type]
 		if !exists {
 			byType = make(map[string]string)
-			index[resource.Type] = byType
+			index.names[resource.Type] = byType
 		}
+		realm := strings.TrimSpace(resource.Realm)
+		if realm == "" {
+			realm = stringID(resource.Data, "realm")
+		}
+		index.count[strings.Join([]string{resource.Type, realm, display}, "|")]++
 		for _, identifier := range resourceLookupKeys(resource) {
 			byType[identifier] = display
 		}
@@ -482,8 +594,13 @@ func normalizeRelationshipPathParams(relationship RelationshipOperation, index r
 	if params == nil {
 		params = make(map[string]string)
 	}
+	// The realm is the first segment of a relationship path.
+	realm, _, _ := strings.Cut(normalizeRelationshipPath(relationship.Path), "/")
 	for key, resourceType := range kcapi.RelationshipParamTypes(relationship.Kind) {
-		if resolved := index.lookup(resourceType, relationship.PathParams[key]); resolved != "" {
+		resolved := index.lookup(resourceType, relationship.PathParams[key])
+		// A name is unique only below one parent (a group). When more than one
+		// object of the type has the name in the realm, the id stays.
+		if resolved != "" && index.count[strings.Join([]string{resourceType, realm, resolved}, "|")] <= 1 {
 			params[key] = resolved
 		}
 	}
@@ -579,6 +696,9 @@ func normalizeRoleRelationshipPayload(payload interface{}, index resourceIndex) 
 			role["clientRole"] = true
 			if resolved := index.lookup("client", stringValue(mapped, "containerId")); resolved != "" {
 				role["client"] = resolved
+			} else if client := stringValue(mapped, "client"); client != "" {
+				// A payload that is already canonical keeps its client name.
+				role["client"] = client
 			}
 		}
 		if len(role) == 0 {
@@ -600,7 +720,7 @@ func roundTripResourceKey(resource Resource) string {
 	if name == "" {
 		name = strings.TrimSpace(resource.DisplayName())
 	}
-	return strings.Join([]string{resource.Type, strings.TrimSpace(resource.Realm), name}, "|")
+	return strings.Join([]string{resource.Type, resource.ParentType, strings.TrimSpace(resource.Realm), name}, "|")
 }
 
 func relationshipSortKey(relationship RelationshipOperation) string {
@@ -624,10 +744,7 @@ func stringValue(m map[string]interface{}, key string) string {
 }
 
 func (i resourceIndex) lookup(resourceType, identifier string) string {
-	if i == nil {
-		return ""
-	}
-	items, ok := i[resourceType]
+	items, ok := i.names[resourceType]
 	if !ok {
 		return ""
 	}
@@ -635,6 +752,11 @@ func (i resourceIndex) lookup(resourceType, identifier string) string {
 }
 
 func isValueSubset(expected interface{}, actual interface{}) bool {
+	// An export writes an empty object as null: a null, an empty object and an
+	// empty list are the same value.
+	if isBlank(expected) {
+		return isBlank(actual)
+	}
 	switch expectedTyped := expected.(type) {
 	case map[string]interface{}:
 		actualTyped, ok := actual.(map[string]interface{})
@@ -653,6 +775,21 @@ func isValueSubset(expected interface{}, actual interface{}) bool {
 		if !ok || len(actualTyped) < len(expectedTyped) {
 			return false
 		}
+		// The server does not keep the order of a list of strings.
+		if expectedStrings, ok := sortedStrings(expectedTyped); ok {
+			actualStrings, ok := sortedStrings(actualTyped)
+			if !ok {
+				return false
+			}
+			for _, item := range expectedStrings {
+				at, found := slices.BinarySearch(actualStrings, item)
+				if !found {
+					return false
+				}
+				actualStrings = slices.Delete(actualStrings, at, at+1)
+			}
+			return true
+		}
 		for idx := range expectedTyped {
 			if !isValueSubset(expectedTyped[idx], actualTyped[idx]) {
 				return false
@@ -660,8 +797,36 @@ func isValueSubset(expected interface{}, actual interface{}) bool {
 		}
 		return true
 	default:
-		return fmt.Sprintf("%v", expected) == fmt.Sprintf("%v", actual)
+		return sameScalar(expected, actual)
 	}
+}
+
+// sortedStrings returns the items of a list of strings in sorted order. The
+// second value is false when an item is not a string.
+func sortedStrings(list []interface{}) ([]string, bool) {
+	sorted := make([]string, 0, len(list))
+	for _, item := range list {
+		text, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		sorted = append(sorted, text)
+	}
+	slices.Sort(sorted)
+	return sorted, true
+}
+
+// isBlank reports whether value is null, an empty object or an empty list.
+func isBlank(value interface{}) bool {
+	switch typed := value.(type) {
+	case nil:
+		return true
+	case map[string]interface{}:
+		return len(typed) == 0
+	case []interface{}:
+		return len(typed) == 0
+	}
+	return false
 }
 
 func countRelationships(relationships []RelationshipOperation) map[string]int {
@@ -673,10 +838,7 @@ func countRelationships(relationships []RelationshipOperation) map[string]int {
 }
 
 func normalizeRelationshipPath(path string) string {
-	trimmed := strings.TrimSpace(path)
-	trimmed = strings.TrimPrefix(trimmed, relationshipPathPrefix)
-	trimmed = strings.TrimPrefix(trimmed, "/")
-	return trimmed
+	return kcapi.NormalizeRelationshipPath(path)
 }
 
 func collectManifestFiles(paths []string) ([]string, error) {

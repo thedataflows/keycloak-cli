@@ -72,6 +72,9 @@ func TestApplyFailureUsesTypedErrorText(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/alice":
 			http.Error(w, "not found", http.StatusNotFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+			// A user without id is also looked for by name in the collection.
+			writeJSON(t, w, []map[string]interface{}{})
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/users":
 			http.Error(w, "bad payload", http.StatusBadRequest)
 		default:
@@ -95,7 +98,12 @@ func TestApplyFailureUsesTypedErrorText(t *testing.T) {
 
 func TestApplyRelationshipConflictHandledAsSuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Path != "/admin/realms/demo/users/user-1/groups/group-1" {
+		// The read of the groups of the user does not show the membership.
+		if r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups" {
+			writeJSON(t, w, []map[string]interface{}{})
+			return
+		}
+		if r.Method != http.MethodPut || r.URL.Path != "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups/44444444-4444-4444-4444-444444444444" {
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
 		}
 		http.Error(w, "already exists", http.StatusConflict)
@@ -104,7 +112,7 @@ func TestApplyRelationshipConflictHandledAsSuccess(t *testing.T) {
 
 	service := newServiceForTest(t, server.URL)
 	report, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{{
-		Path: "demo/users/user-1/groups/group-1",
+		Path: "demo/users/33333333-3333-3333-3333-333333333333/groups/44444444-4444-4444-4444-444444444444",
 	}}, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)
@@ -284,7 +292,8 @@ func TestApplyUpdateWhenResourceExists(t *testing.T) {
 	report, err := service.Apply(context.Background(), []manifest.Resource{{
 		Type:  "group",
 		Realm: "demo",
-		Data:  map[string]interface{}{"id": "group-1", "name": "devs"},
+		// The description is not on the server, so an update is necessary.
+		Data: map[string]interface{}{"id": "group-1", "name": "devs", "description": "Developers"},
 	}}, nil, manifest.ApplyOptions{})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 1)
@@ -297,6 +306,9 @@ func TestApplyDeleteNotFoundIsIdempotent(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/alice":
 			http.Error(w, "not found", http.StatusNotFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+			// A delete also looks for the object by name in its collection.
+			writeJSON(t, w, []map[string]interface{}{})
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
 		}
@@ -316,16 +328,22 @@ func TestApplyDeleteNotFoundIsIdempotent(t *testing.T) {
 	assert.Zero(t, report.Failed)
 }
 func TestApplyPopulatesIDMapFromCreateResponse(t *testing.T) {
+	// The group is in the collection only after its create.
+	groups := []map[string]interface{}{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/groups/client-group-id":
 			http.Error(w, "not found", http.StatusNotFound)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/groups":
-			writeJSON(t, w, []map[string]interface{}{{"id": "server-group-id", "name": "devs"}})
+			writeJSON(t, w, groups)
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/groups":
+			groups = append(groups, map[string]interface{}{"id": "server-group-id", "name": "devs"})
 			w.Header().Set("Location", "/admin/realms/demo/groups/server-group-id")
 			w.WriteHeader(http.StatusCreated)
-		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/users/alice/groups/server-group-id":
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups":
+			// The user is in no group before the apply.
+			writeJSON(t, w, []map[string]interface{}{})
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups/server-group-id":
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
@@ -340,7 +358,7 @@ func TestApplyPopulatesIDMapFromCreateResponse(t *testing.T) {
 	}}
 	relationships := []manifest.RelationshipOperation{{
 		Kind:   "user-group-membership",
-		Path:   "demo/users/alice/groups/client-group-id",
+		Path:   "demo/users/33333333-3333-3333-3333-333333333333/groups/client-group-id",
 		Method: "PUT",
 	}}
 	report, err := service.Apply(context.Background(), resources, relationships, manifest.ApplyOptions{})
@@ -361,13 +379,16 @@ func TestApplyResolvesRoleClientUuidFromManifest(t *testing.T) {
 	targetClientUUID := "22222222-2222-2222-2222-222222222222"
 	var receivedPath string
 	var receivedBody map[string]interface{}
+	// The client is in the collection only after its create.
+	clients := []map[string]interface{}{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/"+sourceClientUUID:
 			http.Error(w, "not found", http.StatusNotFound)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients":
-			writeJSON(t, w, []map[string]interface{}{{"id": targetClientUUID, "clientId": "app"}})
+			writeJSON(t, w, clients)
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/clients":
+			clients = append(clients, map[string]interface{}{"id": targetClientUUID, "clientId": "app"})
 			w.Header().Set("Location", "/admin/realms/demo/clients/"+targetClientUUID)
 			w.WriteHeader(http.StatusCreated)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients/"+targetClientUUID+"/roles/admin":
@@ -468,7 +489,8 @@ func TestApplySingletonSkipsCreateAndGoesToUpdate(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/client-policies/policies":
-			writeJSON(t, w, map[string]interface{}{"policies": []interface{}{}})
+			// The server has a policy that the manifest does not have, so an update is necessary.
+			writeJSON(t, w, map[string]interface{}{"policies": []interface{}{map[string]interface{}{"name": "old"}}})
 		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/client-policies/policies":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -540,17 +562,20 @@ func TestApplyRemapsInlineIDsInResourceData(t *testing.T) {
 }
 
 func TestApplyInlineIDRemappingIsIdempotent(t *testing.T) {
+	// The flow is in the collection only after its create; run 2 updates it.
+	flows := []map[string]interface{}{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/authentication/flows/"):
 			http.Error(w, "not found", http.StatusNotFound)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/authentication/flows":
-			writeJSON(t, w, []map[string]interface{}{
-				{"id": "f4509057-d632-42d8-9ce8-4a2f832a8620", "alias": "browser", "providerId": "basic-flow"},
-			})
+			writeJSON(t, w, flows)
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/authentication/flows":
+			flows = append(flows, map[string]interface{}{"id": "f4509057-d632-42d8-9ce8-4a2f832a8620", "alias": "browser", "providerId": "basic-flow"})
 			w.Header().Set("Location", "/admin/realms/demo/authentication/flows/f4509057-d632-42d8-9ce8-4a2f832a8620")
 			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/authentication/flows/f4509057-d632-42d8-9ce8-4a2f832a8620":
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/clients/"):
 			http.Error(w, "not found", http.StatusNotFound)
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/clients":

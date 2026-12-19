@@ -171,6 +171,9 @@ func writeApplyResultsTable(writer io.Writer, results []manifest.ApplyResult) er
 		if result.Error != "" {
 			rows = append(rows, []string{"", "", "", "ERROR: " + result.Error, ""})
 		}
+		if result.Warning != "" {
+			rows = append(rows, []string{"", "", "", "WARNING: " + result.Warning, ""})
+		}
 	}
 	return writeTabTable(writer, "RESOURCE\tREALM\tNAME\tACTION\tSTATUS", rows)
 }

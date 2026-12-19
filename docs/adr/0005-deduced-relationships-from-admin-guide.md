@@ -3,7 +3,7 @@ type: ADR
 title: Relationships deduced from the administration guide
 description: The library deduces the object relationships that the spec does not model, from the administration guide.
 tags: [adr, relationships, registry, keycloak-admin-guide]
-timestamp: 2026-12-18T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # ADR 0005: Relationships deduced from the administration guide
@@ -74,4 +74,4 @@ A second test disables and changes entries through the override files
 and makes sure that the library obeys. A search of the code must find
 no table of Keycloak knowledge outside the registry.
 
-Current conformance: see the [conformance report of 2026-12-18](conformance-2026-12-18.md)
+Current conformance: see the [conformance report of 2026-12-19](conformance-2026-12-19.md)

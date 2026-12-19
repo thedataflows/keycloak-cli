@@ -11,7 +11,13 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 )
+
+// relationshipPathPrefix is the admin prefix that a registry label or a
+// manifest path can have. It is used only to compare and to shorten such
+// paths; a request takes its prefix from the spec (Spec.RealmCollectionPath).
+const relationshipPathPrefix = "/admin/realms/"
 
 // RelationshipKind describes a family of Keycloak relationships discovered from
 // the OpenAPI spec or supplied through an override file.
@@ -65,11 +71,13 @@ func (k RelationshipKind) ParamTypesFor(param string) string {
 }
 
 // Registry holds known relationship kinds indexed by name, read path, and write
-// template.
+// template, and the field rules (see FieldRule).
 type Registry struct {
 	kinds           map[string]RelationshipKind
 	byPath          map[string]RelationshipKind
 	byWriteTemplate map[string]RelationshipKind
+	fieldRules      []FieldRule
+	queryParams     map[string]string
 }
 
 // NewRegistry creates an empty relationship registry.
@@ -157,13 +165,17 @@ func (r *Registry) ParamTypes(kindName string) map[string]string {
 	return kind.ParamTypes
 }
 
-var defaultRelationshipRegistry = func() *Registry {
+var defaultRelationshipRegistry = newDefaultRegistry()
+
+func newDefaultRegistry() *Registry {
 	r := NewRegistry()
 	for _, kind := range defaultRelationshipKinds() {
 		r.Register(kind)
 	}
+	r.fieldRules = defaultFieldRules()
+	r.queryParams = defaultQueryParams()
 	return r
-}()
+}
 
 // DefaultRegistry returns the built-in relationship registry bundled with the
 // CLI. It is safe for read-only use; callers that need overrides should build a
@@ -172,84 +184,72 @@ func DefaultRegistry() *Registry {
 	return defaultRelationshipRegistry
 }
 
-// InstallDefaultRegistry loads relationship overrides from the directory
-// containing the spec and wires the default registry into the manifest package.
-// It is safe to call when no override file exists.
-func InstallDefaultRegistry(specPath string) error {
+// InstallDefaultRegistry builds the registry from the default rules, merges
+// the relationship overrides of the directory that contains the spec, and
+// makes the result the registry that DefaultRegistry returns. Each call
+// starts from the default rules. spec is the loaded spec of specPath. It is
+// safe to call when no override file exists.
+func InstallDefaultRegistry(specPath string, spec *Spec) error {
 	specDir := filepath.Dir(specPath)
 	overridePath := filepath.Join(specDir, "relationship-overrides.yaml")
 
-	overrides, err := LoadRelationshipOverrides(overridePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			InstallManifestRegistry()
-			return nil
-		}
+	file, err := loadRelationshipOverridesFile(overridePath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	registry := newDefaultRegistry()
+	if err := ApplyRelationshipOverrides(registry, file.Overrides); err != nil {
+		return err
+	}
+	if err := ApplyFieldRuleOverrides(registry, file.FieldRules); err != nil {
+		return err
+	}
+	if err := ApplyQueryParamOverrides(registry, file.QueryParams); err != nil {
 		return err
 	}
 
-	if err := ApplyRelationshipOverrides(defaultRelationshipRegistry, overrides); err != nil {
-		return err
-	}
-	InstallManifestRegistry()
+	defaultRelationshipRegistry = registry
+	RelationshipParamTypes = registry.specParamTypes(spec)
 	return nil
 }
 
-// InstallManifestRegistry wires the default registry into the package-level
-// hook below so relationship normalization can resolve parameter types from
-// the registry instead of a hardcoded switch.
-func InstallManifestRegistry() {
-	RelationshipParamTypes = defaultRelationshipRegistry.paramTypesFunc()
+// specParamTypes returns the parameter types of each kind under the parameter
+// names of the spec. A kind names its parameters with the labels of its own
+// templates; the spec name is the one at the same position of the spec path.
+// A kind whose write template is not in the spec keeps its labels.
+func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
+	specTemplates := make(map[string]string)
+	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
+		specTemplates[method+" "+writeTemplateKey(path)] = normalizeRelationshipPath(path)
+	})
+	byKind := make(map[string]map[string]string, len(r.kinds))
+	for name, kind := range r.kinds {
+		byKind[name] = kind.ParamTypes
+		specTemplate, ok := specTemplates[kind.WriteMethod+" "+writeTemplateKey(kind.WriteTemplate)]
+		if !ok {
+			continue
+		}
+		labels := extractPathParams(normalizeRelationshipPath(kind.WriteTemplate))
+		names := extractPathParams(specTemplate)
+		renamed := make(map[string]string, len(kind.ParamTypes))
+		for i, label := range labels {
+			if resourceType, typed := kind.ParamTypes[label]; typed && i < len(names) {
+				renamed[names[i]] = resourceType
+			}
+		}
+		byKind[name] = renamed
+	}
+	return func(kindName string) map[string]string {
+		return byKind[kindName]
+	}
 }
 
 // RelationshipParamTypes resolves the resource types for path parameters of a
-// relationship kind. The default implementation is used when the catalog package
-// has not yet installed a registry. Assigning a replacement function allows
-// catalog-driven overrides without creating an import cycle.
-// Moved verbatim from pkg/manifest/manifest.go; manifest reads this var directly.
-var RelationshipParamTypes = defaultRelationshipParamTypes
-
-func defaultRelationshipParamTypes(kind string) map[string]string {
-	switch kind {
-	case "user-group-membership":
-		return map[string]string{"user-id": "user", "groupId": "group"}
-	case "user-realm-role-mapping":
-		return map[string]string{"user-id": "user"}
-	case "group-realm-role-mapping":
-		return map[string]string{"group-id": "group"}
-	case "user-client-role-mapping":
-		return map[string]string{"user-id": "user", "client-id": "client"}
-	case "group-client-role-mapping":
-		return map[string]string{"group-id": "group", "client-id": "client"}
-	case "role-composite-mapping":
-		return map[string]string{"role-id": "role"}
-	case "default-group-membership":
-		return map[string]string{"groupId": "group"}
-	case "realm-default-client-scope", "realm-optional-client-scope":
-		return map[string]string{"clientScopeId": "clientscope"}
-	case "client-default-scope", "client-optional-scope":
-		return map[string]string{"client-uuid": "client", "clientScopeId": "clientscope"}
-	case "client-scope-realm-role-mapping":
-		return map[string]string{"client-scope-id": "clientscope"}
-	case "client-scope-client-role-mapping":
-		return map[string]string{"client-scope-id": "clientscope", "client": "client"}
-	case "user-federated-identity":
-		return map[string]string{"user-id": "user", "provider": "identityprovider"}
-	case "organization-member", "organization-identity-provider":
-		return map[string]string{"org-id": "organization"}
-	case "organization-group-member":
-		return map[string]string{"org-id": "organization", "group-id": "group", "userId": "user"}
-	case "organization-group-child":
-		return map[string]string{"org-id": "organization", "group-id": "group"}
-	default:
-		return nil
-	}
-}
-
-func (r *Registry) paramTypesFunc() func(string) map[string]string {
-	return func(kindName string) map[string]string {
-		return r.ParamTypes(kindName)
-	}
+// relationship kind. Before an install it gives the parameter types of the
+// registry kinds, under the labels of the kinds; InstallDefaultRegistry
+// replaces it with the types under the parameter names of the spec.
+var RelationshipParamTypes = func(kind string) map[string]string {
+	return DefaultRegistry().ParamTypes(kind)
 }
 
 // displayOverrides carries the registry's curated relationship names onto the
@@ -299,21 +299,28 @@ type RelationshipOverride struct {
 
 // RelationshipOverridesFile is the top-level shape of an override file.
 type RelationshipOverridesFile struct {
-	Overrides []RelationshipOverride `yaml:"overrides"`
+	Overrides  []RelationshipOverride `yaml:"overrides"`
+	FieldRules []FieldRule            `yaml:"fieldRules,omitempty"`
+	// QueryParams gives the name of a query parameter by its role.
+	QueryParams map[string]string `yaml:"queryParams,omitempty"`
 }
 
 // LoadRelationshipOverrides reads relationship overrides from a YAML file.
 func LoadRelationshipOverrides(path string) ([]RelationshipOverride, error) {
+	file, err := loadRelationshipOverridesFile(path)
+	return file.Overrides, err
+}
+
+func loadRelationshipOverridesFile(path string) (RelationshipOverridesFile, error) {
+	var file RelationshipOverridesFile
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read relationship overrides: %w", err)
+		return file, fmt.Errorf("read relationship overrides: %w", err)
 	}
-
-	var file RelationshipOverridesFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("parse relationship overrides: %w", err)
+		return RelationshipOverridesFile{}, fmt.Errorf("parse relationship overrides: %w", err)
 	}
-	return file.Overrides, nil
+	return file, nil
 }
 
 // ApplyRelationshipOverrides merges override entries into the registry. Entries
@@ -429,6 +436,10 @@ func defaultRelationshipKinds() []RelationshipKind {
 		// field, so the fetched child item is handed back whole (a child group is an
 		// entity, not a bare edge) — ISSUE 0006/0008.
 		{"/organizations/{org-id}/groups/{group-id}/children", "organization-group-child", "group", "group", "{realm}/organizations/{org-id}/groups/{group-id}/children", "POST", "", "", false, "", ""},
+		// Organization group role mappings (group<->role), same shape as the realm
+		// group role mappings. {org-id} is a path scope.
+		{"/organizations/{org-id}/groups/{group-id}/role-mappings/realm", "organization-group-realm-role-mapping", "group", "role", "{realm}/organizations/{org-id}/groups/{group-id}/role-mappings/realm", "POST", "", "", true, "", ""},
+		{"/organizations/{org-id}/groups/{group-id}/role-mappings/clients/{client-id}", "organization-group-client-role-mapping", "group", "role", "{realm}/organizations/{org-id}/groups/{group-id}/role-mappings/clients/{client-id}", "POST", "", "", true, "", ""},
 		{"/organizations/{org-id}/identity-providers", "organization-identity-provider", "organization", "identityprovider", "{realm}/organizations/{org-id}/identity-providers", "POST", "", "alias", false, "{realm}/organizations/{org-id}/identity-providers/{alias}", "alias"},
 		{"/default-groups", "default-group-membership", "realm", "group", "{realm}/default-groups/{groupId}", "PUT", "id", "", false, "", ""},
 		{"/default-default-client-scopes", "realm-default-client-scope", "realm", "clientscope", "{realm}/default-default-client-scopes/{clientScopeId}", "PUT", "id", "", false, "", ""},

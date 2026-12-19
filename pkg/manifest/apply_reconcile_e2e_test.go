@@ -149,16 +149,15 @@ func TestApplyReconcileReportsRelationshipFetchFailures(t *testing.T) {
 	}
 }
 
-// Keycloak answers 400 for an organization and a group that do not belong
-// together, so a 400 on a relationship GET with more than one parent means
-// "none", like a 404. With one parent a 400 is a real failure.
+// The groups of an organization come from the organization, so a 400 on a
+// relationship GET is a real failure, with one parent and with two.
 func TestApplyReconcileBadRequestOnRelationshipGet(t *testing.T) {
 	tests := []struct {
 		name       string
 		failingGET string
 		wantErr    bool
 	}{
-		{name: "two parents is dropped", failingGET: "/admin/realms/demo/organizations/org-1/groups/g1/members"},
+		{name: "two parents is reported", failingGET: "/admin/realms/demo/organizations/org-1/groups/g1/members", wantErr: true},
 		{name: "one parent is reported", failingGET: "/admin/realms/demo/users/alice/role-mappings/realm", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -170,7 +169,7 @@ func TestApplyReconcileBadRequestOnRelationshipGet(t *testing.T) {
 					writeJSON(t, w, []map[string]interface{}{{"id": "alice", "username": "alice"}})
 				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/organizations":
 					writeJSON(t, w, []map[string]interface{}{{"id": "org-1", "name": "org-1", "alias": "org-1"}})
-				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/groups":
+				case r.Method == http.MethodGet && (r.URL.Path == "/admin/realms/demo/groups" || r.URL.Path == "/admin/realms/demo/organizations/org-1/groups"):
 					writeJSON(t, w, []map[string]interface{}{{"id": "g1", "name": "g1"}})
 				case r.Method == http.MethodGet && r.URL.Path == tt.failingGET:
 					sawFailingGET = true

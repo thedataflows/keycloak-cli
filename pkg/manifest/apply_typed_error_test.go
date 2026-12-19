@@ -35,6 +35,9 @@ func TestApplyReturnsTypedError(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/alice":
 					http.Error(w, "not found", http.StatusNotFound)
+				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+					// A user without id is also looked for by name in the collection.
+					writeJSON(t, w, []map[string]interface{}{})
 				case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/users":
 					http.Error(w, "bad payload", tc.status)
 				default:
@@ -80,7 +83,8 @@ func TestApplyReturnsTypedConflictErrorOnUpdate(t *testing.T) {
 	_, err := service.Apply(context.Background(), []manifest.Resource{{
 		Type:  "user",
 		Realm: "demo",
-		Data:  map[string]interface{}{"username": "alice"},
+		// The first name is not on the server, so the update is sent.
+		Data: map[string]interface{}{"username": "alice", "firstName": "Alice"},
 	}}, nil, manifest.ApplyOptions{})
 	require.Error(t, err)
 
@@ -99,6 +103,9 @@ func TestApplyErrorStringFormatPreserved(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/alice":
 			http.Error(w, "not found", http.StatusNotFound)
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
+			// A user without id is also looked for by name in the collection.
+			writeJSON(t, w, []map[string]interface{}{})
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/realms/demo/users":
 			http.Error(w, "bad payload", http.StatusBadRequest)
 		default:

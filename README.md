@@ -83,8 +83,12 @@ keycloak-cli fetch client --realm demo myapp
 # Output each resource to a separate file in a directory (requires structured format)
 keycloak-cli fetch user --realm demo -f yaml -o ./out/
 
-# Fetch nested child resources (e.g. authentication executions)
+# Fetch a nested resource type through one parent, by name or id
 keycloak-cli fetch authenticationexecution --realm demo --parent "browser"
+keycloak-cli fetch protocolmapper --realm demo --parent my-app
+
+# Fetch a nested resource type through all its parents
+keycloak-cli fetch protocolmapper --realm demo
 
 # Fetch up to N levels of child resources
 keycloak-cli fetch client --realm demo --depth 2
@@ -99,7 +103,7 @@ Flags:
 | `--search`         | `-s`  |                                | Search filter for collection endpoints                            |
 | `--max`            |       | `0`                            | Maximum results to return (`0` returns all items)                 |
 | `--depth`          |       | `1`                            | Fetch child resources up to N levels deep                         |
-| `--parent`         | `-p`  |                                | Parent resource identifier for nested resources                   |
+| `--parent`         | `-p`  |                                | Parent of a nested resource type, by name or id. Default: all parents |
 | `--relationships`  |       | `false`                        | Fetch supported relationship state                                |
 | `--full-representation` |  | `false`                        | Request the complete representation on collection fetches (`briefRepresentation=false`), so attributes are returned for users, groups and organizations |
 | `--canonicalize`   |       | `false`                        | Strip server-managed fields for re-apply                          |
@@ -110,6 +114,14 @@ Flags:
 | `--long`           | `-l`  | `false`                        | Show detailed information                                         |
 
 A collection fetch without `--max` returns all items. When the spec declares `first` and `max` for the operation, the CLI gets 100 items for each request.
+
+A nested resource type has parent placeholders in its collection path (for example `protocolmapper` below `client`). `--parent` works for each nested type:
+
+- Without `--parent`, `fetch` reads the type through each of its parents.
+- With `--parent`, `fetch` reads the type only through the parents that have this name or id. For `protocolmapper`, the name is the `clientId`.
+- When the path has more than one parent, give the values separated by commas.
+- If no parent matches the value, the fetch reports a failure.
+- A type that the spec cannot list is reported as a failure.
 
 `fetch` writes the output first. Then it exits non-zero if a failure occurred that is not "not found". Relationship fetch errors are included in the fetch failures.
 
@@ -127,7 +139,7 @@ keycloak-cli upload generated/ --dry-run
 # Continue on error
 keycloak-cli upload generated/ --continue-on-error
 
-# Force delete behavior
+# Delete run: delete the objects of the manifest
 keycloak-cli upload generated/ --delete
 
 # Remove relationships that the manifest does not list
@@ -140,7 +152,7 @@ Flags:
 | --------------------- | ----- | ------- | ------------------------------------------------------ |
 | `--dry-run`           |       | `false` | Validate without sending changes                       |
 | `--continue-on-error` |       | `false` | Keep applying after individual failures                |
-| `--delete`            |       | `false` | Force delete behavior for uploaded resources           |
+| `--delete`            |       | `false` | Delete run: delete the objects of the manifest         |
 | `--reconcile`         |       | `false` | Remove relationships that the manifest does not list   |
 | `--format`            | `-f`  | `table` | `table`, `json`, `yaml`                                |
 | `--output`            | `-o`  |         | Write results to a file                                |
@@ -157,6 +169,37 @@ Apply order and results:
 - If a lookup for an existing resource fails with an error that is not a 404, the result for that resource is a failure.
 - `upload` exits non-zero when a resource failed. This is also true with `--continue-on-error`. It writes the results first.
 - If the `--output` file exists and `--force` is not set, `upload` fails before it sends a request.
+
+Each result has an action:
+
+| Action          | Meaning |
+| --------------- | ------- |
+| `created`       | The object was not on the server. `upload` created it. |
+| `updated`       | The object was on the server with different values. `upload` sent an update. |
+| `unchanged`     | The server has all values of the manifest. `upload` sent no write request. |
+| `applied`       | `upload` added the relationship. |
+| `warning`       | A note, not an object. `upload` continued, but it could not resolve a reference or it did not send a field. The text is in the `warning` field. |
+| `skipped`       | `upload` sent no request for the object. Examples: a read-only type, a built-in object in a delete run. |
+| `failed`        | The request or the lookup failed. The text is in the `error` field. |
+| `deleted`       | `upload` deleted the object or the relationship. |
+| `not-found`     | The object to delete is not on the server. |
+| `not-supported` | The spec has no DELETE operation for the type. |
+| `dry-run`       | `--dry-run` is set. `upload` sent no write request. |
+
+`upload` compares each object with the server before it writes:
+
+- An object that the manifest does not list stays on the server. Only `--delete` or `delete: true` deletes an object.
+- A field that the manifest does not have keeps its server value.
+- A list is compared in its order. The fields that Keycloak keeps as a set (for example `redirectUris` of a client) are compared in any order. The `unordered` field rules give these fields (see [Override files](#override-files)).
+- A manifest that holds write-only values (`credentials`, `config.clientSecret`) gives `updated` on each apply. The server does not return these values, so `upload` cannot compare them. This is a rule, not a defect.
+
+Delete run (`--delete`):
+
+- `upload` deletes children before their parents, and the realm last.
+- If the manifest contains the realm, `upload` deletes only the realm. The other objects of that realm get the action `skipped`, because the delete of the realm removes them.
+- If the manifest does not contain the realm, `upload` deletes each object of the manifest.
+- `upload` does not delete a built-in object (an object that Keycloak makes with each realm). The result is `skipped` with a warning.
+- A delete run adds no relationship. It deletes the relationships of the manifest whose objects stay.
 
 ### `generate`
 
@@ -199,6 +242,8 @@ Output: `realm.<format>` and, when needed, `relationships.<format>` in the outpu
 
 Compare local manifests with fetched Keycloak state. Exits with an error if states differ.
 
+The command calls the library function `manifest.Service.Compare`. The function reads from the realm the types of the manifest, its nested types to the depth of the manifest, and the relationships when the manifest has relationships. It compares only what the manifest has.
+
 ```bash
 # Compare a directory against a realm
 keycloak-cli compare generated/ --realm demo
@@ -237,6 +282,13 @@ keycloak-cli invoke --resource users --verb GET --realm demo --param max=5 --par
 # Create a user with a JSON body (inline or @file)
 keycloak-cli invoke --resource users --verb POST --realm demo --body @new-user.json
 
+# Address an operation by its exact spec path template. This reaches every operation of the spec.
+keycloak-cli invoke --path '/admin/realms/{realm}/groups/count' --verb GET --realm demo
+
+# Select the request content type when the operation declares more than one.
+# For a text content type, --body is a JSON string with the text.
+keycloak-cli invoke --path '/admin/realms/{realm}/workflows' --verb POST --realm demo --content-type application/yaml --body @workflow-as-json-string.json
+
 # Specs that do define operationIds can address operations directly
 keycloak-cli invoke getUser --realm demo --param user-id=<uuid>
 ```
@@ -246,12 +298,22 @@ Flags:
 | Flag         | Short | Default | Description                                                                                  |
 | ------------ | ----- | ------- | -------------------------------------------------------------------------------------------- |
 | (op-id)      | (arg) |         | OpenAPI operationId to invoke (optional; only usable with specs that define operationIds)    |
+| `--path`     |       |         | Exact spec path template (e.g. `/admin/realms/{realm}/groups/count`), combined with `--verb`. `--list` shows the templates |
 | `--resource` |       |         | Resource path segment to resolve (e.g. `users`), combined with `--verb`                      |
-| `--verb`     |       | `GET`   | HTTP verb when resolving via `--resource`: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`           |
+| `--verb`     |       | `GET`   | HTTP verb when resolving via `--path` or `--resource`: `GET`, `POST`, `PUT`, `DELETE`, `PATCH` |
 | `--realm`    | `-r`  |         | Fills the `{realm}` path placeholder when the operation's template has one                   |
-| `--param`    |       |         | Path or query parameter as `k=v` (repeatable); keys matching path placeholders are substituted |
-| `--body`     |       |         | Request body: inline JSON or `@file`                                                        |
+| `--param`    |       |         | Path or query parameter as `k=v` (repeatable). Keys that match path placeholders are substituted. The other keys must be query parameters that the operation declares. For an array parameter, give comma-separated values |
+| `--body`     |       |         | Request body: inline JSON or `@file`. A JSON string for a `text/plain` operation, a JSON object for a form operation |
+| `--content-type` |   |         | Request content type, for an operation that declares more than one. It must be one that the operation declares |
 | `--list`     |       |         | List the spec's operations whose id, path or summary contain this substring, print JSON and exit |
+
+Rules:
+
+- Use only one of: an operationId, `--path` with `--verb`, or `--resource` with `--verb`.
+- `--resource` selects the most specific path that the given parameters can fill. Some operations have the same last segment and verb as a different path. Use `--path` for these operations.
+- Environment variables do not set `--path` and `--content-type`. Set them on the command line.
+- A JSON response is printed as JSON. A response that is not JSON (text, YAML, a download) is printed as received. An empty response prints `null`.
+- If a JSON response does not agree with the response schema of the spec, `invoke` prints the body first and then exits with a validation error.
 
 ### `graph`
 
@@ -457,10 +519,75 @@ Relationship families are inferred from the admin API contract by scanning relat
 | `client-optional-scope`            | Client optional scope mappings       |
 | `organization-member`              | Organization member assignments      |
 | `organization-identity-provider`   | Organization identity provider links |
+| `organization-group-member`        | Organization group members           |
+| `organization-group-child`         | Organization group child groups      |
+| `organization-group-realm-role-mapping`  | Organization group realm role mappings  |
+| `organization-group-client-role-mapping` | Organization group client role mappings |
 
-New relationship patterns that appear in a different Keycloak spec can be picked up automatically or customized with a `relationship-overrides.yaml` file next to the spec. An entry `{name: X, disabled: true}` in that file fully disables the kind `X`.
+New relationship patterns that appear in a different Keycloak spec can be picked up automatically or customized with a `relationship-overrides.yaml` file next to the spec (see [Override files](#override-files)). An entry `{name: X, disabled: true}` in that file fully disables the kind `X`.
 
 The CLI matches a relationship kind against the spec paths on the literal path segments. A spec that gives the path parameters different names still works.
+
+## Override files
+
+The CLI reads two optional YAML files from the directory that contains the spec. They change the table of Keycloak knowledge that the spec does not model. Each start of the CLI begins from the built-in values and then applies the files.
+
+### `relationship-overrides.yaml`
+
+| Key           | Content |
+| ------------- | ------- |
+| `overrides`   | List of relationship kinds to add, change or disable. Fields: `name`, `resourceA`, `resourceB`, `direction`, `readPath`, `writeTemplate`, `writeMethod`, `deleteTemplate`, `deleteMethod`, `itemParamName`, `payloadField`, `bulkPayload`, `paramTypes`, `disabled`. `name` is necessary. `readPath` and `writeTemplate` are necessary unless `disabled` is `true`. |
+| `fieldRules`  | List of field rules to add, change or disable. Fields: `role`, `type`, `field`, `target`, `byId`, `when`, `nameField`, `path`, `disabled`. |
+| `queryParams` | Map from a role to the name of the query parameter that has this role. An empty name disables the rule. |
+
+A field rule is in use only when the spec agrees with it: the schema of `type` has `field` and `when`, and the spec has the type `target` and the path `path`.
+
+Roles of a field rule:
+
+| Role             | Meaning |
+| ---------------- | ------- |
+| `reference`      | `field` of `type` holds the name of an object of type `target`, or its id when `byId` is `true`. |
+| `deferred`       | `field` of `type` names an object of type `target` that does not exist when the `type` object is created. The field is sent later. |
+| `owned-parent`   | An object of `type` that has `when` set to `true` owns one object of type `target`. The collection of `target` does not list it. A GET on `path` reads it. |
+| `owner`          | An object of `type` that has `when` set to `true` is owned by an object of type `target`. `field` holds the id of the owner. A manifest writes the name of the owner in `nameField`. |
+| `parent-address` | `path` and the paths below it address the parent of type `type` by its `field`. |
+| `id-alias`       | `type` writes its id in `field`. |
+| `unordered`      | `field` of `type` is a set. Keycloak does not keep the order of its items, so the order is not a difference in an apply. |
+
+Roles of `queryParams`, with the default names: `page-offset` (`first`), `page-size` (`max`), `search` (`search`), `exact-match` (`exact`), `full-representation` (`briefRepresentation`). An operation gets a parameter only when the spec declares it for that operation.
+
+```yaml
+overrides:
+  - name: user-federated-identity
+    disabled: true
+fieldRules:
+  - role: unordered
+    type: client
+    field: redirectUris
+queryParams:
+  page-size: max
+```
+
+### `field-overrides.yaml`
+
+| Key         | Content |
+| ----------- | ------- |
+| `overrides` | List of entries, one for each resource type. Fields: `type` (necessary), `addVolatile`, `removeVolatile`, `addWriteOnly`, `removeWriteOnly`, `identifiers`, `display`. |
+| `sortKeys`  | List of field names. It replaces the fields that give the order of a list of objects in a comparison. |
+
+- `addVolatile` and `removeVolatile` change the server-managed fields that the CLI strips.
+- `addWriteOnly` and `removeWriteOnly` change the write-only fields (fields that the server accepts but does not return).
+- `identifiers` replaces the identifier fields of the type.
+- `display` replaces the field that gives the display name of the type.
+
+```yaml
+overrides:
+  - type: client
+    identifiers: [id, clientId]
+    display: clientId
+    removeVolatile: [access]
+sortKeys: [name, username, clientId, alias]
+```
 
 ## Manifest format
 
@@ -638,6 +765,30 @@ Run tests:
 ```bash
 go test ./...
 ```
+
+Run the live conformance tests. They run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped.
+
+```bash
+KEYCLOAK_LIVE_BASE_URL=http://localhost:8080 \
+KEYCLOAK_LIVE_USERNAME=admin \
+KEYCLOAK_LIVE_PASSWORD=admin \
+KEYCLOAK_LIVE_REALMS=master,demo \
+go test -count=1 -run TestLive_ -v -timeout 60m ./pkg/manifest/
+```
+
+| Variable                 | Default | Description |
+| ------------------------ | ------- | ----------- |
+| `KEYCLOAK_LIVE_BASE_URL` |         | URL of the live Keycloak server. It starts the live tests |
+| `KEYCLOAK_LIVE_USERNAME` | `admin` | Admin username |
+| `KEYCLOAK_LIVE_PASSWORD` | `admin` | Admin password |
+| `KEYCLOAK_LIVE_REALMS`   | all realms of the server | Comma-separated realms that the read-only tests use |
+
+Safety rules of the live tests:
+
+- They write only in throwaway realms with the name `kcapi-conformance-<unix timestamp>`. The HTTP transport of the tests refuses each write request outside such a realm.
+- They delete each throwaway realm when the test ends. A new run also deletes the throwaway realms that a stopped run left.
+- All live tests together send a maximum of 8 requests per second.
+- The existing realms are read-only. A large realm needs many requests: select the realms with `KEYCLOAK_LIVE_REALMS`.
 
 Run vet:
 

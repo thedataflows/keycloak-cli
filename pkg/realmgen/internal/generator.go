@@ -6,7 +6,7 @@ package internal
 import (
 	"crypto/rand"
 	"fmt"
-	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -312,24 +312,16 @@ func generateNamedResources(realm, resourceType string, count int, build func(in
 }
 
 func generateUserGroupRelationships(realm string, users, groups []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, users, groups,
-		"/admin/realms/{realm}/users/{user-id}/groups/{groupId}", http.MethodPut,
-		"user-id", "groupId",
+	return generatePairRelationships(realm, "user-group-membership", users, groups,
 		func(_, _ manifest.Resource) interface{} { return nil })
 }
 
 func generateUserRoleRelationships(realm string, users, roles []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, users, roles,
-		"/admin/realms/{realm}/users/{user-id}/role-mappings/realm", http.MethodPost,
-		"user-id", "",
-		rolePayload)
+	return generatePairRelationships(realm, "user-realm-role-mapping", users, roles, rolePayload)
 }
 
 func generateGroupRoleRelationships(realm string, groups, roles []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, groups, roles,
-		"/admin/realms/{realm}/groups/{group-id}/role-mappings/realm", http.MethodPost,
-		"group-id", "",
-		rolePayload)
+	return generatePairRelationships(realm, "group-realm-role-mapping", groups, roles, rolePayload)
 }
 
 func generateOrganizationRelationships(realm string, users []manifest.Resource, resources []manifest.Resource) []manifest.RelationshipOperation {
@@ -339,63 +331,42 @@ func generateOrganizationRelationships(realm string, users []manifest.Resource, 
 			organizations = append(organizations, resource)
 		}
 	}
-	if len(users) == 0 || len(organizations) == 0 {
-		return nil
-	}
-
-	relationships := make([]manifest.RelationshipOperation, 0, len(organizations))
-	for i, organization := range organizations {
-		user := users[i%len(users)]
-		orgID, _ := organization.Data["id"].(string)
-		userID, _ := user.Data["id"].(string)
-		if orgID == "" || userID == "" {
-			continue
-		}
-		relationship, err := manifest.NewRelationshipOperation(
-			"/admin/realms/{realm}/organizations/{org-id}/members",
-			http.MethodPost,
-			map[string]string{"realm": realm, "org-id": orgID},
-			userID,
-		)
-		if err == nil {
-			relationships = append(relationships, relationship)
-		}
-	}
-	return relationships
+	return generatePairRelationships(realm, "organization-member", organizations, users,
+		func(_, user manifest.Resource) interface{} { return user.Data["id"] })
 }
 
+var templatePlaceholder = regexp.MustCompile(`\{([^/{}]*)\}`)
+
+// generatePairRelationships makes one relationship of the registry kind for
+// each source. The write template and the method come from the registry: the
+// placeholders of the template get the realm, the id of the source, and the
+// id of the target, in this order. A kind that the registry does not have
+// (disabled by an override) gives no relationship.
 func generatePairRelationships(
-	realm string,
+	realm, kindName string,
 	sources, targets []manifest.Resource,
-	pathTemplate, method string,
-	sourceParam, targetParam string,
 	payload func(source, target manifest.Resource) interface{},
 ) []manifest.RelationshipOperation {
-	if len(sources) == 0 || len(targets) == 0 {
+	kind, ok := kcapi.DefaultRegistry().ByName(kindName)
+	if !ok || len(sources) == 0 || len(targets) == 0 {
 		return nil
 	}
+	placeholders := templatePlaceholder.FindAllStringSubmatch(kind.WriteTemplate, -1)
 	relationships := make([]manifest.RelationshipOperation, 0, len(sources))
 	for i, source := range sources {
 		target := targets[i%len(targets)]
-		params := map[string]string{"realm": realm}
-		if sourceID, ok := source.Data["id"].(string); ok && sourceID != "" {
-			params[sourceParam] = sourceID
-		} else {
+		sourceID, _ := source.Data["id"].(string)
+		targetID, _ := target.Data["id"].(string)
+		if sourceID == "" || targetID == "" {
 			continue
 		}
-		if targetParam != "" {
-			if targetID, ok := target.Data["id"].(string); ok && targetID != "" {
-				params[targetParam] = targetID
-			} else {
-				continue
+		params := make(map[string]string, len(placeholders))
+		for position, value := range []string{realm, sourceID, targetID} {
+			if position < len(placeholders) {
+				params[placeholders[position][1]] = value
 			}
 		}
-		relationship, err := manifest.NewRelationshipOperation(
-			pathTemplate,
-			method,
-			params,
-			payload(source, target),
-		)
+		relationship, err := manifest.NewRelationshipOperation(kind.WriteTemplate, kind.WriteMethod, params, payload(source, target))
 		if err == nil {
 			relationships = append(relationships, relationship)
 		}

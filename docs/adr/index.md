@@ -29,4 +29,5 @@ tasks, and chores. When the README and an ADR disagree, the ADR wins.
 
 ## Conformance
 
-* [Conformance report 2026-12-18](conformance-2026-12-18.md) - Measured conformance of commit 2b87202 with ADR 0001 to 0005, with the open gaps
+* [Conformance report 2026-12-19](conformance-2026-12-19.md) - Current. Measured conformance of the work tree on commit e2fb4f1 with ADR 0001 to 0005, with the open gaps
+* [Conformance report 2026-12-18](conformance-2026-12-18.md) - Replaced. Measured conformance of commit 2b87202 with ADR 0001 to 0005, with the open gaps

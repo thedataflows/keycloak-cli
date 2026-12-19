@@ -1,12 +1,32 @@
+---
+type: Design
+title: kcapi library
+description: Design of pkg/kcapi, the spec-driven Keycloak client library, with the differences between the design and the code.
+tags: [design, kcapi, openapi]
+timestamp: 2026-12-19T00:00:00Z
+---
+
 # Design: `pkg/kcapi` — spec-driven Keycloak client library, generic CLI, MCP server
 
 Status: **shipped.** The design below was implemented on `feat/kcapi-library` (plan:
 `docs/superpowers/plans/2026-09-22-kcapi-library.md`); the body remains as originally written for
-historical context. Deviations from the design as actually built:
+historical context. Deviations from the design as actually built (checked against the code on
+2026-12-19):
 
 - The vendored `keycloak-oapi/${KEYCLOAK_VERSION}.spec.json` defines **no operationIds**, so resource+verb is
   the primary resolution mode everywhere (`Call{Resource, Verb}`, `invoke --resource --verb`,
   `graph` types). `Op` mode still works for specs that carry operationIds.
+- `Call` has a third resolution mode: `Path` with `Verb` (`invoke --path --verb`). `Path` is the
+  exact spec path template. It reaches every operation of the spec. Resource+verb selects the most
+  specific path that the parameters can fill, so it cannot address some operations.
+- `Invoke` rejects a parameter that is not a path placeholder or a declared query parameter of the
+  operation. A query parameter with an array schema takes a comma-separated value.
+- `Call.ContentType` selects the request media type when the operation declares more than one.
+  A text media type takes a string body. The `Accept` header lists the response media types that
+  the operation declares.
+- `Invoke` returns JSON only. `InvokeResponse` returns `Response{Status, ContentType, Body}` for an
+  operation that returns text, YAML or a download. A JSON response that does not agree with the
+  response schema of the spec is returned together with an `ErrValidation` error.
 - `Neighbors` traversal instantiates each edge's **collection prefix** — the spec path ending
   directly before the child's placeholder (e.g. `/admin/realms/{realm}/users/{user-id}/groups`) —
   rather than the edge's own path, so the walk lists collections instead of having to guess child
@@ -14,7 +34,11 @@ historical context. Deviations from the design as actually built:
 - The legacy curated relationship registry was **retained in full** inside `kcapi`
   (`relationship_registry.go`: kinds, path matching, param types, delete-operation building), not
   reduced to display-name-only overrides; it still powers the manifest relationship flows pending
-  a successor design.
+  a successor design. The registry also holds field rules (`FieldRule`, roles `reference`,
+  `deferred`, `owned-parent`, `owner`, `parent-address`, `id-alias`, `unordered`) and the names of
+  the paging and filter query parameters. The keys `fieldRules` and `queryParams` of
+  `relationship-overrides.yaml` change them. The registry and the field overrides are
+  process-wide: `DefaultRegistry()` returns one registry for all clients of the process.
 - `Config.Credentials` **validates the intended grant shape only** (password pair vs client
   secret, mutual exclusivity); the actual token values are resolved from the environment
   (`KEYCLOAK_ACCESS_TOKEN`/`KEYCLOAK_REFRESH_TOKEN`) exactly as the CLI's `.env` flow does.
@@ -33,10 +57,18 @@ historical context. Deviations from the design as actually built:
   the id, not the alias. `Resolve` works for `roles` and `client-scopes`.
 - Volatile fields are stripped at every depth of resource data, but not in the `attributes`
   and `config` maps. `removeVolatile` in
-  `field-overrides.yaml` sets these fields.
+  `field-overrides.yaml` sets these fields. The keys `identifiers`, `display` and `sortKeys` of
+  that file replace the identifier fields, the display field and the list sort fields.
 - Token refresh uses `KEYCLOAK_REALM` (default `master`). `.env` is written with mode `0600`.
   Tokens and passwords are not written to the debug log.
-- The MCP server was **not started**; it is deferred to its own future plan.
+- The MCP server is **implemented** (`cmd/mcp.go`, `pkg/mcpserver`). See
+  [mcp-server.md](mcp-server.md). It has nine tools, also `kc_fetch` and `kc_apply`: the non-goal
+  "No manifest apply exposed over MCP in v1" below does not hold. It has no server-level
+  read-only mode: a state change needs `confirm: true`.
+- The commands are in `cmd/` and the entry point is `main.go`. `internal/cli` and
+  `cmd/keycloak-cli` in the architecture below do not exist.
+- `compare` is a library function: `manifest.Service.Compare`. The `compare` command calls it.
+- `Config.HTTP` (kcapi and manifest) replaces the HTTP client for the Keycloak requests.
 
 ## Context
 

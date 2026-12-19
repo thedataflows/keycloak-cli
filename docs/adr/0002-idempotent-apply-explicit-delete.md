@@ -3,7 +3,7 @@ type: ADR
 title: Idempotent apply, explicit delete
 description: Apply is an idempotent upsert. Delete is a separate, explicit operation.
 tags: [adr, apply, idempotence, manifest]
-timestamp: 2026-12-18T00:00:00Z
+timestamp: 2026-12-19T00:00:00Z
 ---
 
 # ADR 0002: Idempotent apply, explicit delete
@@ -60,4 +60,4 @@ A second test removes an object from the manifest and applies again.
 The object must stay in Keycloak. The object must go only after an
 explicit delete.
 
-Current conformance: see the [conformance report of 2026-12-18](conformance-2026-12-18.md)
+Current conformance: see the [conformance report of 2026-12-19](conformance-2026-12-19.md)

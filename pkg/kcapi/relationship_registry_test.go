@@ -205,9 +205,6 @@ func TestClientRoleMappingKindsDiscovered(t *testing.T) {
 	patterns, err := spec.DiscoverRelationshipPatterns()
 	require.NoError(t, err)
 
-	placeholderMap, err := spec.PlaceholderToResourceType()
-	require.NoError(t, err)
-
 	byKind := make(map[string]RelationshipOperationPattern)
 	for _, p := range patterns {
 		byKind[p.Kind] = p
@@ -226,8 +223,7 @@ func TestClientRoleMappingKindsDiscovered(t *testing.T) {
 			assert.Contains(t, pattern.PathParams, "client-id",
 				"client owner must be a path parameter so the fetch can iterate it")
 
-			types, err := pattern.ParentResourceTypes(placeholderMap)
-			require.NoError(t, err)
+			types := pathParentTypes(t, spec, pattern.Path)
 			assert.Contains(t, types, tc.parentType)
 			assert.Contains(t, types, "client")
 		})

@@ -63,7 +63,7 @@ func NewRuntimeClient(config RuntimeConfig, tokens TokenProvider) (*RuntimeClien
 			return nil, fmt.Errorf("load spec: %w", err)
 		}
 
-		if err := InstallDefaultRegistry(config.SpecPath); err != nil {
+		if err := InstallDefaultRegistry(config.SpecPath, spec); err != nil {
 			return nil, fmt.Errorf("load relationship overrides: %w", err)
 		}
 
@@ -159,7 +159,7 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 	for i, raw := range rawResources {
 		resources[i] = Resource{
 			Type:  resourceType,
-			Realm: extractRealm(raw, scope),
+			Realm: extractRealm(raw, map[string]string{"realm": scope[r.spec.RealmParam()]}),
 			Data:  raw,
 		}
 	}
@@ -201,7 +201,7 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 	for i, raw := range rawResources {
 		resources[i] = Resource{
 			Type:  resource.Type,
-			Realm: extractRealm(raw, paramsMap),
+			Realm: extractRealm(raw, map[string]string{"realm": paramsMap[r.spec.RealmParam()]}),
 			Data:  raw,
 		}
 	}
@@ -215,9 +215,10 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 // items. A full page that starts with the same item as the page before it is
 // an error: the server ignores first and the walk would not end. In all other cases it sends one request with queryParams as given.
 func (r *RuntimeClient) fetchCollection(ctx context.Context, contract OperationContract, requestPath string, queryParams map[string]string) ([]map[string]interface{}, error) {
-	_, hasFirst := queryParams["first"]
-	_, hasMax := queryParams["max"]
-	paged := !hasFirst && !hasMax && declaresPaging(contract)
+	offsetParam, sizeParam := r.spec.QueryParamName(QueryParamPageOffset), r.spec.QueryParamName(QueryParamPageSize)
+	_, hasFirst := queryParams[offsetParam]
+	_, hasMax := queryParams[sizeParam]
+	paged := !hasFirst && !hasMax && declaresPaging(contract, offsetParam, sizeParam)
 
 	var all []map[string]interface{}
 	var prevFirst map[string]interface{}
@@ -227,8 +228,8 @@ func (r *RuntimeClient) fetchCollection(ctx context.Context, contract OperationC
 			values.Add(key, value)
 		}
 		if paged {
-			values.Set("first", strconv.Itoa(first))
-			values.Set("max", strconv.Itoa(DefaultPageSize))
+			values.Set(offsetParam, strconv.Itoa(first))
+			values.Set(sizeParam, strconv.Itoa(DefaultPageSize))
 		}
 		fullPath := r.baseURL + requestPath
 		if len(values) > 0 {
@@ -265,27 +266,70 @@ func (r *RuntimeClient) fetchCollectionPage(ctx context.Context, contractPath, f
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, r.readErrorBody(resp)
 	}
 
-	var rawResources []map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&rawResources); err != nil {
-		return nil, err
-	}
-	if err := r.spec.ValidateOperationResponse(contractPath, http.MethodGet, toInterfaceSlice(rawResources)); err != nil {
-		return nil, err
-	}
-	return rawResources, nil
+	return r.decodeCollection(resp.Body, contractPath)
 }
 
+// decodeCollection reads the JSON answer of a collection GET, validates it
+// against the operation at contractPath, and returns it as a list of objects.
+// The spec also has collection paths that return one object (for example a
+// configuration) or a list of scalars: one object becomes a list with that
+// object, and a scalar becomes {"value": scalar}. An answer with no body
+// (204 No Content) is an empty result.
+func (r *RuntimeClient) decodeCollection(body io.Reader, contractPath string) ([]map[string]interface{}, error) {
+	var payload interface{}
+	if err := json.NewDecoder(body).Decode(&payload); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	items, isList := payload.([]interface{})
+	if err := r.spec.ValidateOperationResponse(contractPath, http.MethodGet, payload); err != nil {
+		// The spec declares one object for some list operations (the workflow
+		// list), and the server answers with a list of such objects. A list is
+		// accepted when each item agrees with the declared schema.
+		if !isList {
+			return nil, err
+		}
+		for _, item := range items {
+			if r.spec.ValidateOperationResponse(contractPath, http.MethodGet, item) != nil {
+				return nil, err
+			}
+		}
+	}
+	if payload == nil {
+		return nil, nil
+	}
+	if !isList {
+		items = []interface{}{payload}
+	}
+	resources := make([]map[string]interface{}, 0, len(items))
+	for _, item := range items {
+		object, isObject := item.(map[string]interface{})
+		if !isObject {
+			object = map[string]interface{}{"value": item}
+		}
+		resources = append(resources, object)
+	}
+	return resources, nil
+}
+
+// FetchPathCollection GETs the collection at a spec path. It pages as
+// fetchCollection does: with first and max when the operation declares both
+// and params has neither.
 func (r *RuntimeClient) FetchPathCollection(ctx context.Context, path string, scope map[string]string, params ...map[string]string) ([]map[string]interface{}, error) {
 	queryParams := mergeQueryParams(params...)
 	// Gate only when the spec knows the path; an unknown path keeps its
 	// parameters, since nothing is known about what it accepts.
-	if contract, err := r.spec.OperationContract(path, http.MethodGet); err == nil {
+	contract, err := r.spec.OperationContract(path, http.MethodGet)
+	if err == nil {
 		queryParams = declaredQueryParams(contract, queryParams)
 	}
+	contract.Path = path
 	resolvedPath, err := r.buildPathWithOperation(path, scope)
 	if err != nil {
 		return nil, err
@@ -297,42 +341,7 @@ func (r *RuntimeClient) FetchPathCollection(ctx context.Context, path string, sc
 		return nil, err
 	}
 
-	fullPath := r.baseURL + resolvedPath
-	if len(queryParams) > 0 {
-		values := url.Values{}
-		for key, value := range queryParams {
-			values.Add(key, value)
-		}
-		fullPath += "?" + values.Encode()
-	}
-
-	// Log like FetchResources/FetchResourcesWithParent so nested/child GET volume
-	// is observable at trace/debug (ISSUE 0003 — these requests were previously
-	// silent, hiding the cost of depth traversal).
-	log.Logger.Debug().Str("pkg", "admin").Str("url", fullPath).Str("method", http.MethodGet).Msg("Fetching path collection")
-	req, err := r.newAuthRequest(ctx, http.MethodGet, fullPath, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := r.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, r.readErrorBody(resp)
-	}
-
-	var payload []map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, err
-	}
-	if err := r.spec.ValidateOperationResponse(path, http.MethodGet, toInterfaceSlice(payload)); err != nil {
-		return nil, err
-	}
-	return payload, nil
+	return r.fetchCollection(ctx, contract, resolvedPath, queryParams)
 }
 
 // FetchResource resolves a single GET operation for the resource, substitutes
@@ -387,7 +396,7 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 
 	return Resource{
 		Type:  resource.Type,
-		Realm: extractRealm(raw, params),
+		Realm: extractRealm(raw, map[string]string{"realm": params[r.spec.RealmParam()]}),
 		Data:  raw,
 	}, true, nil
 }
@@ -505,7 +514,8 @@ func (r *RuntimeClient) ExecuteRelationship(ctx context.Context, rel Relationshi
 	if templatePath == "" {
 		return 0, fmt.Errorf("relationship template is required")
 	}
-	if _, _, err := r.spec.Operation("/admin/realms/"+templatePath, method); err != nil {
+	prefix := r.spec.RealmCollectionPath() + "/"
+	if _, _, err := r.spec.Operation(prefix+templatePath, method); err != nil {
 		return 0, err
 	}
 
@@ -522,14 +532,14 @@ func (r *RuntimeClient) ExecuteRelationship(ctx context.Context, rel Relationshi
 			return 0, err
 		}
 	}
-	if err := r.spec.ValidateOperationRequest("/admin/realms/"+templatePath, method, RequestValidation{
+	if err := r.spec.ValidateOperationRequest(prefix+templatePath, method, RequestValidation{
 		PathParams: rel.PathParams,
 		Body:       requestBody,
 	}); err != nil {
 		return 0, err
 	}
 
-	fullURL := r.baseURL + "/admin/realms/" + actualPath
+	fullURL := r.baseURL + prefix + actualPath
 	req, err := r.newAuthRequest(ctx, method, fullURL, body)
 	if err != nil {
 		return 0, err
@@ -600,9 +610,9 @@ func (r *RuntimeClient) resolveResourceContract(resource Resource, method string
 	if resource.Type == "realm" {
 		switch method {
 		case http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			return OperationContract{Path: "/admin/realms/{realm}", Method: method}, nil
+			return OperationContract{Path: r.spec.RealmPath(), Method: method}, nil
 		default:
-			return OperationContract{Path: "/admin/realms", Method: method}, nil
+			return OperationContract{Path: r.spec.RealmCollectionPath(), Method: method}, nil
 		}
 	}
 
@@ -629,16 +639,8 @@ func mergeQueryParams(params ...map[string]string) map[string]string {
 	return merged
 }
 
-func toInterfaceSlice(items []map[string]interface{}) []interface{} {
-	converted := make([]interface{}, 0, len(items))
-	for _, item := range items {
-		converted = append(converted, item)
-	}
-	return converted
-}
-
 func (r *RuntimeClient) buildPathWithOperation(path string, scope map[string]string) (string, error) {
-	if strings.Contains(path, "/admin/realms") && !strings.Contains(path, "{realm}") {
+	if strings.Contains(path, r.spec.RealmCollectionPath()) && !strings.Contains(path, "{"+r.spec.RealmParam()+"}") {
 		return path, nil
 	}
 
@@ -793,6 +795,12 @@ func (r *RuntimeClient) newAuthRequest(ctx context.Context, method, rawURL strin
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
 		return nil, err
+	}
+	// The runtime reads JSON only. Some operations of the spec can also answer
+	// in an other format (YAML), and the server then selects that format when
+	// the request has no Accept header.
+	if method == http.MethodGet {
+		req.Header.Set("Accept", "application/json")
 	}
 	if err := r.Authorize(ctx, req); err != nil {
 		return nil, err

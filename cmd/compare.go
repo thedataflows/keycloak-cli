@@ -3,12 +3,9 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 	"github.com/thedataflows/keycloak-cli/pkg/output"
 )
@@ -38,9 +35,6 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 	if len(loaded.Resources) == 0 && len(loaded.Relationships) == 0 {
 		return fmt.Errorf("no manifests loaded")
 	}
-	if err := kcapi.ValidateRelationshipOperations(svc.Spec(), loaded.Relationships); err != nil {
-		return err
-	}
 
 	realm, err := c.resolveRealm(loaded)
 	if err != nil {
@@ -51,16 +45,10 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	fetched, err := svc.Fetch(context.Background(), manifest.FetchQuery{
-		Realm:                realm,
-		Resources:            compareFetchResources(loaded),
-		IncludeRelationships: len(loaded.Relationships) > 0,
-	})
+	report, err := svc.Compare(context.Background(), realm, loaded.Resources, loaded.Relationships)
 	if err != nil {
 		return err
 	}
-
-	report := manifest.CompareRoundTrip(loaded.Resources, loaded.Relationships, fetched.Resources, fetched.Relationships)
 	if err := c.outputReport(report); err != nil {
 		return err
 	}
@@ -125,23 +113,4 @@ func collectUniqueRealms(loaded manifest.LoadResult) []string {
 		}
 	}
 	return realms
-}
-
-func compareFetchResources(loaded manifest.LoadResult) string {
-	resourceSet := make(map[string]struct{})
-	for _, resource := range loaded.Resources {
-		if resource.Type != "" {
-			resourceSet[resource.Type] = struct{}{}
-		}
-	}
-	for _, rel := range loaded.Relationships {
-		for _, resourceType := range kcapi.RelationshipParamTypes(rel.Kind) {
-			resourceSet[resourceType] = struct{}{}
-		}
-	}
-	if len(resourceSet) == 0 {
-		resourceSet["realm"] = struct{}{}
-	}
-	resources := slices.Sorted(maps.Keys(resourceSet))
-	return strings.Join(resources, ",")
 }

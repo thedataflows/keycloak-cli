@@ -1,6 +1,15 @@
+---
+type: Design
+title: MCP server
+description: Design of the keycloak-cli mcp command, an MCP server that gives the kcapi and manifest libraries to LLM agents as nine tools.
+tags: [design, mcp, kcapi]
+timestamp: 2026-12-19T00:00:00Z
+---
+
 # Spec: MCP server (`keycloak-cli mcp`)
 
-Status: approved design 2025, implemented against kcapi as built on `main`.
+Status: implemented. The command is `cmd/mcp.go`. The server is `pkg/mcpserver`.
+The statements below were checked against the code on 2026-12-19.
 
 ## Goal
 
@@ -19,7 +28,8 @@ adapter: every tool is one kcapi call; no business logic lives here.
   `--allow-remote` is set. The loopback check plus the SDK's DNS-rebinding
   protection are the safety net; do not expose it without adding auth. stdio's stdout carries only protocol frames;
   all logging goes to stderr.
-- Config reuses the existing globals: `--base-url`/env, `--spec-path`
+- Config reuses the existing globals: `--keycloak-base-url` (`-u`, env
+  `KEYCLOAK_BASE_URL`, default `http://localhost:8080`), `--spec-path`
   (required, no default), `--timeout` (applies to each request, not to the
   full tool call). Credentials resolve from the
   environment at request time (kcapi's as-built flow); the server never takes
@@ -44,14 +54,26 @@ adapter: every tool is one kcapi call; no business logic lives here.
 | Tool | Arguments | Maps to | Annotation hints |
 |---|---|---|---|
 | `kc_operations` | `resource?`, `method?`, `tag?`, `search?` | `Operations(OpFilter)` | read-only |
-| `kc_invoke` | `resource` XOR `op`, `verb`, `realm?`, `params?` (k=v map), `body?` (JSON), `confirm?` (bool) | `Invoke(Call)` | read-only=false, destructive |
-| `kc_list` | `resource` XOR `op`, `verb` (GET only), `realm?`, `params?` | `ListAll(Call)` | read-only |
+| `kc_invoke` | one of `resource`, `path`, `op`; `verb`, `realm?`, `params?` (k=v map), `body?` (JSON), `contentType?`, `confirm?` (bool) | `InvokeResponse(Call)` | read-only=false, destructive |
+| `kc_list` | one of `resource`, `path`, `op`; `verb` (GET only), `realm?`, `params?` | `ListAll(Call)` | read-only |
 | `kc_resolve` | `type`, `name`, `realm?` (or `id`) | `Resolve(Ref)` | read-only |
 | `kc_neighbors` | `type`, `name`, `realm?` (or `id`), `child?`, `parent?` | `Resolve(Ref)` + `Neighbors(node, EdgeFilter)` | read-only |
 | `kc_edges` | — | `Edges()` | read-only |
 | `kc_fetch` | `realm?`, `resources?`, `search?`, `max?`, `parent?`, `includeRelationships?`, `depth?`, `filter?`, `exactMatch?`, `fullRepresentation?` | `manifest.Service.Fetch(FetchQuery)` | read-only |
 | `kc_apply` | `resources?` (kcapi.Resource shapes), `relationships?`, `options?` (`dryRun`, `delete`, `continueOnError`, `reconcile`), `confirm?` (bool, required) | `manifest.Service.Apply(...)` | read-only=false, destructive |
 | `kc_reload` | — | `Reload(ctx)` + manifest service rebuild | safe, not read-only of Keycloak |
+
+`kc_invoke` selects the operation in one of three modes: `resource` with `verb`,
+`path` with `verb`, or `op`. `path` is the exact spec path template that
+`kc_operations` reports (for example `/admin/realms/{realm}/groups/count`). It
+reaches every operation of the spec. `contentType` selects one of the request
+media types that the operation declares, when it declares more than one. For a
+text media type, `body` is a JSON string with the text.
+
+`kc_invoke` returns the response body: JSON, or the text as received when the
+response is not JSON. An empty response is `null`. If a JSON response does not
+agree with the response schema of the spec, the tool returns the body and then
+the validation error, with `isError: true`.
 
 `kc_neighbors` walks the edge's **collection prefix**: for a parent it lists
 child collections (e.g. an organization yields its `groups` collection), it
@@ -136,4 +158,5 @@ Official SDK `github.com/modelcontextprotocol/go-sdk` v1.8.0, vendored.
 
 Resources/prompts/sampling, HTTP transport authentication, per-tool authn,
 server-side read-only mode, operationId mode beyond passing `op` through (the
-vendored spec has none).
+vendored spec has none), a compare tool (`manifest.Service.Compare` is not
+exposed).

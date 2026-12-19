@@ -116,6 +116,16 @@ func TestWriteApplyResults(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported format")
 }
+func TestWriteApplyResults_TablePrintsWarning(t *testing.T) {
+	var table bytes.Buffer
+	err := output.WriteApplyResults(&table, []manifest.ApplyResult{{
+		Resource: "relationship", Realm: "demo", Name: "PUT demo/users/bob/groups/devs", Action: "warning", Status: 200,
+		Warning: "no group \"devs\" on the server: the name is sent as it is",
+	}}, "table")
+	require.NoError(t, err)
+	assert.Contains(t, table.String(), "WARNING: no group \"devs\" on the server: the name is sent as it is")
+}
+
 func TestWriteResourcesToDir(t *testing.T) {
 	t.Run("creates one file per resource", func(t *testing.T) {
 		dir := t.TempDir()

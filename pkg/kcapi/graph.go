@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,7 +58,7 @@ func (c *Client) Resolve(ctx context.Context, ref Ref) (Node, error) {
 	if !ok {
 		return Node{}, &Error{Kind: KindValidation, Op: resolveOpLabel(ref), Err: fmt.Errorf("unknown resource type %q", ref.Type)}
 	}
-	if ref.ID == "" && identity.IDParam == "realm" {
+	if ref.ID == "" && identity.Type == "realm" {
 		// A realm's identity field IS the {realm} path parameter: the name
 		// is the address, so resolve straight onto GET /admin/realms/{name}.
 		ref.ID = ref.Name
@@ -109,7 +110,8 @@ const resolveMaxResults = "10000"
 // the operation contract declares as a query parameter (username for users,
 // clientId for clients); when none is declared, the walk lists the collection
 // and filters client-side, which is always correct, just less efficient.
-// The fetch is capped with max=resolveMaxResults (never first: the search is
+// When the operation declares max, the fetch is capped with
+// max=resolveMaxResults (never first: the search is
 // single-shot with client-side exact filtering), and a param named max that
 // is already present in the call — e.g. the search param itself being "max" —
 // wins over the cap.
@@ -127,11 +129,15 @@ func (c *Client) resolveByName(ctx context.Context, spec *Spec, ref Ref, identit
 			call.Params = P{param: ref.Name}
 		}
 	}
-	if _, exists := call.Params["max"]; !exists {
+	sizeParam := spec.QueryParamName(QueryParamPageSize)
+	declaresMax := sizeParam != "" && slices.ContainsFunc(op.contract.Parameters, func(p ParameterContract) bool {
+		return p.In == "query" && p.Name == sizeParam
+	})
+	if _, exists := call.Params[sizeParam]; declaresMax && !exists {
 		if call.Params == nil {
 			call.Params = P{}
 		}
-		call.Params["max"] = resolveMaxResults
+		call.Params[sizeParam] = resolveMaxResults
 	}
 
 	raw, err := c.Invoke(ctx, call)
@@ -201,6 +207,7 @@ func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([
 		return nil, nil, &Error{Kind: KindValidation, Op: neighborsOpLabel(node), Err: err}
 	}
 
+	realmParam := spec.RealmParam()
 	var nodes []Node
 	var walked []Edge
 	fetched := make(map[string]struct{}) // collection prefixes already requested
@@ -215,11 +222,11 @@ func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([
 		realm := nodeRealm(node)
 		values := map[string]string{}
 		if realm != "" {
-			values["realm"] = realm
+			values[realmParam] = realm
 		}
-		if anchor == "realm" {
+		if anchor == realmParam {
 			// A realm node anchors its own edges: the identifier fills {realm}.
-			values["realm"] = nodeIdentifier(node, identities)
+			values[realmParam] = nodeIdentifier(node, identities)
 		} else {
 			values[anchor] = nodeIdentifier(node, identities)
 		}

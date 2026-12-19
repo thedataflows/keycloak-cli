@@ -1,0 +1,52 @@
+package internal
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+)
+
+// ADR 0005: the generator takes its relationship templates from the registry
+// kinds. A kind that the override file disables is not generated.
+func TestGenerateBundleTakesRelationshipsFromRegistryKinds(t *testing.T) {
+	bundledPath := testutil.KeycloakSpecPath(t)
+	options := Options{Realm: "demo", WithUsers: 2, WithGroups: 1, WithRoles: 1, WithOrganizations: 1}
+	kinds := func(specPath string) map[string]int {
+		bundle, err := nativeGenerator{}.GenerateBundle(specPath, options)
+		require.NoError(t, err)
+		counts := make(map[string]int)
+		for _, relationship := range bundle.Relationships {
+			counts[relationship.Kind]++
+		}
+		return counts
+	}
+	assert.Equal(t, map[string]int{
+		"user-group-membership": 2, "user-realm-role-mapping": 2, "group-realm-role-mapping": 1, "organization-member": 1,
+	}, kinds(bundledPath))
+
+	raw, err := os.ReadFile(bundledPath)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "spec.json")
+	require.NoError(t, os.WriteFile(specPath, raw, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "relationship-overrides.yaml"), []byte(strings.Join([]string{
+		"overrides:",
+		"  - name: user-group-membership",
+		"    disabled: true",
+		"",
+	}, "\n")), 0o644))
+	spec, err := kcapi.NewSpec(specPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, kcapi.InstallDefaultRegistry(bundledPath, spec)) })
+	require.NoError(t, kcapi.InstallDefaultRegistry(specPath, spec))
+
+	assert.Equal(t, map[string]int{
+		"user-realm-role-mapping": 2, "group-realm-role-mapping": 1, "organization-member": 1,
+	}, kinds(specPath))
+}

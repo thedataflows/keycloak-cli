@@ -40,11 +40,14 @@ type operationsIn struct {
 // operationIds, so resource+verb is the primary mode).
 type invokeIn struct {
 	Op       string            `json:"op,omitempty"`
+	Path     string            `json:"path,omitempty"` // exact spec path template, with verb
 	Resource string            `json:"resource,omitempty"`
 	Verb     string            `json:"verb,omitempty"`
 	Realm    string            `json:"realm,omitempty"`
 	Params   map[string]string `json:"params,omitempty"`
 	Body     string            `json:"body,omitempty"` // raw JSON text
+	// ContentType selects one of the request media types that the operation declares.
+	ContentType string `json:"contentType,omitempty"`
 	// Confirm gates state-changing verbs: POST/PUT/PATCH/DELETE are rejected
 	// without it, before any request is sent.
 	Confirm bool `json:"confirm,omitempty"`
@@ -75,6 +78,7 @@ type reloadIn struct{}
 // op) minus everything a read-only collection walk cannot use.
 type listIn struct {
 	Op       string            `json:"op,omitempty"`
+	Path     string            `json:"path,omitempty"`
 	Resource string            `json:"resource,omitempty"`
 	Verb     string            `json:"verb,omitempty"`
 	Realm    string            `json:"realm,omitempty"`
@@ -205,11 +209,16 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "kc_invoke",
 		Description: "Invoke one Keycloak admin API operation. Select it with resource+verb " +
-			"(e.g. resource=users, verb=GET) or an explicit op (operationId; the bundled spec has none). " +
+			"(e.g. resource=users, verb=GET), with path+verb (path is the exact template that kc_operations " +
+			"reports, e.g. /admin/realms/{realm}/groups/count; this reaches every operation), " +
+			"or an explicit op (operationId; the bundled spec has none). " +
 			"params carries path placeholders (realm, id, ...) and query parameters as key/value strings; " +
-			"body is a JSON request body. " +
+			"body is a JSON request body; contentType selects one of the request media types the operation " +
+			"declares when it declares more than one (for example application/yaml: body is then a JSON string with the text). " +
 			"State-changing verbs (" + destructiveVerbs + ") require confirm=true; " +
-			"without it the call is rejected before anything is sent. Returns the raw JSON response.",
+			"without it the call is rejected before anything is sent. Returns the response body: JSON, or the text " +
+			"as received when the response is not JSON. A JSON response that does not agree with the spec is " +
+			"returned too, with the validation error after it.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in invokeIn) (*mcp.CallToolResult, any, error) {
 		call, err := invokeCall(in)
@@ -220,11 +229,24 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if err := confirmGate(in.Confirm, verb, known); err != nil {
 			return nil, nil, err
 		}
-		raw, err := client.Invoke(ctx, call)
-		if err != nil {
+		resp, err := client.InvokeResponse(ctx, call)
+		if err != nil && len(resp.Body) == 0 {
 			return nil, nil, err
 		}
-		return jsonResult(raw), nil, nil
+		res := jsonResult(nil) // an empty (204-style) body is null
+		switch {
+		case len(resp.Body) == 0:
+		case resp.IsJSON() || json.Valid(resp.Body):
+			res = jsonResult(json.RawMessage(resp.Body))
+		default:
+			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(resp.Body)}}} // not JSON: text as received
+		}
+		if err != nil {
+			// The body does not agree with the spec: return it, then the error.
+			res.Content = append(res.Content, &mcp.TextContent{Text: err.Error()})
+			res.IsError = true
+		}
+		return res, nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -265,11 +287,11 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		Name: "kc_list",
 		Description: "Fetch ALL pages of one GET collection operation in a single call: Keycloak list " +
 			"endpoints page small (20-100 items); kc_list follows first/max until the collection ends and " +
-			"returns every item as a JSON array. Select the operation like kc_invoke (resource+verb or op; " +
+			"returns every item as a JSON array. Select the operation like kc_invoke (resource+verb, path+verb or op; " +
 			"verb must be GET — kc_list is read-only by construction). Use this instead of hand-paging kc_invoke.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in listIn) (*mcp.CallToolResult, any, error) {
-		call, err := invokeCall(invokeIn{Op: in.Op, Resource: in.Resource, Verb: in.Verb, Realm: in.Realm, Params: in.Params})
+		call, err := invokeCall(invokeIn{Op: in.Op, Path: in.Path, Resource: in.Resource, Verb: in.Verb, Realm: in.Realm, Params: in.Params})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -405,13 +427,19 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 // when empty: a typed-nil json.RawMessage inside interface{} would make kcapi
 // treat the call as carrying a body.
 func invokeCall(in invokeIn) (kcapi.Call, error) {
-	call := kcapi.Call{Realm: in.Realm, Params: kcapi.P(in.Params)}
+	call := kcapi.Call{Realm: in.Realm, Params: kcapi.P(in.Params), ContentType: in.ContentType}
 	if in.Body != "" {
 		call.Body = json.RawMessage(in.Body)
 	}
 	switch {
-	case in.Op != "" && in.Resource != "":
-		return kcapi.Call{}, fmt.Errorf("use either op or resource with verb, not both")
+	case in.Op != "" && in.Resource != "", in.Path != "" && (in.Op != "" || in.Resource != ""):
+		return kcapi.Call{}, fmt.Errorf("use only one of op, path with verb or resource with verb, not both")
+	case in.Path != "":
+		if in.Verb == "" {
+			return kcapi.Call{}, fmt.Errorf("path %q requires verb", in.Path)
+		}
+		call.Path = in.Path
+		call.Verb = kcapi.Verb(in.Verb)
 	case in.Resource != "":
 		if in.Verb == "" {
 			return kcapi.Call{}, fmt.Errorf("resource %q requires verb", in.Resource)
@@ -421,7 +449,7 @@ func invokeCall(in invokeIn) (kcapi.Call, error) {
 	case in.Op != "":
 		call.Op = in.Op
 	default:
-		return kcapi.Call{}, fmt.Errorf("provide op or resource (with verb) to select an operation")
+		return kcapi.Call{}, fmt.Errorf("provide op, path or resource (with verb) to select an operation")
 	}
 	return call, nil
 }
@@ -453,7 +481,7 @@ func verbLabel(verb string, known bool) string {
 // or the verb of the spec operation named by op mode. known is false when the
 // verb cannot be determined (unknown operationId).
 func callVerb(client *kcapi.Client, call kcapi.Call) (verb string, known bool) {
-	if call.Resource != "" {
+	if call.Resource != "" || call.Path != "" {
 		return strings.ToUpper(strings.TrimSpace(string(call.Verb))), true
 	}
 	ops, err := client.Operations(kcapi.OpFilter{Search: call.Op})

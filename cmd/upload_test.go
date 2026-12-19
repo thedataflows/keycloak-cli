@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
 const userManifestJSON = `[{"type":"user","realm":"demo","data":{"username":"alice","enabled":true}}]`
@@ -155,4 +156,11 @@ func TestUploadCmd_ReconcileFlag(t *testing.T) {
 
 	assert.False(t, parse("x.json").Reconcile, "default")
 	assert.True(t, parse("--reconcile", "x.json").Reconcile)
+}
+
+// TestCountApplied_WarningIsNotAResource: the count of the upload summary has
+// the objects and the relationships, not the warning results.
+func TestCountApplied_WarningIsNotAResource(t *testing.T) {
+	results := []manifest.ApplyResult{{Action: "created"}, {Action: "warning"}, {Action: "failed"}, {Action: "warning"}, {Action: "unchanged"}}
+	assert.Equal(t, 3, countApplied(results))
 }
