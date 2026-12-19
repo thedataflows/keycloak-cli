@@ -143,7 +143,10 @@ func defaultFieldRules() []FieldRule {
 	}
 	// The fields that Keycloak keeps as a set.
 	for _, set := range [][]string{
-		{"client", "redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes"},
+		{"client", "redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes", "protocolMappers"},
+		{"clientscope", "protocolMappers"},
+		// The values of a component are lists with no order.
+		{"component", "config"},
 		{"realm", "enabledEventTypes", "eventsListeners", "supportedLocales", "requiredCredentials"},
 		{"user", "requiredActions"},
 		{"organization", "domains"},

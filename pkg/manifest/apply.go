@@ -748,8 +748,9 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 
 // alreadySatisfied reports whether the server object has each value that an
 // update of the resource would send. The two sides have no server-managed
-// field. A list is compared in its order: an update writes the order. Only a
-// field that the registry names as a set is compared in any order.
+// field. A list is compared in its order: an update writes the order. Only
+// the lists of a field that the registry names as a set (at each depth of the
+// field) are compared in any order.
 func (s *service) alreadySatisfied(resource, existing Resource) bool {
 	if existing.Data == nil {
 		return false
@@ -760,11 +761,7 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 	unordered := s.Spec().UnorderedFields(resource.Type)
 	for key, value := range want {
 		// A field that the manifest does not have keeps its value in an update.
-		same := sameValue(value, have[key])
-		if !same && slices.Contains(unordered, key) {
-			same = sameSet(value, have[key])
-		}
-		if !same {
+		if !sameValue(value, have[key], slices.Contains(unordered, key)) {
 			log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("name", s.resourceName(resource)).Str("field", key).Msg("update: the field differs from the server")
 			return false
 		}
@@ -772,18 +769,13 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 	return true
 }
 
-// sameSet reports whether two lists have the same items in any order.
-func sameSet(want, have interface{}) bool {
-	wantList, wantOK := want.([]interface{})
-	haveList, haveOK := have.([]interface{})
-	if !wantOK || !haveOK || len(wantList) != len(haveList) {
-		return false
-	}
+// sameSet reports whether two lists of the same length have the same items in any order.
+func sameSet(wantList, haveList []interface{}) bool {
 	paired := make([]bool, len(haveList))
 	for _, item := range wantList {
 		match := -1
 		for i := range haveList {
-			if !paired[i] && sameValue(item, haveList[i]) {
+			if !paired[i] && sameValue(item, haveList[i], true) {
 				match = i
 				break
 			}
@@ -800,8 +792,10 @@ func sameSet(want, have interface{}) bool {
 // have. An update replaces a nested object or a list as a whole, so these must
 // be equal; a null and an empty collection are the same as an absent value.
 // A value that only the server has is not a difference when it is the zero
-// value (false, 0, ""): the server writes that default again.
-func sameValue(want, have interface{}) bool {
+// value (false, 0, "", or the text "false" or "0" of an attribute): the
+// server writes that default again. With unordered,
+// each list in the value is a set: the order of its items is not a difference.
+func sameValue(want, have interface{}, unordered bool) bool {
 	if isBlank(want) || isBlank(have) {
 		return isBlank(want) && isBlank(have)
 	}
@@ -812,13 +806,13 @@ func sameValue(want, have interface{}) bool {
 			return false
 		}
 		for key, value := range wantTyped {
-			if !sameValue(value, haveTyped[key]) {
+			if !sameValue(value, haveTyped[key], unordered) {
 				return false
 			}
 		}
 		for key, value := range haveTyped {
 			// shortcut: wrong for a nested field whose server default is not zero; then compare against the schema default.
-			if _, ok := wantTyped[key]; !ok && !isBlank(value) && !reflect.ValueOf(value).IsZero() {
+			if _, ok := wantTyped[key]; !ok && !isBlank(value) && !reflect.ValueOf(value).IsZero() && value != "false" && value != "0" {
 				return false
 			}
 		}
@@ -828,8 +822,11 @@ func sameValue(want, have interface{}) bool {
 		if !ok || len(haveTyped) != len(wantTyped) {
 			return false
 		}
+		if unordered {
+			return sameSet(wantTyped, haveTyped)
+		}
 		for i := range wantTyped {
-			if !sameValue(wantTyped[i], haveTyped[i]) {
+			if !sameValue(wantTyped[i], haveTyped[i], false) {
 				return false
 			}
 		}

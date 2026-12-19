@@ -209,6 +209,7 @@ func NormalizeForApply(resources []Resource, relationships []RelationshipOperati
 	for _, resource := range resources {
 		clone := kcapi.CloneResource(resource, nil)
 		referencesToNames(clone, byID, index, realmIDs...)
+		sortSetFields(clone)
 		normalized = append(normalized, clone)
 	}
 	preserveIDs := collectReferencedIDs(normalized)
@@ -230,6 +231,37 @@ func NormalizeForApply(resources []Resource, relationships []RelationshipOperati
 		return resourceSortKey(normalized[left]) < resourceSortKey(normalized[right])
 	})
 	return normalized, normalizedRelationships
+}
+
+// sortSetFields sorts each list of strings in the set fields of the resource
+// (the field rules "unordered" of the registry), in place. The server gives
+// such a list in a changing order: two exports of one state must be equal.
+func sortSetFields(resource Resource) {
+	for _, rule := range kcapi.DefaultRegistry().FieldRules() {
+		if value, ok := resource.Data[rule.Field]; ok && rule.Role == kcapi.FieldRuleUnordered && rule.Type == resource.Type {
+			resource.Data[rule.Field] = sortStringLists(value)
+		}
+	}
+}
+
+func sortStringLists(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		for key, item := range typed {
+			typed[key] = sortStringLists(item)
+		}
+	case []interface{}:
+		if sorted, ok := sortedStrings(typed); ok {
+			for i, item := range sorted {
+				typed[i] = item
+			}
+			return typed
+		}
+		for i, item := range typed {
+			typed[i] = sortStringLists(item)
+		}
+	}
+	return value
 }
 
 func resourcesByID(resources []Resource) map[string]Resource {
@@ -643,7 +675,9 @@ func rewriteRelationshipPayloadForRoundTrip(kind string, payload interface{}, in
 		}
 	case "user-federated-identity":
 		return normalizeFederatedIdentityPayload(payload, index)
-	case "user-realm-role-mapping", "group-realm-role-mapping", "user-client-role-mapping", "group-client-role-mapping", "role-composite-mapping", "client-scope-realm-role-mapping", "client-scope-client-role-mapping", "role-scope-mapping":
+	}
+	// Each kind of the registry that sends a list of roles (mappings, composites).
+	if registered, ok := kcapi.DefaultRegistry().ByName(kind); ok && registered.BulkPayload && registered.ResourceB == "role" {
 		return normalizeRoleRelationshipPayload(payload, index)
 	}
 	return payload

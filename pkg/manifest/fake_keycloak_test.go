@@ -736,13 +736,25 @@ const fakeBuiltInClient = "realm-management"
 // fakeSetFields are the top-level fields that Keycloak keeps as a set.
 var fakeSetFields = []string{"redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes"}
 
-// view is fakeView, with the fields of fakeSetFields in reverse order when reorderLists is set.
+// view is fakeView, with the fields of fakeSetFields and the lists in config
+// (the values of a component) in reverse order when reorderLists is set.
 func (fk *fakeKeycloak) view(object map[string]interface{}) map[string]interface{} {
 	view := fakeView(object)
 	if !fk.reorderLists {
 		return view
 	}
 	view = maps.Clone(view)
+	if config, ok := view["config"].(map[string]interface{}); ok {
+		config = maps.Clone(config)
+		for key, value := range config {
+			if list, ok := value.([]interface{}); ok {
+				reversed := slices.Clone(list)
+				slices.Reverse(reversed)
+				config[key] = reversed
+			}
+		}
+		view["config"] = config
+	}
 	for _, field := range fakeSetFields {
 		if list, ok := view[field].([]interface{}); ok {
 			reversed := slices.Clone(list)

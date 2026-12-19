@@ -103,6 +103,9 @@ func TestLive_ExportAppliesToEmptyRealm(t *testing.T) {
 
 	report := env.compare(t, liveLoad(t, renamed), copyRealm)
 	assert.True(t, report.Match, "the renamed export does not match realm %s", copyRealm)
+	if writes > 0 {
+		env.logDifferences(t, liveLoad(t, renamed), copyRealm, "realm", "component")
+	}
 }
 
 // TestLive_OmittedObjectStaysAndDeleteIsExplicit (ADR 0002): an object that

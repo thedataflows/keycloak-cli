@@ -48,6 +48,7 @@ type liveTransport struct {
 
 	mu     sync.Mutex
 	counts map[string]int
+	writes []string // method and path of each write request
 }
 
 func (l *liveTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -66,6 +67,9 @@ func (l *liveTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	l.mu.Lock()
 	l.counts[method]++
+	if method != http.MethodGet && method != "TOKEN" {
+		l.writes = append(l.writes, method+" "+req.URL.Path)
+	}
 	l.mu.Unlock()
 	return http.DefaultTransport.RoundTrip(req)
 }
@@ -273,6 +277,14 @@ func (e *liveEnv) applyLoaded(t *testing.T, loaded manifest.LoadResult, options 
 			t.Logf("apply %s: %s %q %s", result.Action, result.Resource, result.Name, result.Warning)
 		}
 	}
+	if liveActions(report)["created"] == 0 && !options.Delete {
+		// An apply that creates nothing must change nothing: show what it wrote.
+		e.transport.mu.Lock()
+		for _, write := range e.transport.writes[len(e.transport.writes)-writes:] {
+			t.Logf("apply write request: %s", write)
+		}
+		e.transport.mu.Unlock()
+	}
 	if report.Failed == 0 {
 		require.NoError(t, err)
 	}
@@ -404,7 +416,10 @@ func liveExportDiff(first, second manifest.LoadResult) []string {
 			if resource, ok := byName[label]; ok {
 				label = resource.Type + "<" + resource.ParentType
 				if pair, paired := otherByName[class[key]]; paired {
-					label += fmt.Sprintf(" fields %v", liveDifferentFields(resource.Data, pair.Data))
+					label += fmt.Sprintf(" %q", resource.DisplayName())
+					for _, field := range liveDifferentFields(resource.Data, pair.Data) {
+						label += fmt.Sprintf(" field %s=%.300v", field, resource.Data[field])
+					}
 				}
 			}
 			classes[side+": "+label] += count - other[key]
@@ -417,6 +432,64 @@ func liveExportDiff(first, second manifest.LoadResult) []string {
 		lines = append(lines, fmt.Sprintf("%s (%d)", class, classes[class]))
 	}
 	return lines
+}
+
+// logDifferences writes to the test log each top-level field of a manifest
+// object of the given types that is not equal to a new fetch of the realm,
+// with the two values (key by key for a map). It reads only.
+func (e *liveEnv) logDifferences(t *testing.T, loaded manifest.LoadResult, realm string, types ...string) {
+	t.Helper()
+	fetched, err := e.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: strings.Join(types, ",")})
+	require.NoError(t, err)
+	show := func(key string, value interface{}) string {
+		for _, secret := range []string{"secret", "private", "password"} {
+			if strings.Contains(strings.ToLower(key), secret) {
+				return "<not shown>"
+			}
+		}
+		return fmt.Sprintf("%.160v", value)
+	}
+	for _, want := range loaded.Resources {
+		if !slices.Contains(types, want.Type) || want.ParentType != "" {
+			continue
+		}
+		index := slices.IndexFunc(fetched.Resources, func(have manifest.Resource) bool {
+			if id, _ := want.Data["id"].(string); id != "" {
+				return have.Type == want.Type && have.Data["id"] == id
+			}
+			return have.Type == want.Type && have.DisplayName() == want.DisplayName() && have.Data["providerId"] == want.Data["providerId"] && have.Data["subType"] == want.Data["subType"]
+		})
+		label := fmt.Sprintf("%s %q providerType=%v providerId=%v", want.Type, want.DisplayName(), want.Data["providerType"], want.Data["providerId"])
+		if index < 0 {
+			t.Logf("difference: %s is not in the fetch", label)
+			continue
+		}
+		have := fetched.Resources[index].Data
+		for field, value := range want.Data {
+			if reflect.DeepEqual(value, have[field]) {
+				continue
+			}
+			wantMap, _ := value.(map[string]interface{})
+			haveMap, _ := have[field].(map[string]interface{})
+			if wantMap == nil && haveMap == nil {
+				t.Logf("difference: %s field %s: manifest %s, server %s", label, field, show(field, value), show(field, have[field]))
+				continue
+			}
+			keys := slices.Sorted(maps.Keys(wantMap))
+			for key := range haveMap {
+				if _, ok := wantMap[key]; !ok {
+					keys = append(keys, key)
+				}
+			}
+			for _, key := range keys {
+				if !reflect.DeepEqual(wantMap[key], haveMap[key]) {
+					_, inManifest := wantMap[key]
+					_, onServer := haveMap[key]
+					t.Logf("difference: %s field %s key %s: manifest (present=%v) %s, server (present=%v) %s", label, field, key, inManifest, show(key, wantMap[key]), onServer, show(key, haveMap[key]))
+				}
+			}
+		}
+	}
 }
 
 // liveStatus returns the HTTP status of a kcapi error, or 0.

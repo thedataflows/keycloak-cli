@@ -48,7 +48,8 @@ func TestFieldRules_AgreeWithBundledSpec(t *testing.T) {
 	assert.Equal(t, []string{"id", "_id"}, spec.IDFields("resource"))
 	assert.Equal(t, []string{"id"}, spec.IDFields("client"))
 
-	assert.Equal(t, []string{"redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes"}, spec.UnorderedFields("client"))
+	assert.Equal(t, []string{"redirectUris", "webOrigins", "defaultClientScopes", "optionalClientScopes", "protocolMappers"}, spec.UnorderedFields("client"))
+	assert.Equal(t, []string{"config"}, spec.UnorderedFields("component"))
 	assert.Equal(t, []string{"domains"}, spec.UnorderedFields("organization"))
 	assert.Empty(t, spec.UnorderedFields("role"))
 }
