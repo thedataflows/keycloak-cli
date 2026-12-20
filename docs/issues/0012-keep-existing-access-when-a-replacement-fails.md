@@ -1,0 +1,38 @@
+---
+type: Issue
+title: "ISSUE 0012: Keep existing access when a replacement fails"
+description: "Do not remove an existing relationship when its replacement fails."
+tags: [issue, apply, reconcile]
+timestamp: 2026-12-20T00:00:00Z
+---
+
+# ISSUE 0012: Keep existing access when a replacement fails
+
+- **Type**: bug
+- **Status**: open
+- **Priority**: critical
+- **Labels**: [apply, reconcile]
+- **Assignee**: none
+- **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
+- **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/manifest/apply_reconcile_e2e_test.go`](../../pkg/manifest/apply_reconcile_e2e_test.go)
+- **Closing commits**: none
+
+## Summary
+
+Do not remove an existing relationship when its replacement fails.
+
+## Details
+
+Audit finding 1 at `738def5`.
+
+Alice belongs to `old`. Reconciliation queues the addition of `new` before the removal of `old`, but checks failures only after both requests. A 403 on the first request can leave Alice with neither group.
+
+## Acceptance Criteria
+
+- [ ] A test makes the PUT for `new` return 403. Apply reports one failure and sends no DELETE for `old`.
+- [ ] With `ContinueOnError`, no removal runs for the affected parent.
+- [ ] After a successful addition, reconciliation still removes the obsolete membership.
+
+## Out of Scope
+
+- Rolling back successful writes to other parents.

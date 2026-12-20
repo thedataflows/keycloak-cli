@@ -1,0 +1,37 @@
+---
+type: Issue
+title: "ISSUE 0021: Preserve caller input during dry run"
+description: "Allow a library caller to reuse the previewed manifest without reloading it."
+tags: [issue, apply, dry-run]
+timestamp: 2026-12-20T00:00:00Z
+---
+
+# ISSUE 0021: Preserve caller input during dry run
+
+- **Type**: bug
+- **Status**: open
+- **Priority**: high
+- **Labels**: [apply, dry-run]
+- **Assignee**: none
+- **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
+- **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/manifest/conformance_apply_idempotent_test.go`](../../pkg/manifest/conformance_apply_idempotent_test.go)
+- **Closing commits**: none
+
+## Summary
+
+Allow a library caller to reuse the previewed manifest without reloading it.
+
+## Details
+
+Audit finding 10 at `738def5`.
+
+Apply assigns sanitized data to the caller’s slice. Deferred fields such as `browserFlow` and `defaultRole` can disappear before a real apply with the same slice.
+
+## Acceptance Criteria
+
+- [ ] A dry run leaves the serialized input resources and relationships identical and sends no writes.
+- [ ] A real apply using those same slices sends the deferred realm configuration.
+
+## Out of Scope
+
+- Changing the order of the realm finalization pass.
