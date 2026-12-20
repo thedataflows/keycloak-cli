@@ -25,9 +25,8 @@ tasks, and chores. When the README and an ADR disagree, the ADR wins.
 * [ADR Conventions](adr-conventions.md) - Numbering, front matter, header fields, body sections, and lifecycle rules
 * [ADR Template](TEMPLATE.md) - Copy-and-fill template for new ADRs
 
-
-
 ## Conformance
 
-* [Conformance report 2026-12-19](conformance-2026-12-19.md) - Current. Measured conformance of the work tree on commit e2fb4f1 with ADR 0001 to 0005, with the open gaps
+* [Conformance report 2026-12-20](conformance-2026-12-20.md) - Checks for ADRs 0001–0005, the two offline specs and the live server.
+* [Conformance report 2026-12-19](conformance-2026-12-19.md) - Previous checks and known gaps.
 * [Conformance report 2026-12-18](conformance-2026-12-18.md) - Replaced. Measured conformance of commit 2b87202 with ADR 0001 to 0005, with the open gaps

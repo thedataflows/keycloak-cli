@@ -701,7 +701,11 @@ Fields:
 - `realm` — Target realm name.
 - `data` — The resource payload. Must conform to the schema for the resource type and operation.
 - `parentType` — Optional. Disambiguates the parent resource type for nested resources (e.g. a `protocolmapper` under a `clientscope` vs a `client`).
+- `key` — Selects one item from a collection that lists keys. For example, `"key": "en"` selects the English `localization` map.
+- `collection` — Selects one of the collections that the spec declares for the same type. For example, `abstractpolicy` uses `"collection": "policy"` or `"collection": "permission"`.
 - `delete` — If `true`, the resource is deleted instead of created/updated.
+
+Keep `key` and `collection` when `fetch` supplies them. They belong outside `data`. Omit them for other resources. Neither field accepts an arbitrary URL.
 
 ### Relationship manifest
 
@@ -802,12 +806,18 @@ The only way to run the tests is the task `ci:test`. It is not permitted to run 
 
 ```bash
 mise run ci:test                # go vet and the unit tests (the suite `unit`)
-mise run ci:test race           # focused audit tests with the Go race detector
-mise run ci:test e2e            # the live conformance tests against a new Keycloak server
-mise run ci:test unit race e2e  # all three suites
+mise run ci:test adr            # offline conformance checks with both OpenAPI specs
+mise run ci:test race           # focused audit and ADR tests with the Go race detector
+mise run ci:test e2e            # live tests against a new Keycloak server
 mise run ci:test down           # remove the engine container; the cache stays
 mise run ci:test down --volumes # remove the engine container and the cache volume
 ```
+
+The `adr` suite runs `TestConformance_*`, `TestADR*`, `TestFieldRules_*`, `TestEdgesInferredFromSpec` and `TestAuditFederatedIdentityExportAndReplay` in `pkg/kcapi` and `pkg/manifest` against [26.6.2](keycloak-oapi/26.6.2.spec.json) and [26.7.4](keycloak-oapi/26.7.4.spec.json). It checks both specs even if one fails. A test failure, a skip or a package with no matching tests fails the suite.
+
+The 26.6.2 fixture comes from commit `8265dd0`. It is an offline input, not a second live server. See the [ADR conformance report](docs/adr/conformance-2026-12-20.md) for the scope of each check.
+
+The `race` suite selects `TestAudit*` and `TestADR*` in `pkg/auth/...`, `pkg/kcapi`, `pkg/manifest` and `pkg/mcpserver`. It uses only the 26.7.4 spec.
 
 Requirements:
 
@@ -828,7 +838,7 @@ How it works:
 
 The suite `e2e`:
 
-- It starts a new Keycloak 26.7.1 server with an empty database for each run, and uses the realm `master`.
+- It starts a new Keycloak 26.7.1 server with an empty database for each run. The client uses the 26.7.4 spec. Read-only checks use `master`; writes use disposable realms.
 - `CI_RUN` selects the live tests. It is a `go test -run` pattern. The default is `TestLive_`.
 - The live tests have the name `TestLive_*`. They run only when `KEYCLOAK_LIVE_BASE_URL` is set. The suite sets the variables of the table for its own server.
 

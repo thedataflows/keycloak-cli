@@ -1,0 +1,36 @@
+2026-12-20  ADR evidence questions
+
+Can GET prove that a write-only value is unchanged?
+No. GET omits or masks the value. Equal exports cannot prove equal passwords.
+TestADRWriteOnlyReplayAndRotation inspects the fake server store and counts
+writes. An explicit password may cause another PUT. Omission is not a reset.
+
+Do the two specs or additional realms count as two live versions?
+No. ci/main.go selects offline specs 26.6.2 and 26.7.4. The live suite uses
+one Keycloak 26.7.1 instance per run with the 26.7.4 spec. It reads master
+and creates disposable realms. A demo fixture is not a live check of an
+existing demo or sync-* realm. More realms do not add a server version.
+
+Does a guide example permit an operation missing from the spec?
+No. Both specs declare generic policy and permission operations, not the
+typed POST paths policy/user, policy/group, policy/role or permission/scope
+in the administration guide. A string body does not define a typed link.
+TestADRGuideOnlyOperations checks that those paths do not become active.
+
+Which results cannot be replayed as independent resources?
+A relationship view needs its owning relationship. A result of an action
+is not an import payload. An item GET needs an ID, but a related collection
+can supply it. The flow execution list gives the execution ID and, when
+present, the authenticationConfig ID. TestADR3ExecutionReplay and
+TestADR3ExecutionConfigRoundTrip use these links to fetch the items, replay
+them on a second fake server and check that a repeat apply sends no writes.
+TestConformance_RoundTripEachType records the reason or the separate test
+for each type. A subset that needs parents must supply them on a new server.
+
+When does a 404 count as an unavailable endpoint in the live cost check?
+In tmp/adr-full-live.log:4564–4573, the master fetch made 185 GET requests.
+Of 22 read errors, 16 were unavailable and six abstractpolicy 404s failed
+the test. The revised liveCostUnavailable helper treats an abstractpolicy,
+resource or scope 404 as unavailable only for a matching client whose
+authorization services are not enabled. It also allows an organization 404
+when the realm does not enable organizations. Other read errors fail the check.

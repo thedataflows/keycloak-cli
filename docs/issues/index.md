@@ -18,13 +18,7 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## In Progress
 
-| Issue | Title | ADR | Assignee |
-| --- | --- | --- | --- |
-| [0032](0032-prove-dynamic-api-access.md) | Prove dynamic API access | 0001 | api-proof |
-| [0033](0033-prove-idempotent-apply-and-explicit-deletion.md) | Prove idempotent apply and explicit deletion | 0002 | write-proof |
-| [0034](0034-prove-export-and-import-round-trips.md) | Prove export and import round trips | 0003 | replay-proof |
-| [0035](0035-prove-full-resource-contract-coverage.md) | Prove full resource contract coverage | 0004 | contracts-proof |
-| [0036](0036-prove-relationship-registry-coverage.md) | Prove relationship registry coverage | 0005 | guide-proof |
+*No issues in progress.*
 
 The next issue number is `0037`.
 
@@ -36,6 +30,10 @@ the git history. Never reuse the numbers below.
 Commit `04414f6` fixed issues 0012–0031 from the audit of `738def5`.
 The [contained test task](../../README.md#development) passed vet, 10 unit
 test packages, 24 race checks and 11 live tests. No live test was skipped.
+
+Commit `928cd3b` closed issues 0032–0036. The [ADR conformance report](../adr/conformance-2026-12-20.md)
+lists the checks for each decision, the two offline specs, the live server
+and the limits of the evidence.
 
 | Issue | Title | Test that proves it |
 | --- | --- | --- |
@@ -70,6 +68,11 @@ test packages, 24 race checks and 11 live tests. No live test was skipped.
 | 0029 | Keep one spec snapshot for each request | `TestAuditMCPListPinsCheckedOperationAcrossReload` |
 | 0030 | Verify live conformance against the returned state | `TestLiveCostUnavailable`, `TestLive_FetchCostOfLargeRealm`, `TestLive_RelationshipKindsMatchDirectReads`, `TestLive_EveryRealmGetOperationInvokes` |
 | 0031 | Reuse contract and identity caches | `TestAuditValidateResourcesBuildsOneCatalog`, `TestAuditConcurrentServiceIdentity` (`-race`) |
+| 0032 | Prove dynamic API access | `TestConformance_EveryOperationIsReachable`, `TestADR0001DeclaredVerbs`, `TestADR0001NewOperation`, `TestADR0001RequestLiterals` |
+| 0033 | Prove idempotent apply and explicit deletion | `TestConformance_ApplyTwiceIsIdempotent`, `TestLive_ApplyTwiceAndRoundTrip`, `TestLive_OmittedObjectStaysAndDeleteIsExplicit`, `TestADRStoredAndOmittedZeroValues`, `TestADRWriteOnlyReplayAndRotation` |
+| 0034 | Prove export and import round trips | `TestConformance_RoundTripEachType`, `TestConformance_RoundTripSubsets`, `TestADR3MixedSubsetsOnEmptyServer`, `TestADR3ExecutionReplay`, `TestADR3ExecutionConfigRoundTrip`, `TestADR3WritableSettings`, `TestADR3AllRelationshipKinds` |
+| 0035 | Prove full resource contract coverage | `TestConformance_EverySpecResourceHasAContract`, `TestADR0004IndependentResource`, `TestADR0004UnsupportedOperationsAreReported`, `TestADR0004ClientDepthAuthorizationCollections` |
+| 0036 | Prove relationship registry coverage | `TestConformance_AdminGuideRelationshipsHaveRegistryKinds`, `TestADRGuideFieldEvidence`, `TestADRNavigationWithoutGuideKinds`, `TestADRRelationshipOverrides`, `TestADRFieldOverrides`, `TestADRDeleteOnlyParametersFollowSpec`, `TestConformance_NoKeycloakVocabularyOutsideRegistry` |
 
 ## Conventions
 
