@@ -18,9 +18,15 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## In Progress
 
-*No issues in progress.*
+| Issue | Title | ADR | Assignee |
+| --- | --- | --- | --- |
+| [0032](0032-prove-dynamic-api-access.md) | Prove dynamic API access | 0001 | api-proof |
+| [0033](0033-prove-idempotent-apply-and-explicit-deletion.md) | Prove idempotent apply and explicit deletion | 0002 | write-proof |
+| [0034](0034-prove-export-and-import-round-trips.md) | Prove export and import round trips | 0003 | replay-proof |
+| [0035](0035-prove-full-resource-contract-coverage.md) | Prove full resource contract coverage | 0004 | contracts-proof |
+| [0036](0036-prove-relationship-registry-coverage.md) | Prove relationship registry coverage | 0005 | guide-proof |
 
-The next issue number is `0032`.
+The next issue number is `0037`.
 
 ## Done
 
