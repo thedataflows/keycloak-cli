@@ -18,37 +18,18 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## In Progress
 
-The next issue number is `0032`. The audit numbers refer to the review of
-`738def5`. Start with [ISSUE 0026](0026-enforce-a-shared-2-gib-test-memory-limit.md)
-before running tests. Use only the [contained test task](../../README.md#development).
+*No issues in progress.*
 
-| Issue | Audit | Title | Priority |
-| --- | ---: | --- | --- |
-| [0012](0012-keep-existing-access-when-a-replacement-fails.md) | 1 | Keep existing access when a replacement fails | critical |
-| [0013](0013-honor-explicit-relationship-deletes-during-reconciliation.md) | 2 | Honor explicit relationship deletes during reconciliation | critical |
-| [0014](0014-keep-client-secrets-out-of-comparison-reports.md) | 3 | Keep client secrets out of comparison reports | critical |
-| [0015](0015-propagate-collection-lookup-failures.md) | 4 | Propagate collection lookup failures | high |
-| [0016](0016-preserve-federated-login-account-data-on-export.md) | 5 | Preserve federated login account data on export | high |
-| [0017](0017-preserve-client-flow-overrides-in-subset-exports.md) | 6 | Preserve client flow overrides in subset exports | high |
-| [0018](0018-keep-empty-resource-selections-empty.md) | 7 | Keep empty resource selections empty | high |
-| [0019](0019-reject-incomplete-comparisons.md) | 8 | Reject incomplete comparisons | high |
-| [0020](0020-limit-volatile-field-overrides-to-their-resource-type.md) | 9 | Limit volatile field overrides to their resource type | high |
-| [0021](0021-preserve-caller-input-during-dry-run.md) | 10 | Preserve caller input during dry run | high |
-| [0022](0022-show-all-planned-relationship-removals-in-dry-run.md) | 11 | Show all planned relationship removals in dry run | high |
-| [0023](0023-save-renewed-token-pairs-together.md) | 12 | Save renewed token pairs together | high |
-| [0024](0024-reject-redirected-writes-that-do-not-update-keycloak.md) | 13 | Reject redirected writes that do not update Keycloak | high |
-| [0025](0025-generate-complete-manifests-without-damaging-existing-files.md) | 14 | Generate complete manifests without damaging existing files | high |
-| [0026](0026-enforce-a-shared-2-gib-test-memory-limit.md) | 15 | Enforce a shared 2 GiB test memory limit | critical |
-| [0027](0027-compare-ordered-lists-and-count-duplicate-resources.md) | 16 | Compare ordered lists and count duplicate resources | medium |
-| [0028](0028-read-all-pages-of-graph-neighbors.md) | 17 | Read all pages of graph neighbors | medium |
-| [0029](0029-keep-one-spec-snapshot-for-each-request.md) | 18 | Keep one spec snapshot for each request | medium |
-| [0030](0030-verify-live-conformance-against-the-returned-state.md) | 19 | Verify live conformance against the returned state | medium |
-| [0031](0031-reuse-contract-and-identity-caches.md) | 20 | Reuse contract and identity caches | low |
+The next issue number is `0032`.
 
 ## Done
 
 A done issue is deleted when a test in the repository proves it. The file is in
 the git history. Never reuse the numbers below.
+
+Commit `04414f6` fixed issues 0012–0031 from the audit of `738def5`.
+The [contained test task](../../README.md#development) passed vet, 10 unit
+test packages, 24 race checks and 11 live tests. No live test was skipped.
 
 | Issue | Title | Test that proves it |
 | --- | --- | --- |
@@ -63,6 +44,26 @@ the git history. Never reuse the numbers below.
 | 0009 | Realm cascade stops above grandchildren | `TestFetchDepthRealmCascadeReachesIdentityProviderMappers`, `TestFetchDepthRealmCascadeReachesClientRoles` |
 | 0010 | Organization apply drops attributes | `TestFetchOrganizationAlwaysRequestsFullRepresentation` |
 | 0011 | Apply does not clear a collection field | `TestApplyGroupUpdateClearsAttributes`, `TestApplyGroupCreateSendsExplicitEmptyAttributes` |
+| 0012 | Keep existing access when a replacement fails | `TestAuditReconcileFailedAddition`, `TestAuditReconcileOrganizationMembers` |
+| 0013 | Honor explicit relationship deletes during reconciliation | `TestAuditReconcileExplicitDelete`, `TestAuditReconcileOrganizationMembers` |
+| 0014 | Keep client secrets out of comparison reports | `TestAuditClientSecretIsWriteOnly` |
+| 0015 | Propagate collection lookup failures | `TestAuditCollectionLookup`, `TestConformance_DeleteTwice` |
+| 0016 | Preserve federated login account data on export | `TestAuditFederatedIdentityExportAndReplay` |
+| 0017 | Preserve client flow overrides in subset exports | `TestAuditClientOnlyFlowBinding` |
+| 0018 | Keep empty resource selections empty | `TestAuditEmptyUserSelectionSkipsMemberships` |
+| 0019 | Reject incomplete comparisons | `TestAuditCompareRejectsFailedMembershipRead` |
+| 0020 | Limit volatile field overrides to their resource type | `TestAuditClientOverrideDoesNotHideRoleUpdate`, `TestAuditRemoveVolatileOnlyForClient`, `TestAuditDisplayOverridePreservesIDStripping`, `TestAuditRealmDefaultRoleUsesRoleFields` |
+| 0021 | Preserve caller input during dry run | `TestAuditDryRunPreservesInput` |
+| 0022 | Show all planned relationship removals in dry run | `TestAuditReconcilePreviewByName` |
+| 0023 | Save renewed token pairs together | `TestAuditConcurrentTokenRenewal`, `TestAuditAdminTokenRejectsPartialPair` |
+| 0024 | Reject redirected writes that do not update Keycloak | `TestAuditInvokeRejectsRedirectedWrite`, `TestAuditApplyRejectsRedirectedWrite` |
+| 0025 | Generate complete manifests without damaging existing files | `TestAuditGenerate` |
+| 0026 | Enforce a shared 2 GiB test memory limit | `ci:test unit`, `ci:test race`, `ci:test e2e` |
+| 0027 | Compare ordered lists and count duplicate resources | `TestAuditCompareUsesRegistryListOrder`, `TestAuditComparePartialUnorderedList`, `TestAuditCompareReportsExtraCopy` |
+| 0028 | Read all pages of graph neighbors | `TestAuditNeighborsReadsEveryPage` |
+| 0029 | Keep one spec snapshot for each request | `TestAuditMCPListPinsCheckedOperationAcrossReload` |
+| 0030 | Verify live conformance against the returned state | `TestLiveCostUnavailable`, `TestLive_FetchCostOfLargeRealm`, `TestLive_RelationshipKindsMatchDirectReads`, `TestLive_EveryRealmGetOperationInvokes` |
+| 0031 | Reuse contract and identity caches | `TestAuditValidateResourcesBuildsOneCatalog`, `TestAuditConcurrentServiceIdentity` (`-race`) |
 
 ## Conventions
 

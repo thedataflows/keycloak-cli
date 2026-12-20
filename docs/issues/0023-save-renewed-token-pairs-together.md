@@ -9,13 +9,13 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0023: Save renewed token pairs together
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [auth, concurrency]
 - **Assignee**: red-io
 - **Related**: none
 - **Related code**: [`pkg/auth/internal/service.go`](../../pkg/auth/internal/service.go), [`pkg/auth/internal/envfile.go`](../../pkg/auth/internal/envfile.go), [`pkg/auth/auth_test.go`](../../pkg/auth/auth_test.go)
-- **Closing commits**: none
+- **Closing commits**: `04414f6`
 
 ## Summary
 
@@ -29,10 +29,14 @@ Parallel requests can renew an expired token at the same time. Each writer updat
 
 ## Acceptance Criteria
 
-- [ ] Two simultaneous requests with expired credentials cause one renewal after a recheck.
-- [ ] The environment file keeps its unrelated setting, the matching token pair and mode `0600`.
-- [ ] Writers sharing the file cannot expose a partially written replacement or lose settings.
+- [x] Two simultaneous requests with expired credentials cause one renewal after a recheck.
+- [x] The environment file keeps its unrelated setting, the matching token pair and mode `0600`.
+- [x] Writers sharing the file cannot expose a partially written replacement or lose settings.
 
 ## Out of Scope
 
 - Changing the authentication grants or credential sources.
+
+## Notes
+
+Verified by `TestAuditConcurrentTokenRenewal`, `TestAuditAdminTokenRejectsPartialPair`.

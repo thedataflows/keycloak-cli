@@ -9,13 +9,13 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0013: Honor explicit relationship deletes during reconciliation
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: critical
 - **Labels**: [apply, reconcile]
 - **Assignee**: red-apply
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/kcapi/relationships.go`](../../pkg/kcapi/relationships.go), [`pkg/manifest/apply_reconcile_test.go`](../../pkg/manifest/apply_reconcile_test.go)
-- **Closing commits**: none
+- **Closing commits**: `04414f6`
 
 ## Summary
 
@@ -29,9 +29,13 @@ The relationship key does not distinguish an explicit DELETE from a PUT for the 
 
 ## Acceptance Criteria
 
-- [ ] With A marked `delete: true` and B listed for retention, the only write is DELETE A.
-- [ ] A request that only marks A for deletion does not remove B.
+- [x] With A marked `delete: true` and B listed for retention, the only write is DELETE A.
+- [x] A request that only marks A for deletion does not remove B.
 
 ## Out of Scope
 
 - Changing the meaning of a positive desired relationship.
+
+## Notes
+
+Verified by `TestAuditReconcileExplicitDelete`, `TestAuditReconcileOrganizationMembers`.
