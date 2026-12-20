@@ -225,11 +225,12 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if err != nil {
 			return nil, nil, err
 		}
-		verb, known := callVerb(client, call)
+		view := client.Snapshot()
+		verb, known := callVerb(view, call)
 		if err := confirmGate(in.Confirm, verb, known); err != nil {
 			return nil, nil, err
 		}
-		resp, err := client.InvokeResponse(ctx, call)
+		resp, err := view.InvokeResponse(ctx, call)
 		if err != nil && len(resp.Body) == 0 {
 			return nil, nil, err
 		}
@@ -272,11 +273,12 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			"A realm node is the graph root: resolve type \"realms\" by realm name, then walk from there.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in neighborsIn) (*mcp.CallToolResult, any, error) {
-		node, err := client.Resolve(ctx, kcapi.Ref{Type: in.Type, Name: in.Name, ID: in.ID, Realm: in.Realm})
+		view := client.Snapshot()
+		node, err := view.Resolve(ctx, kcapi.Ref{Type: in.Type, Name: in.Name, ID: in.ID, Realm: in.Realm})
 		if err != nil {
 			return nil, nil, toErrorResult(err)
 		}
-		children, edges, err := client.Neighbors(ctx, node, kcapi.EdgeFilter{Child: in.Child, Parent: in.Parent})
+		children, edges, err := view.Neighbors(ctx, node, kcapi.EdgeFilter{Child: in.Child, Parent: in.Parent})
 		if err != nil {
 			return nil, nil, toErrorResult(err)
 		}
@@ -295,13 +297,14 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if err != nil {
 			return nil, nil, err
 		}
-		verb, known := callVerb(client, call)
+		view := client.Snapshot()
+		verb, known := callVerb(view, call)
 		if !known || verb != "GET" {
 			return nil, nil, fmt.Errorf(
 				"refused: kc_list only walks GET collections (%s); use kc_invoke for other verbs",
 				verbLabel(verb, known))
 		}
-		items, err := client.ListAll(ctx, call)
+		items, err := view.ListAll(ctx, call)
 		if err != nil {
 			return nil, nil, toErrorResult(err)
 		}

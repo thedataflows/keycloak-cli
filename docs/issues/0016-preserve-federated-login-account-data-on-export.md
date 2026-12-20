@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0016: Preserve federated login account data on export
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [export, relationships]
-- **Assignee**: none
+- **Assignee**: red-fetch
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [ADR 0005](../adr/0005-deduced-relationships-from-admin-guide.md)
 - **Related code**: [`pkg/kcapi/relationship_registry.go`](../../pkg/kcapi/relationship_registry.go), [`pkg/manifest/fetch_relationships.go`](../../pkg/manifest/fetch_relationships.go), [`pkg/manifest/conformance_fetch_relationships_test.go`](../../pkg/manifest/conformance_fetch_relationships_test.go)
 - **Closing commits**: none

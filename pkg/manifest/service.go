@@ -47,9 +47,6 @@ type Service interface {
 type service struct {
 	specClient *kcapi.RuntimeClient
 	timeout    time.Duration
-
-	identities    map[string]kcapi.ResourceIdentity
-	identitiesErr error
 }
 
 // NewService builds a manifest Service on top of a kcapi client: the runtime
@@ -78,9 +75,7 @@ func (s *service) Spec() *kcapi.Spec {
 }
 
 func (s *service) resourceIdentity(resourceType string) (kcapi.ResourceIdentity, bool) {
-	if s.identities == nil && s.identitiesErr == nil {
-		s.identities, s.identitiesErr = s.Spec().ResourceIdentities()
-	}
-	identity, ok := s.identities[resourceType]
+	identities, _ := s.Spec().ResourceIdentities()
+	identity, ok := identities[resourceType]
 	return identity, ok
 }

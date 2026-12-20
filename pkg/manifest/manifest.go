@@ -238,26 +238,29 @@ func NormalizeExport(report FetchReport) ([]Resource, []RelationshipOperation) {
 	return normalizeForApply(report.spec, report.Resources, report.Relationships, report.References, report.RealmIDs)
 }
 
-func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
-	index := buildResourceIndex(spec, resources)
+func referenceIndex(spec *kcapi.Spec, resources, references []Resource) (map[string]Resource, resourceIndex) {
+	byID := resourcesByID(resources)
+	named := resources
 	if len(references) > 0 {
 		// An object that is in the resources is not counted a second time.
-		known := resourcesByID(resources)
-		named := slices.Clone(resources)
+		named = slices.Clone(resources)
 		for _, reference := range references {
 			id := stringID(reference.Data, "id")
-			if _, ok := known[id]; !ok && id != "" {
-				known[id] = reference
+			if _, ok := byID[id]; !ok && id != "" {
+				byID[id] = reference
 				named = append(named, reference)
 			}
 		}
-		index = buildResourceIndex(spec, named)
 	}
+	return byID, buildResourceIndex(spec, named)
+}
+
+func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
+	byID, index := referenceIndex(spec, resources, references)
 	normalizedRelationships := normalizeRelationshipsForRoundTrip(spec, relationships, index)
 	if len(resources) == 0 {
 		return nil, normalizedRelationships
 	}
-	byID := resourcesByID(resources)
 	normalized := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
 		clone := spec.CloneResource(resource, nil)
@@ -386,16 +389,21 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 // spec gives the registry: the spec of the service (Service.Spec).
 func CompareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
 	requireSpec(spec, "CompareRoundTrip")
+	return compareRoundTrip(expectedResources, expectedRelationships, FetchReport{spec: spec, Resources: actualResources, Relationships: actualRelationships})
+}
+
+func compareRoundTrip(expectedResources []Resource, expectedRelationships []RelationshipOperation, actual FetchReport) ComparisonReport {
+	spec := actual.spec
 	canonicalResources, canonicalRelationships := normalizeForApply(spec, expectedResources, expectedRelationships, nil, nil)
 	// A manifest can hold the id of a server object that it has with no id
 	// (or does not have): the actual side gives the name of that id.
-	actualByID, actualIndex := resourcesByID(actualResources), buildResourceIndex(spec, actualResources)
+	actualByID, actualIndex := referenceIndex(spec, actual.Resources, actual.References)
 	for _, resource := range canonicalResources {
-		referencesToNames(spec, resource, actualByID, actualIndex)
+		referencesToNames(spec, resource, actualByID, actualIndex, actual.RealmIDs...)
 	}
 	canonicalRelationships = normalizeRelationshipsForRoundTrip(spec, canonicalRelationships, actualIndex)
 	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(spec, canonicalResources, canonicalRelationships)
-	actualCanonicalResources, actualCanonicalRelationships := normalizeForApply(spec, actualResources, actualRelationships, nil, nil)
+	actualCanonicalResources, actualCanonicalRelationships := NormalizeExport(actual)
 	normalizedActualResources, normalizedActualRelationships := NormalizeRoundTrip(spec, actualCanonicalResources, actualCanonicalRelationships)
 
 	report := ComparisonReport{
@@ -413,7 +421,6 @@ func CompareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRe
 	// values (the parent is one of them), or else one that is not paired.
 	actualByKey := make(map[string][]int, len(normalizedActualResources))
 	paired := make([]bool, len(normalizedActualResources))
-	expectedKeys := make(map[string]struct{}, len(normalizedExpectedResources))
 	for i, resource := range normalizedActualResources {
 		key := roundTripResourceKey(spec, resource)
 		actualByKey[key] = append(actualByKey[key], i)
@@ -421,9 +428,9 @@ func CompareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRe
 	var unmatched []Resource
 	for _, resource := range normalizedExpectedResources {
 		key := roundTripResourceKey(spec, resource)
-		expectedKeys[key] = struct{}{}
+		unordered := spec.UnorderedFields(resource.Type)
 		match := slices.IndexFunc(actualByKey[key], func(i int) bool {
-			return !paired[i] && isValueSubset(resource.Data, normalizedActualResources[i].Data)
+			return !paired[i] && isMapSubset(resource.Data, normalizedActualResources[i].Data, unordered)
 		})
 		if match < 0 {
 			unmatched = append(unmatched, resource)
@@ -445,12 +452,8 @@ func CompareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRe
 			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: normalizedActualResources[actualByKey[key][rest]]})
 		}
 	}
-	for _, resource := range normalizedActualResources {
-		key := roundTripResourceKey(spec, resource)
-		if _, ok := expectedKeys[key]; ok {
-			continue
-		}
-		if isIgnoredActualResource(spec, resource) {
+	for i, resource := range normalizedActualResources {
+		if paired[i] || isIgnoredActualResource(spec, resource) {
 			continue
 		}
 		report.UnexpectedResources = append(report.UnexpectedResources, resource)
@@ -826,7 +829,20 @@ func (i resourceIndex) lookup(resourceType, identifier string) string {
 	return items[strings.TrimSpace(identifier)]
 }
 
-func isValueSubset(expected interface{}, actual interface{}) bool {
+func isMapSubset(expected, actual map[string]any, unordered []string) bool {
+	if len(expected) == 0 {
+		return len(actual) == 0
+	}
+	for key, value := range expected {
+		other, ok := actual[key]
+		if !ok || !isValueSubset(value, other, slices.Contains(unordered, key)) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValueSubset(expected interface{}, actual interface{}, unordered bool) bool {
 	// An export writes an empty object as null: a null, an empty object and an
 	// empty list are the same value.
 	if isBlank(expected) {
@@ -835,40 +851,24 @@ func isValueSubset(expected interface{}, actual interface{}) bool {
 	switch expectedTyped := expected.(type) {
 	case map[string]interface{}:
 		actualTyped, ok := actual.(map[string]interface{})
-		if !ok {
-			return false
-		}
-		for key, expectedValue := range expectedTyped {
-			actualValue, ok := actualTyped[key]
-			if !ok || !isValueSubset(expectedValue, actualValue) {
-				return false
-			}
-		}
-		return true
+		return ok && isMapSubset(expectedTyped, actualTyped, nil)
 	case []interface{}:
 		actualTyped, ok := actual.([]interface{})
 		if !ok || len(actualTyped) < len(expectedTyped) {
 			return false
 		}
-		// The server does not keep the order of a list of strings.
-		if expectedStrings, ok := sortedStrings(expectedTyped); ok {
-			actualStrings, ok := sortedStrings(actualTyped)
-			if !ok {
-				return false
-			}
-			for _, item := range expectedStrings {
-				at, found := slices.BinarySearch(actualStrings, item)
-				if !found {
+		// Both sets are sorted. Extra server values may precede a match.
+		for _, value := range expectedTyped {
+			for len(actualTyped) > 0 && !isValueSubset(value, actualTyped[0], false) {
+				if !unordered {
 					return false
 				}
-				actualStrings = slices.Delete(actualStrings, at, at+1)
+				actualTyped = actualTyped[1:]
 			}
-			return true
-		}
-		for idx := range expectedTyped {
-			if !isValueSubset(expectedTyped[idx], actualTyped[idx]) {
+			if len(actualTyped) == 0 {
 				return false
 			}
+			actualTyped = actualTyped[1:]
 		}
 		return true
 	default:

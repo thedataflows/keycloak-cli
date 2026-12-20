@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0014: Keep client secrets out of comparison reports
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: critical
 - **Labels**: [security, compare]
-- **Assignee**: none
+- **Assignee**: red-fields
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/kcapi/identity.go`](../../pkg/kcapi/identity.go), [`pkg/kcapi/knowledge.go`](../../pkg/kcapi/knowledge.go), [`pkg/output/output.go`](../../pkg/output/output.go)
 - **Closing commits**: none

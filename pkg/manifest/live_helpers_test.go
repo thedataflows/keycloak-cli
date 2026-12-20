@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
 // The helpers of the live tests are checked offline, so that a lax helper
@@ -25,6 +27,30 @@ func TestLiveRealmName_IsUniqueAndHasItsAge(t *testing.T) {
 	assert.True(t, liveRealmIsStale(liveRealmPrefix+"1800000000", now.Add(liveStaleAfter+time.Second)), "the name of an earlier version of the tests")
 	assert.False(t, liveRealmIsStale("master", now.Add(liveStaleAfter+time.Second)))
 	assert.False(t, liveRealmIsStale(liveRealmPrefix+"mine", now.Add(liveStaleAfter+time.Second)), "no time in the name")
+}
+
+func TestLiveCostUnavailable(t *testing.T) {
+	resources := []manifest.Resource{
+		{Type: "realm", Data: map[string]any{"organizationsEnabled": false}},
+		{Type: "client", Data: map[string]any{"id": "plain"}},
+		{Type: "client", Data: map[string]any{"id": "protected", "authorizationServicesEnabled": true}},
+	}
+	for _, tc := range []struct {
+		resource, detail string
+		status           int
+		optional         bool
+	}{
+		{"user", "master", 404, false},
+		{"client", "master", 500, false},
+		{"organization", "master", 404, true},
+		{"organization", "master", 500, false},
+		{"scope", "client:plain", 404, true},
+		{"resource", "client:plain", 404, true},
+		{"resource", "client:protected", 404, false},
+	} {
+		failure := manifest.FetchFailure{Resource: tc.resource, Detail: tc.detail, NotFound: tc.status == 404, Err: &kcapi.Error{Status: tc.status}}
+		assert.Equal(t, tc.optional, liveCostUnavailable(failure, resources), "%s", failure)
+	}
 }
 
 func TestLiveFetchClass(t *testing.T) {

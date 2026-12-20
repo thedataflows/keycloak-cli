@@ -427,7 +427,7 @@ func (e *liveEnv) exportAs(t *testing.T, realm, format string) string {
 		}
 		t.Errorf("fetch failure in realm %s: %s", realm, failure)
 	}
-	resources, relationships := manifest.NormalizeForApply(e.svc.Spec(), report.Resources, report.Relationships, report.RealmIDs...)
+	resources, relationships := manifest.NormalizeExport(report)
 	resources = output.SanitizeResources(resources, []string{"containerId"})
 	var payload interface{} = map[string]interface{}{"resources": resources, "relationships": relationships}
 	if len(relationships) == 0 {

@@ -24,3 +24,8 @@ type Service interface {
 func New() Service {
 	return internal.New()
 }
+
+// SetEnvTokens saves the token pair together in .env and updates the process environment.
+func SetEnvTokens(accessKey, refreshKey string, token oauth2.Token) error {
+	return internal.SetEnvTokens(accessKey, refreshKey, token)
+}

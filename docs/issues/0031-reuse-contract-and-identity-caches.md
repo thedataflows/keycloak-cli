@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0031: Reuse contract and identity caches
 
 - **Type**: task
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: low
 - **Labels**: [performance, validation]
-- **Assignee**: none
+- **Assignee**: red-proof
 - **Related**: none
 - **Related code**: [`pkg/kcapi/contracts.go`](../../pkg/kcapi/contracts.go), [`pkg/kcapi/resolver.go`](../../pkg/kcapi/resolver.go), [`pkg/kcapi/identity.go`](../../pkg/kcapi/identity.go), [`pkg/manifest/service.go`](../../pkg/manifest/service.go)
 - **Closing commits**: none

@@ -58,6 +58,12 @@ func (k RelationshipKind) Pattern() RelationshipOperationPattern {
 	}
 }
 
+// TakesObject reports whether the write expects an object in addition to its path parameters.
+func (p RelationshipOperationPattern) TakesObject(spec *Spec) bool {
+	contract, err := spec.OperationContract(spec.RealmCollectionPath()+"/"+p.RelationshipTemplate, p.RelationshipMethod)
+	return err == nil && schemaHasType(contract.RequestBodySchema, "object")
+}
+
 // ParamTypesFor returns the resource types corresponding to path parameters for
 // this relationship kind.
 func (k RelationshipKind) ParamTypesFor(param string) string {
@@ -137,9 +143,11 @@ func (r *Registry) Register(kind RelationshipKind) {
 	if readPath != "" {
 		r.byPath[readPath] = kind
 	}
-	writeTemplate := writeTemplateKey(kind.WriteTemplate)
-	if writeTemplate != "" {
-		r.byWriteTemplate[writeTemplate] = kind
+	// Some relationships POST to a collection but DELETE an individual item.
+	for _, template := range []string{kind.WriteTemplate, kind.DeleteTemplate} {
+		if key := writeTemplateKey(template); key != "" {
+			r.byWriteTemplate[key] = kind
+		}
 	}
 	r.kinds[kind.Name] = kind
 }
@@ -169,7 +177,7 @@ func writeTemplateKey(template string) string {
 	return wildcardPath(normalizeRelationshipPath(template))
 }
 
-// ByWriteTemplate looks up a relationship kind by its write template. A
+// ByWriteTemplate looks up a kind by its write or delete template. A
 // {placeholder} matches any parameter name.
 func (r *Registry) ByWriteTemplate(template string) (RelationshipKind, bool) {
 	kind, ok := r.byWriteTemplate[writeTemplateKey(template)]
@@ -398,8 +406,10 @@ func ApplyRelationshipOverrides(r *Registry, overrides []RelationshipOverride) e
 				if key := readPathKey(stored.ReadPath); r.byPath[key].Name == stored.Name {
 					delete(r.byPath, key)
 				}
-				if key := writeTemplateKey(stored.WriteTemplate); r.byWriteTemplate[key].Name == stored.Name {
-					delete(r.byWriteTemplate, key)
+				for _, template := range []string{stored.WriteTemplate, stored.DeleteTemplate} {
+					if key := writeTemplateKey(template); r.byWriteTemplate[key].Name == stored.Name {
+						delete(r.byWriteTemplate, key)
+					}
 				}
 			}
 			delete(r.kinds, override.Name)

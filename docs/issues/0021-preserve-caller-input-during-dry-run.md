@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0021: Preserve caller input during dry run
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [apply, dry-run]
-- **Assignee**: none
+- **Assignee**: red-apply
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/manifest/conformance_apply_idempotent_test.go`](../../pkg/manifest/conformance_apply_idempotent_test.go)
 - **Closing commits**: none

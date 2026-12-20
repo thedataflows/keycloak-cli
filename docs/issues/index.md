@@ -14,6 +14,10 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## Open
 
+*No open issues.*
+
+## In Progress
+
 The next issue number is `0032`. The audit numbers refer to the review of
 `738def5`. Start with [ISSUE 0026](0026-enforce-a-shared-2-gib-test-memory-limit.md)
 before running tests. Use only the [contained test task](../../README.md#development).
@@ -40,10 +44,6 @@ before running tests. Use only the [contained test task](../../README.md#develop
 | [0029](0029-keep-one-spec-snapshot-for-each-request.md) | 18 | Keep one spec snapshot for each request | medium |
 | [0030](0030-verify-live-conformance-against-the-returned-state.md) | 19 | Verify live conformance against the returned state | medium |
 | [0031](0031-reuse-contract-and-identity-caches.md) | 20 | Reuse contract and identity caches | low |
-
-## In Progress
-
-*No issues in progress.*
 
 ## Done
 

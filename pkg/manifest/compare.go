@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -29,6 +30,11 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	if err != nil {
 		return ComparisonReport{}, err
 	}
+	for _, failure := range fetched.Failures {
+		if !failure.NotFound {
+			return ComparisonReport{}, fmt.Errorf("incomplete comparison: %s", failure)
+		}
+	}
 
 	// A fetch with a depth returns each child type and the relationships of
 	// the parents. Only what the manifest has is compared.
@@ -48,18 +54,17 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 			}
 		}
 	}
-	actual := slices.DeleteFunc(slices.Clone(fetched.Resources), func(resource Resource) bool {
+	fetched.Resources = slices.DeleteFunc(fetched.Resources, func(resource Resource) bool {
 		if _, ownerOnly := owners[resource.Type]; ownerOnly {
 			return true
 		}
 		_, inManifest := nested[resource.Type+"<"+resource.ParentType]
 		return resource.ParentType != "" && !inManifest
 	})
-	actualRelationships := fetched.Relationships
 	if len(relationships) == 0 {
-		actualRelationships = nil
+		fetched.Relationships = nil
 	}
-	return CompareRoundTrip(s.Spec(), resources, relationships, actual, actualRelationships), nil
+	return compareRoundTrip(resources, relationships, fetched), nil
 }
 
 // compareFetchResources returns the types that a compare fetches: the types

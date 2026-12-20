@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0027: Compare ordered lists and count duplicate resources
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [compare, apply]
-- **Assignee**: none
+- **Assignee**: red-fields
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md), [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/manifest.go`](../../pkg/manifest/manifest.go), [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/manifest/conformance_apply_compare_test.go`](../../pkg/manifest/conformance_apply_compare_test.go), [`pkg/manifest/conformance_review3_test.go`](../../pkg/manifest/conformance_review3_test.go)
 - **Closing commits**: none

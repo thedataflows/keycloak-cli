@@ -48,7 +48,12 @@ func declaresPaging(contract OperationContract, offsetParam, sizeParam string) b
 // an error: the server ignores first and the walk would not end. An empty body ends the walk, returning whatever has accumulated so
 // far (nil when nothing did).
 func (c *Client) ListAll(ctx context.Context, call Call) ([]json.RawMessage, error) {
-	spec, _ := c.snapshot()
+	return c.Snapshot().listAll(ctx, call, false)
+}
+
+// listAll runs on a snapshot. Only graph edges can return a single object.
+func (c *Client) listAll(ctx context.Context, call Call, allowObject bool) ([]json.RawMessage, error) {
+	spec := c.spec
 	// A resolve failure leaves paged false; the Invoke below reports it.
 	op, _, _ := resolveCall(spec, call)
 	offsetParam, sizeParam := spec.QueryParamName(QueryParamPageOffset), spec.QueryParamName(QueryParamPageSize)
@@ -76,6 +81,9 @@ func (c *Client) ListAll(ctx context.Context, call Call) ([]json.RawMessage, err
 		}
 		if raw == nil {
 			return all, mismatch // empty body: nothing more to page
+		}
+		if allowObject && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+			return append(all, raw), mismatch
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {

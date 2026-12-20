@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0019: Reject incomplete comparisons
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [compare, fetch]
-- **Assignee**: none
+- **Assignee**: red-fields
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/compare.go`](../../pkg/manifest/compare.go), [`pkg/manifest/fetch_relationships.go`](../../pkg/manifest/fetch_relationships.go), [`cmd/compare_test.go`](../../cmd/compare_test.go)
 - **Closing commits**: none

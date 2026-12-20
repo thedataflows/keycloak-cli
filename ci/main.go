@@ -1,8 +1,7 @@
 // Command ci runs the tests of the repository in Dagger containers.
-// mise-tasks/ci/test.sh starts it on a Dagger engine container that has a kernel memory limit; each container
-// of this program is a child of that engine, so the limit applies to all of them together.
+// The task places both this client and the engine in one memory-limited slice.
 //
-// Usage from the repository root: dagger api with-session go -C ci run . [unit] [e2e]
+// Usage from the repository root: mise run ci:test [unit] [race] [e2e]
 // CI_RUN is the go test -run pattern of e2e (default TestLive_).
 package main
 
@@ -22,17 +21,9 @@ const (
 	// The live tests ran on a 26.7.1 server (docs/adr/conformance-2026-12-19.md).
 	keycloakImage = "quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6"
 
-	// printLimit prints the memory limit of the nearest cgroup that has one. A private cgroup namespace hides
-	// the cgroup of the engine; the result is then "max" and the proof of the limit is the output of the task.
-	printLimit = `d=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
-while m=$(cat "$d/memory.max" 2>/dev/null); [ "${m:-max}" = max ] && [ "$d" != /sys/fs/cgroup ]; do d=${d%/*}; done
-echo "memory.max in the test container: ${m:-max} bytes ($d)"
-`
-	unitTests = "go vet ./... && go test -p 1 -count=1 ./..."
+	unitTests = "go vet -p 1 ./... && go test -p 1 -count=1 ./..."
+	raceTests = "go test -p 1 -race -count=1 -run TestAudit -v ./pkg/auth/... ./pkg/kcapi ./pkg/manifest ./pkg/mcpserver"
 	liveTests = `go test -p 1 -count=1 -run "$CI_RUN" -v -timeout 60m ./pkg/manifest/`
-	// oomProof is the hidden suite "oomproof": tail keeps 2 GiB with no line end in memory. With a limit
-	// below 2 GiB the kernel stops it (exit code 137): the proof that the limit of the engine is active.
-	oomProof = "head -c 2G /dev/zero | tail > /dev/null"
 )
 
 func main() {
@@ -47,9 +38,13 @@ func run(ctx context.Context, suites []string) error {
 		suites = []string{"unit"}
 	}
 	for _, suite := range suites {
-		if suite != "unit" && suite != "e2e" && suite != "oomproof" {
-			return fmt.Errorf("unknown suite %q (use unit or e2e)", suite)
+		if suite != "unit" && suite != "e2e" && suite != "race" {
+			return fmt.Errorf("unknown suite %q (use unit, race or e2e)", suite)
 		}
+	}
+	want := os.Getenv("CI_ENGINE_HOST")
+	if want == "" || os.Getenv("DAGGER_SESSION_PORT") == "" {
+		return fmt.Errorf("no limited Dagger session; run mise run ci:test")
 	}
 	root, err := filepath.Abs("..")
 	if err != nil {
@@ -61,6 +56,14 @@ func run(ctx context.Context, suites []string) error {
 	}
 	defer conn.Close()
 	c := core.NewQuery(conn)
+	got, err := c.Engine().Name(ctx)
+	if err != nil {
+		return fmt.Errorf("verify Dagger engine: %w", err)
+	}
+	if got != want {
+		return fmt.Errorf("wrong Dagger engine: got %q, want %q; no test ran", got, want)
+	}
+	fmt.Println("Verified Dagger engine:", got)
 
 	// No build output, no git data and no secret file goes to the engine.
 	exclude := []string{".git", "tmp", "dist", "graft", "keycloak-cli", "**/.env", "**/.*.env"}
@@ -74,7 +77,8 @@ func run(ctx context.Context, suites []string) error {
 		WithMountedCache("/root/.cache/go-build", c.CacheVolume("keycloak-cli-gobuild")).
 		WithEnvVariable("GOFLAGS", "-mod=vendor").
 		WithEnvVariable("GOPROXY", "off").
-		WithEnvVariable("GOMEMLIMIT", "1500MiB").
+		WithEnvVariable("GOMAXPROCS", "2").
+		WithEnvVariable("GOMEMLIMIT", "640MiB").
 		WithEnvVariable("KEYCLOAK_VERSION", "26.7.4").
 		WithDirectory("/src", src).
 		WithWorkdir("/src").
@@ -86,10 +90,10 @@ func run(ctx context.Context, suites []string) error {
 		switch suite {
 		case "e2e":
 			ctr, script = withKeycloak(c, tests).WithEnvVariable("CI_RUN", pattern), liveTests
-		case "oomproof":
-			script = oomProof
+		case "race":
+			script = raceTests
 		}
-		if err := sh(ctx, ctr, printLimit+script); err != nil {
+		if err := sh(ctx, ctr, script); err != nil {
 			return fmt.Errorf("%s: %w", suite, err)
 		}
 	}
@@ -102,13 +106,14 @@ func withKeycloak(c *core.Query, ctr *core.Container) *core.Container {
 	keycloak := c.Container().From(keycloakImage).
 		WithEnvVariable("KC_BOOTSTRAP_ADMIN_USERNAME", "admin").
 		WithEnvVariable("KC_BOOTSTRAP_ADMIN_PASSWORD", "admin").
-		WithEnvVariable("JAVA_OPTS_KC_HEAP", "-Xmx768m").
+		WithEnvVariable("JAVA_OPTS_KC_HEAP", "-Xmx512m -XX:ActiveProcessorCount=2").
 		WithExposedPort(8080).
 		AsService(core.ContainerAsServiceOpts{Args: []string{"start-dev"}, UseEntrypoint: true})
 	return ctr.WithServiceBinding("keycloak", keycloak).
 		WithEnvVariable("KEYCLOAK_LIVE_BASE_URL", "http://keycloak:8080").
 		WithEnvVariable("KEYCLOAK_LIVE_USERNAME", "admin").
 		WithEnvVariable("KEYCLOAK_LIVE_PASSWORD", "admin").
+		WithEnvVariable("KEYCLOAK_LIVE_COST_REALM", "master").
 		WithEnvVariable("KEYCLOAK_LIVE_REALMS", "master")
 }
 

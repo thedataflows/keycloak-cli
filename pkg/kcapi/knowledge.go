@@ -14,18 +14,19 @@ import (
 // with no path (bytes, URL) has the built-in values. Each Spec has its own
 // knowledge. Nothing changes it after the Spec is made, so reads need no lock.
 type knowledge struct {
-	registry     *Registry
-	paramTypes   func(kind string) map[string]string
-	identifiers  map[string][]string
-	display      map[string]string
-	volatile     map[string][]string
-	writeOnly    map[string][]string
-	nameFields   []string
-	sortKeys     []string
-	volatileSet  map[string]struct{}
-	writeOnlySet map[string]map[string]struct{}
-	builtIns     map[string][]string
-	doNotCreate  map[string][]string
+	registry    *Registry
+	paramTypes  func(kind string) map[string]string
+	identifiers map[string][]string
+	display     map[string]string
+	volatile    map[string][]string
+	writeOnly   map[string][]string
+	nameFields  []string
+	sortKeys    []string
+	volatileFields
+	volatileByType map[string]volatileFields
+	writeOnlySet   map[string]map[string]struct{}
+	builtIns       map[string][]string
+	doNotCreate    map[string][]string
 }
 
 // noKnowledge is the panic value of a Spec that was not made by a constructor.
@@ -59,7 +60,15 @@ func newKnowledge() *knowledge {
 
 // seal makes the field sets from the field tables.
 func (k *knowledge) seal() {
-	k.volatileSet, k.writeOnlySet = mergedVolatileFields(fieldSets(k.volatile)), fieldSets(k.writeOnly)
+	// Only the untyped JSON helpers need the union of all field names.
+	k.volatileFields = volatileFieldSet(nil)
+	k.volatileByType = make(map[string]volatileFields, len(k.volatile))
+	for kind, fields := range k.volatile {
+		k.volatileByType[kind] = volatileFieldSet(fields)
+		maps.Copy(k.volatileFields, k.volatileByType[kind])
+	}
+	k.volatileByType[""] = volatileFieldSet([]string{"id"})
+	k.writeOnlySet = fieldSets(k.writeOnly)
 }
 
 // loadKnowledge returns the built-in values with the override files of the
@@ -123,13 +132,23 @@ func (s *Spec) StripVolatileFields(resource Resource) Resource {
 // compare: each list of named objects is sorted by its sort key, and the
 // volatile fields are removed when stripVolatile is set.
 func (s *Spec) NormalizeValueForRoundTrip(value interface{}, stripVolatile bool) interface{} {
-	return s.k().normalizeValue(value, stripVolatile, true)
+	var fields volatileFields
+	if stripVolatile {
+		fields = s.k().volatileFields
+	}
+	return s.k().normalizeValue(value, fields, true)
 }
 
 // WithoutVolatileFields returns a copy of a parsed JSON value with no
 // volatile field. Each list keeps its order: an update writes the order.
 func (s *Spec) WithoutVolatileFields(value interface{}) interface{} {
-	return s.k().normalizeValue(value, true, false)
+	return s.k().normalizeValue(value, s.k().volatileFields, false)
+}
+
+// WithoutVolatileFieldsFor applies the volatile rules for this type but keeps
+// explicit write-only values, which may require an update.
+func (s *Spec) WithoutVolatileFieldsFor(resourceType string, data map[string]interface{}) map[string]interface{} {
+	return s.k().normalizeMap(data, s.k().volatileFor(resourceType), false, resourceType)
 }
 
 // IdentifierOf returns the value of the first identifier field of the type
@@ -179,11 +198,6 @@ func (k *knowledge) matchesName(names []string, resource Resource) bool {
 	return false
 }
 
-func (k *knowledge) isVolatile(name string) bool {
-	_, ok := k.volatileSet[strings.ToLower(strings.TrimSpace(name))]
-	return ok
-}
-
 // cloneResource makes the clone. realmField is the data field that holds the
 // name of the realm of a resource (Spec.rootNameField).
 func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]struct{}, realmField string) Resource {
@@ -194,7 +208,7 @@ func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]stru
 		ParentType: resource.ParentType,
 	}
 	if len(resource.Data) > 0 {
-		clone.Data = k.normalizeMap(resource.Data, true, false)
+		clone.Data = k.normalizeMap(resource.Data, k.volatileFor(resource.Type), false, resource.Type)
 	}
 	if clone.Realm == "" {
 		clone.Realm = rawStringField(clone.Data, realmField)
@@ -214,31 +228,43 @@ func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]stru
 	return clone
 }
 
-func (k *knowledge) normalizeMap(values map[string]interface{}, stripVolatile, sortLists bool) map[string]interface{} {
+func (k *knowledge) normalizeMap(values map[string]interface{}, fields volatileFields, sortLists bool, resourceType string) map[string]interface{} {
 	if len(values) == 0 {
 		return nil
 	}
 
 	result := make(map[string]interface{}, len(values))
 	for key, value := range values {
-		if stripVolatile && k.isVolatile(key) {
+		if fields != nil && fields.isVolatile(key) {
 			continue
 		}
 		// attributes and config hold user data: a volatile name in them stays.
-		result[key] = k.normalizeValue(value, stripVolatile && key != "attributes" && key != "config", sortLists)
+		nested := fields
+		if key == "attributes" || key == "config" {
+			nested = nil
+		} else if _, object := value.(map[string]interface{}); object && resourceType != "" {
+			// An embedded deferred object has its own server-managed fields.
+			for _, rule := range k.registry.fieldRules {
+				if rule.Role == FieldRuleDeferred && rule.Type == resourceType && rule.Field == key {
+					nested = k.volatileFor(rule.Target)
+					break
+				}
+			}
+		}
+		result[key] = k.normalizeValue(value, nested, sortLists)
 	}
 	return result
 }
 
-func (k *knowledge) normalizeValue(value interface{}, stripVolatile, sortLists bool) interface{} {
+func (k *knowledge) normalizeValue(value interface{}, fields volatileFields, sortLists bool) interface{} {
 	switch typed := value.(type) {
 	case map[string]interface{}:
-		return k.normalizeMap(typed, stripVolatile, sortLists)
+		return k.normalizeMap(typed, fields, sortLists, "")
 	case []interface{}:
 		normalized := make([]interface{}, len(typed))
 		canSort := sortLists
 		for idx, item := range typed {
-			normalized[idx] = k.normalizeValue(item, stripVolatile, sortLists)
+			normalized[idx] = k.normalizeValue(item, fields, sortLists)
 			if _, ok := k.sortIdentity(normalized[idx]); !ok {
 				canSort = false
 			}

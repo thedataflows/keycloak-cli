@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0025: Generate complete manifests without damaging existing files
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [generate, output]
-- **Assignee**: none
+- **Assignee**: red-io
 - **Related**: none
 - **Related code**: [`cmd/generate.go`](../../cmd/generate.go), [`cmd/generate_test.go`](../../cmd/generate_test.go), [`pkg/output/output.go`](../../pkg/output/output.go), [`pkg/manifest/manifest.go`](../../pkg/manifest/manifest.go)
 - **Closing commits**: none

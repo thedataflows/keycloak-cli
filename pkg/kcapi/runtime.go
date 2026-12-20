@@ -389,6 +389,17 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 	}, true, nil
 }
 
+// A redirect can turn a PUT into a GET. Keep the original status for writes
+// without changing the configured client or its redirect policy for reads.
+func (r *RuntimeClient) do(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodGet || req.Method == http.MethodHead {
+		return r.httpClient.Do(req)
+	}
+	client := *r.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client.Do(req)
+}
+
 func (r *RuntimeClient) CreateResource(ctx context.Context, resource Resource) (int, string, error) {
 	contract, err := r.resolveResourceContract(resource, http.MethodPost)
 	if err != nil {
@@ -420,13 +431,13 @@ func (r *RuntimeClient) CreateResource(ctx context.Context, resource Resource) (
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := r.httpClient.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return 0, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode < http.StatusMultipleChoices {
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return resp.StatusCode, extractCreatedID(resp), nil
 	}
 	return resp.StatusCode, "", r.readErrorBody(resp)
@@ -477,13 +488,13 @@ func (r *RuntimeClient) DeleteResource(ctx context.Context, resource Resource) (
 		return 0, err
 	}
 
-	resp, err := r.httpClient.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode < http.StatusMultipleChoices {
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return resp.StatusCode, nil
 	}
 	return resp.StatusCode, r.readErrorBody(resp)
@@ -536,7 +547,7 @@ func (r *RuntimeClient) ExecuteRelationship(ctx context.Context, rel Relationshi
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := r.httpClient.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -579,13 +590,13 @@ func (r *RuntimeClient) resourceOperation(ctx context.Context, resource Resource
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := r.httpClient.Do(req)
+	resp, err := r.do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode < http.StatusMultipleChoices {
+	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return resp.StatusCode, nil
 	}
 	return resp.StatusCode, r.readErrorBody(resp)

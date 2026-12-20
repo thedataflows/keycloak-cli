@@ -33,16 +33,7 @@ func (c *AdminTokenCmd) Run(ctx *kong.Context, cli *CLI) error {
 
 	// set tokens to env vars if requested
 	if c.SetEnv {
-		tokens := []struct{ key, value string }{
-			{c.AccessTokenEnv, tr.AccessToken},
-			{c.RefreshTokenEnv, tr.RefreshToken},
-		}
-		for _, token := range tokens {
-			if err := authService.SetEnvToken(token.key, token.value, ".env"); err != nil {
-				return err
-			}
-		}
-		return nil
+		return auth.SetEnvTokens(c.AccessTokenEnv, c.RefreshTokenEnv, tr)
 	}
 
 	fmt.Println(tr.AccessToken)

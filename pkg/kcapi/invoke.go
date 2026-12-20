@@ -153,14 +153,14 @@ func (c *Client) InvokeResponse(ctx context.Context, call Call) (Response, error
 		return Response{}, classifyError(err, 0, callLabel(call))
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := runtime.do(req)
 	if err != nil {
 		return Response{}, &Error{Kind: KindNetwork, Op: callLabel(call), Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInvokeResponseBytes+1))
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return Response{}, classifyError(newHTTPError(resp.StatusCode, raw), 0, callLabel(call))
 	}
 	if readErr != nil {

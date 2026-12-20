@@ -129,6 +129,16 @@ func (c *Client) snapshot() (*Spec, *RuntimeClient) {
 	return c.spec, c.runtime
 }
 
+// Snapshot returns an independent client with the current spec and runtime.
+// Use it when checking and executing an operation must agree across Reload.
+func (c *Client) Snapshot() *Client {
+	spec, runtime := c.snapshot()
+	return &Client{
+		spec: spec, runtime: runtime, http: c.http, tokens: c.tokens,
+		timeout: c.timeout, specSource: c.specSource,
+	}
+}
+
 // Spec returns the loaded OpenAPI spec.
 func (c *Client) Spec() *Spec {
 	if c == nil {

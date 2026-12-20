@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0022: Show all planned relationship removals in dry run
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [apply, dry-run, reconcile]
-- **Assignee**: none
+- **Assignee**: red-apply
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/manifest/references.go`](../../pkg/manifest/references.go), [`pkg/manifest/apply_reconcile_e2e_test.go`](../../pkg/manifest/apply_reconcile_e2e_test.go)
 - **Closing commits**: none

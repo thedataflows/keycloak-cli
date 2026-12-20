@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0013: Honor explicit relationship deletes during reconciliation
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: critical
 - **Labels**: [apply, reconcile]
-- **Assignee**: none
+- **Assignee**: red-apply
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go), [`pkg/kcapi/relationships.go`](../../pkg/kcapi/relationships.go), [`pkg/manifest/apply_reconcile_test.go`](../../pkg/manifest/apply_reconcile_test.go)
 - **Closing commits**: none

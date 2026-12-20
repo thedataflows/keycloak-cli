@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0024: Reject redirected writes that do not update Keycloak
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [transport, apply]
-- **Assignee**: none
+- **Assignee**: red-transport
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/kcapi/runtime.go`](../../pkg/kcapi/runtime.go), [`pkg/kcapi/invoke.go`](../../pkg/kcapi/invoke.go), [`pkg/manifest/admin_test.go`](../../pkg/manifest/admin_test.go)
 - **Closing commits**: none

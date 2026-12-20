@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0030: Verify live conformance against the returned state
 
 - **Type**: task
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [tests, conformance]
-- **Assignee**: none
+- **Assignee**: red-proof
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md), [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md), [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [ADR 0004](../adr/0004-full-spec-object-coverage.md), [ADR 0005](../adr/0005-deduced-relationships-from-admin-guide.md)
 - **Related code**: [`pkg/manifest/live_conformance_test.go`](../../pkg/manifest/live_conformance_test.go), [`pkg/manifest/live_env_test.go`](../../pkg/manifest/live_env_test.go), [`cmd/fetch.go`](../../cmd/fetch.go), [`pkg/manifest/conformance_roundtrip_subsets_test.go`](../../pkg/manifest/conformance_roundtrip_subsets_test.go)
 - **Closing commits**: none

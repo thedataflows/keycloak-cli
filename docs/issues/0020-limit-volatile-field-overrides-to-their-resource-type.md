@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0020: Limit volatile field overrides to their resource type
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [registry, export]
-- **Assignee**: none
+- **Assignee**: red-fields
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [ADR 0005](../adr/0005-deduced-relationships-from-admin-guide.md)
 - **Related code**: [`pkg/kcapi/field_overrides.go`](../../pkg/kcapi/field_overrides.go), [`pkg/kcapi/knowledge.go`](../../pkg/kcapi/knowledge.go), [`pkg/manifest/apply.go`](../../pkg/manifest/apply.go)
 - **Closing commits**: none

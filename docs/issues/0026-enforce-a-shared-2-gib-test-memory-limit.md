@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0026: Enforce a shared 2 GiB test memory limit
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: critical
 - **Labels**: [ci, memory]
-- **Assignee**: none
+- **Assignee**: isolate
 - **Related**: none
 - **Related code**: [`mise-tasks/ci/test.sh`](../../mise-tasks/ci/test.sh), [`ci/main.go`](../../ci/main.go), [`internal/testutil/limit_linux.go`](../../internal/testutil/limit_linux.go)
 - **Closing commits**: none

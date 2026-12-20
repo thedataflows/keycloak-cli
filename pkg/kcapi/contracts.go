@@ -256,9 +256,9 @@ func withoutNullProperties(value interface{}) interface{} {
 }
 
 func (s *Spec) ValidateResource(resource Resource, method string) error {
-	contracts, err := s.ResourceContracts()
-	if err != nil {
-		return err
+	var contracts map[string]ResourceContract
+	if s != nil {
+		contracts = s.Resolver().contracts
 	}
 	resourceType := strings.TrimSpace(resource.Type)
 	contract, ok := contracts[resourceType]
@@ -295,10 +295,7 @@ func ValidateResources(spec *Spec, resources []Resource, deleteMode bool) error 
 	if spec == nil || len(resources) == 0 {
 		return nil
 	}
-	contracts, err := spec.ResourceContracts()
-	if err != nil {
-		return err
-	}
+	contracts := spec.Resolver().contracts
 	validationErrors := make([]error, 0)
 	for idx := range resources {
 		method := ""

@@ -172,13 +172,15 @@ Flags:
 
 Relationships:
 
-- Without `--reconcile`, `upload` never removes relationships.
-- With `--reconcile`, `upload` removes relationships that the manifest does not list. It does this only for the same relationship kind under a parent that the manifest names. It applies additions before removals.
+- Use `delete: true` to remove one relationship. If the manifest only requests that deletion, other relationships stay in place, even with `--reconcile`.
+- With `--reconcile`, `upload` removes unlisted relationships only for the parent and relationship kind in the desired set. It adds replacements first. If an addition fails, it keeps the existing relationships for that parent, even with `--continue-on-error`.
+- Use `--dry-run` to see the planned additions and removals. It resolves names for existing objects without writing to Keycloak.
 
 Apply order and results:
 
 - `upload` applies realm flow bindings and `defaultRole` in a second realm update, after all other resources.
-- If a lookup for an existing resource fails with an error that is not a 404, the result for that resource is a failure.
+- If the object lookup returns 404, `upload` can search the collection by name. A failed collection read is an error, not proof that the object is absent. `upload` does not write that object.
+- A redirect from a write request is a failure. `upload` does not follow it to a login page.
 - `upload` exits non-zero when a resource failed. This is also true with `--continue-on-error`. It writes the results first.
 - If the `--output` file exists and `--force` is not set, `upload` fails before it sends a request.
 
@@ -251,13 +253,15 @@ Flags:
 | `--with-password-policies`    |       | `1`          | Number of password policies                            |
 | `--with-security-defenses`    |       | `1`          | Generate security defenses                             |
 
-Output: `realm.<format>` and, when needed, `relationships.<format>` in the output directory. When output is a single file, only the realm resources are written; stdout includes both resources and relationships when relationships are generated.
+- Directory: `realm.<format>` and, when needed, `relationships.<format>`. If `relationships.<format>` exists but the new realm has no relationships, `generate` leaves both files unchanged and returns an error, even with `--overwrite`. Use an empty directory.
+- Single file: realm resources only. In TOML, `resources` holds the resource list. An encoding error leaves the existing file intact.
+- Standard output: when the realm has relationships, JSON contains `resources` and `relationships` in one document.
 
 ### `compare`
 
-Compare local manifests with fetched Keycloak state. Exits with an error if states differ.
+Compare local manifests with fetched Keycloak state. The command exits with an error if the states differ or a required read fails. An incomplete read cannot give a match.
 
-The command calls the library function `manifest.Service.Compare`. The function reads from the realm the types of the manifest, its nested types to the depth of the manifest, and the relationships when the manifest has relationships. It compares only what the manifest has.
+`manifest.Service.Compare` reads the resource types and nesting depth in the manifest. It reads relationships when the manifest lists them. Within that selection, it reports extra copies of a resource. As in `upload`, list order matters unless the field rule is `unordered`. Comparison reports omit the client `secret`.
 
 ```bash
 # Compare a directory against a realm
@@ -398,7 +402,7 @@ Flags:
 
 Access tokens expire; you normally never need to run `admin-token` by hand. Every command resolves its token through the same path: `KEYCLOAK_ACCESS_TOKEN` is used as long as it parses and is unexpired, then renewed via `KEYCLOAK_REFRESH_TOKEN`. When neither works — missing, expired, or rejected refresh — the CLI automatically requests a fresh token with the same password grant `admin-token` runs, using `KEYCLOAK_USERNAME`/`KEYCLOAK_PASSWORD` (or `KC_BOOTSTRAP_ADMIN_USERNAME`/`KC_BOOTSTRAP_ADMIN_PASSWORD`, default `admin`/`admin`) and `KEYCLOAK_REALM` (default `master`), and writes both tokens back to the environment and `.env` exactly like `admin-token --set-env`. If that grant is also rejected, the command fails with the underlying error and a hint to run `admin-token` manually.
 
-Token refresh uses the realm in `KEYCLOAK_REALM` (default `master`). The CLI writes `.env` with file mode `0600`. The CLI does not write tokens or passwords to the debug log.
+Token refresh uses the realm in `KEYCLOAK_REALM` (default `master`). The CLI uses an empty `.env.lock` file to prevent simultaneous updates. On renewal, it saves both tokens together by replacing `.env` with an owner-only file (`0600`). The CLI does not write tokens or passwords to the debug log.
 
 ### `version`
 
@@ -798,8 +802,9 @@ The only way to run the tests is the task `ci:test`. It is not permitted to run 
 
 ```bash
 mise run ci:test                # go vet and the unit tests (the suite `unit`)
+mise run ci:test race           # focused audit tests with the Go race detector
 mise run ci:test e2e            # the live conformance tests against a new Keycloak server
-mise run ci:test unit e2e       # the two suites
+mise run ci:test unit race e2e  # all three suites
 mise run ci:test down           # remove the engine container; the cache stays
 mise run ci:test down --volumes # remove the engine container and the cache volume
 ```
@@ -808,20 +813,17 @@ Requirements:
 
 - Podman.
 - The Dagger CLI. `mise.toml` pins the version: run `mise install`.
-- A systemd user session that delegates the memory controller.
-- `numfmt`.
+- Linux with cgroup v2 and a systemd user session that delegates the memory controller.
+- `numfmt` and `flock`.
 - Go on the host, for the small program in `ci/`.
 - Network access, for the container images and the Go modules of `ci/`.
 
 How it works:
 
 - The task starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman. The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for `e2e` a Keycloak server.
-- `CI_MEMORY` is the memory limit of the engine container (default `6g`, no swap). The Linux kernel enforces it on all these processes together, so a test that uses too much memory is stopped in the container. The task refuses a `CI_MEMORY` that is more than half of the memory of the computer.
-- The host side (the Dagger CLI and the `ci/` program) runs in its own cgroup with a limit of 2 GiB and no swap.
-- The task refuses to run when the limit is not active: the configuration of Podman and the cgroup file of the kernel must agree.
-- The task fails when the session did not use the limited engine (the peak memory of the engine did not go up).
-- The task prints the peak memory of the engine and the number of processes that the kernel stopped at the limit.
-- The engine container stops at the end of each run.
+- The runner, Dagger engine, test processes and Keycloak share one systemd user slice. `CI_MEMORY` defaults to `1984m` (1,984 MiB), leaving 64 MiB below the maximum of `2g` (2 GiB). Swap is off. Only one run can use the slice at a time.
+- Before any test starts, the task checks the kernel memory and swap limits and confirms that the runner and engine are in the slice. The Dagger session must identify the engine started for this run. A failed check stops the run.
+- The task prints the shared memory peak, the `max`, `oom` and `oom_kill` counters from `memory.events`, and the exit status. If the kernel kills a process for lack of memory, the task fails even if the tests pass. It removes the engine container on exit and keeps the cache.
 - Files with the name `.env` or `.*.env`, in each directory, are not uploaded to the engine. The same is true for `.git`, `tmp`, `dist`, `graft` and the `keycloak-cli` binary.
 
 The suite `e2e`:
@@ -840,7 +842,7 @@ CI_RUN=TestLive_PartialManifestConverges mise run ci:test e2e
 | `KEYCLOAK_LIVE_USERNAME` | `admin` | `admin` | Admin username |
 | `KEYCLOAK_LIVE_PASSWORD` | `admin` | `admin` | Admin password |
 | `KEYCLOAK_LIVE_REALMS`   | all realms of the server | `master` | Comma-separated realms that the read-only tests use |
-| `KEYCLOAK_LIVE_COST_REALM` |       | not set | Realm for `TestLive_FetchCostOfLargeRealm`. Without it, that test is skipped |
+| `KEYCLOAK_LIVE_COST_REALM` |       | `master` | `TestLive_FetchCostOfLargeRealm` measures the disposable `master` realm, not a populated production realm. |
 
 Safety rules of the live tests:
 

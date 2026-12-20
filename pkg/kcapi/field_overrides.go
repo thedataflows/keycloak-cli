@@ -2,28 +2,28 @@
 
 package kcapi
 
-import (
-	"strings"
-)
+import "strings"
 
-// baseVolatileFields are the volatile names that no per-type list supplies.
-// The per-type names are added to this base, so a name that an override
-// removed from every type is no longer volatile.
-var baseVolatileFields = []string{"internalid"}
+type volatileFields map[string]struct{}
 
-// mergedVolatileFields returns the set of the volatile field names of all
-// types, in lower case.
-func mergedVolatileFields(fields map[string]map[string]struct{}) map[string]struct{} {
-	merged := make(map[string]struct{})
-	for _, name := range baseVolatileFields {
-		merged[name] = struct{}{}
+func (fields volatileFields) isVolatile(name string) bool {
+	_, ok := fields[strings.ToLower(strings.TrimSpace(name))]
+	return ok
+}
+
+func volatileFieldSet(names []string) volatileFields {
+	fields := volatileFields{"internalid": {}}
+	for _, name := range names {
+		fields[strings.ToLower(name)] = struct{}{}
 	}
-	for _, set := range fields {
-		for name := range set {
-			merged[strings.ToLower(name)] = struct{}{}
-		}
+	return fields
+}
+
+func (k *knowledge) volatileFor(resourceType string) volatileFields {
+	if fields, ok := k.volatileByType[resourceType]; ok {
+		return fields
 	}
-	return merged
+	return k.volatileByType[""]
 }
 
 func deleteWriteOnlyFields(data map[string]interface{}, fields map[string]struct{}) {

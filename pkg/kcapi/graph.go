@@ -49,7 +49,8 @@ type EdgeFilter struct {
 // exactly one hit: zero is ErrNotFound, several is a validation error listing
 // the candidates.
 func (c *Client) Resolve(ctx context.Context, ref Ref) (Node, error) {
-	spec, _ := c.snapshot() // capture the pair once: in-flight calls keep it across Reload
+	c = c.Snapshot()
+	spec := c.spec
 	identities, err := spec.ResourceIdentities()
 	if err != nil {
 		return Node{}, &Error{Kind: KindValidation, Op: resolveOpLabel(ref), Err: err}
@@ -192,7 +193,8 @@ func (c *Client) resolveByName(ctx context.Context, spec *Spec, ref Ref, identit
 // identifier. An edge whose prefix still carries any other placeholder has
 // nothing to fill it from and is skipped.
 func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([]Node, []Edge, error) {
-	spec, _ := c.snapshot() // capture the pair once: in-flight calls keep it across Reload
+	c = c.Snapshot()
+	spec := c.spec
 	edges := inferEdges(spec)
 	sort.Slice(edges, func(i, j int) bool {
 		a, b := edges[i], edges[j]
@@ -247,18 +249,18 @@ func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([
 			continue
 		}
 
-		raw, err := c.Invoke(ctx, call)
-		if err != nil {
-			return nil, nil, err
-		}
-		items, err := decodeNeighborItems(raw)
+		items, err := c.listAll(ctx, call, true)
 		if err != nil {
 			return nil, nil, err
 		}
 		fetched[key] = struct{}{}
 		walked = append(walked, edge)
 		childIdentity, _ := lookupIdentity(identities, edge.Child)
-		for _, item := range items {
+		for _, raw := range items {
+			var item map[string]interface{}
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, nil, &Error{Kind: KindServer, Err: fmt.Errorf("decode response: %w", err)}
+			}
 			nodes = append(nodes, wrapNode(edge.Child, realm, childIdentity, item, spec.rootNameField()))
 		}
 	}
@@ -326,25 +328,6 @@ func pathPlaceholdersFilled(template string, values map[string]string) bool {
 		}
 	}
 	return true
-}
-
-// decodeNeighborItems unmarshals an Invoke response as a list of objects,
-// falling back to a single wrapped object: collection endpoints of
-// cardinality-one edges can answer a bare JSON object, and dropping it would
-// hide the neighbor.
-func decodeNeighborItems(raw json.RawMessage) ([]map[string]interface{}, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var items []map[string]interface{}
-	if err := json.Unmarshal(raw, &items); err == nil {
-		return items, nil
-	}
-	var single map[string]interface{}
-	if err := json.Unmarshal(raw, &single); err != nil {
-		return nil, &Error{Kind: KindServer, Err: fmt.Errorf("decode response: %w", err)}
-	}
-	return []map[string]interface{}{single}, nil
 }
 
 // wrapNode builds a Node around a fetched representation: the ref keeps the

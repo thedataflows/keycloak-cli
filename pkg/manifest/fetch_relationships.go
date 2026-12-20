@@ -119,6 +119,8 @@ func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, real
 		return results, nil, nil
 	}
 
+	// Some writes need both the item in the body and one field in the path.
+	useItem := pattern.ItemParamName == "" || (len(payload) > 0 && pattern.TakesObject(s.Spec()))
 	for _, item := range payload {
 		items = append(items, Resource{Type: pattern.ResourceB, Realm: realm, Data: item})
 		itemParams := copyParams(params, nil)
@@ -132,7 +134,12 @@ func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, real
 			}
 		}
 
-		data := relationshipPayload(pattern, item)
+		var data any
+		if pattern.PayloadField != "" {
+			data = stringValue(item, pattern.PayloadField)
+		} else if useItem {
+			data = item
+		}
 		rel := s.buildRelationship(pattern, params, itemParams, data)
 		if rel != nil {
 			results = append(results, *rel)
@@ -153,16 +160,6 @@ func (s *service) buildRelationship(pattern kcapi.RelationshipOperationPattern, 
 		rel.Path = kcapi.RenderPath(pattern.RelationshipTemplate, baseParams)
 	}
 	return &rel
-}
-
-func relationshipPayload(pattern kcapi.RelationshipOperationPattern, item map[string]interface{}) interface{} {
-	if pattern.PayloadField != "" {
-		return stringValue(item, pattern.PayloadField)
-	}
-	if pattern.ItemParamName == "" {
-		return item
-	}
-	return nil
 }
 
 func extractLeafParam(template string) string {

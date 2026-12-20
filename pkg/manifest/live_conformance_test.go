@@ -2,6 +2,7 @@ package manifest_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -79,8 +80,11 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	diff := liveExportDiff(env.svc.Spec(), env.load(t, first), env.load(t, env.export(t, realm)))
 	assert.Empty(t, diff, "the export after the apply is not equal to the export before")
 
-	report := env.compare(t, env.load(t, first), realm)
-	assert.True(t, report.Match, "the export does not match its realm")
+	loaded := env.load(t, first)
+	report := env.compare(t, loaded, realm)
+	if assert.True(t, report.Match, "the export does not match its realm") {
+		t.Logf("round trip into a pre-populated realm: %v", liveRoundTripTypes(loaded.Resources))
+	}
 
 	// Negative control: one changed field of one client must be a difference
 	// for compare and one update for apply.
@@ -127,11 +131,22 @@ func TestLive_ExportAppliesToEmptyRealm(t *testing.T) {
 	assert.Zero(t, liveActions(second)["created"], "the second apply must create nothing")
 	assert.Zero(t, writes, "the second apply must send no write request")
 
-	report := env.compare(t, env.load(t, renamed), copyRealm)
-	assert.True(t, report.Match, "the renamed export does not match realm %s", copyRealm)
+	loaded := env.load(t, renamed)
+	report := env.compare(t, loaded, copyRealm)
+	if assert.True(t, report.Match, "the renamed export does not match realm %s", copyRealm) {
+		t.Logf("round trip into a previously absent realm: %v", liveRoundTripTypes(loaded.Resources))
+	}
 	if writes > 0 {
 		env.logDifferences(t, env.load(t, renamed), copyRealm, "realm", "component")
 	}
+}
+
+func liveRoundTripTypes(resources []manifest.Resource) map[string]int {
+	types := make(map[string]int)
+	for _, resource := range resources {
+		types[resource.Type]++
+	}
+	return types
 }
 
 // TestLive_OmittedObjectStaysAndDeleteIsExplicit (ADR 0002): an object that
@@ -321,6 +336,52 @@ func TestLive_FetchCostOfLargeRealm(t *testing.T) {
 	t.Logf("fetch of %s: %d GET requests in %s, stopped=%v, %d resources, %d relationships, %d failures, error %v",
 		realm, gets()-before, time.Since(start).Round(time.Second), stopped, len(report.Resources), len(report.Relationships), len(report.Failures), err)
 	assert.False(t, stopped, "one fetch of %s needs more than %d GET requests", realm, liveCostBudget)
+	require.NoError(t, err)
+	require.NotEmpty(t, report.Resources, "the cost check needs an actual realm export")
+	assert.LessOrEqual(t, gets()-before, liveCostBudget)
+	unavailable := map[string]int{}
+	failed := 0
+	for _, failure := range report.Failures {
+		if liveCostUnavailable(failure, report.Resources) {
+			unavailable[failure.Resource]++
+			continue
+		}
+		failed++
+		t.Errorf("incomplete cost check: %s", failure)
+	}
+	t.Logf("cost check read errors: unavailable by type %v, %d failed", unavailable, failed)
+}
+
+// Keycloak returns 404 for disabled organizations and for authorization
+// resources and scopes on clients that do not use authorization services.
+func liveCostUnavailable(failure manifest.FetchFailure, resources []manifest.Resource) bool {
+	if !failure.NotFound {
+		return false
+	}
+	for _, r := range resources {
+		switch failure.Resource {
+		case "organization":
+			if r.Type == "realm" {
+				return r.Data["organizationsEnabled"] != true
+			}
+		case "resource", "scope":
+			if id, ok := r.Data["id"].(string); r.Type == "client" && ok && failure.Detail == "client:"+id {
+				return r.Data["authorizationServicesEnabled"] != true
+			}
+		}
+	}
+	return false
+}
+
+func liveReadFailure(status int) string {
+	switch status {
+	case http.StatusNotFound, http.StatusNotImplemented:
+		return "unavailable"
+	case http.StatusForbidden:
+		return "forbidden"
+	default:
+		return "failed"
+	}
 }
 
 // TestLive_EveryCollectionTypeIsFetchable (ADR 0004, read-only): each
@@ -332,7 +393,8 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 	contracts, err := env.svc.Spec().ResourceContracts()
 	require.NoError(t, err)
 
-	total, read, absent := 0, 0, 0
+	total, read, partial := 0, 0, 0
+	failures := make(map[string]int)
 	for _, resourceType := range slices.Sorted(maps.Keys(contracts)) {
 		if _, err := env.svc.Spec().Resolver().ResolveResourceOperation(resourceType, "", http.MethodGet, kcapi.OperationCollection); err != nil {
 			continue
@@ -340,6 +402,7 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 		total++
 		report, err := env.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: "master", Resources: resourceType})
 		if err != nil {
+			failures[liveReadFailure(liveStatus(err))]++
 			t.Errorf("fetch %s: %v", resourceType, err)
 			continue
 		}
@@ -363,18 +426,22 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 			slices.Sort(statuses)
 			t.Logf("fetch %s: %d objects, statuses of the failures %v", resourceType, len(report.Resources), statuses)
 		}
-		switch liveFetchClass(len(report.Resources), statuses) {
-		case "read":
+		if len(statuses) == 0 {
 			read++
-		case "absent":
-			absent++
-		default:
+		} else if len(report.Resources) > 0 {
+			partial++
+		}
+		for _, status := range statuses {
+			failures[liveReadFailure(status)]++
+		}
+		if liveFetchClass(len(report.Resources), statuses) == "failed" {
 			for _, failure := range report.Failures {
 				t.Errorf("fetch %s: %s", resourceType, failure)
 			}
 		}
 	}
-	t.Logf("%d of %d resource types with a collection GET are read; %d types have no object, the server says that it does not have their collections (the spec has %d types)", read, total, absent, len(contracts))
+	t.Logf("collection types: %d without reported failures, %d partial, %d total (%d in spec); read errors: %d unavailable, %d forbidden, %d failed",
+		read, partial, total, len(contracts), failures["unavailable"], failures["forbidden"], failures["failed"])
 }
 
 // TestLive_EveryRealmGetOperationInvokes (ADR 0001, read-only): each GET
@@ -388,6 +455,7 @@ func TestLive_EveryRealmGetOperationInvokes(t *testing.T) {
 	onlyRealm := []string{"{" + env.svc.Spec().RealmParam() + "}"}
 
 	total, good := 0, 0
+	failures := make(map[string]int)
 	for _, operation := range operations {
 		if !slices.Equal(placeholder.FindAllString(operation.Path, -1), onlyRealm) {
 			continue
@@ -398,17 +466,19 @@ func TestLive_EveryRealmGetOperationInvokes(t *testing.T) {
 		}
 		total++
 		_, err := env.client.Invoke(context.Background(), kcapi.Call{Path: operation.Path, Verb: kcapi.Get, Realm: "master"})
-		switch status := liveStatus(err); {
-		case err == nil:
+		if err == nil {
 			good++
-		case status == http.StatusNotImplemented || status == http.StatusNotFound:
-			good++
-			t.Logf("GET %s: the server gives status %d", operation.Path, status)
-		default:
-			t.Errorf("GET %s: %v", operation.Path, err)
+			continue
+		}
+		class := liveReadFailure(liveStatus(err))
+		failures[class]++
+		t.Logf("GET %s: %s: %v", operation.Path, class, err)
+		if class != "unavailable" {
+			t.Fail()
 		}
 	}
-	t.Logf("%d of %d GET operations with only the realm in the path are invoked with no error", good, total)
+	t.Logf("realm GET: %d successful, %d unavailable, %d forbidden, %d failed, %d total",
+		good, failures["unavailable"], failures["forbidden"], failures["failed"], total)
 }
 
 // TestLive_RelationshipKindsMatchDirectReads (ADR 0005): the number of
@@ -489,8 +559,8 @@ func TestLive_RelationshipKindsMatchDirectReads(t *testing.T) {
 		direct := 0
 		for _, set := range sets {
 			items, err := env.client.ListAll(context.Background(), kcapi.Call{Path: pattern.Path, Verb: kcapi.Get, Params: set})
-			if err != nil && items == nil {
-				if !errors.Is(err, kcapi.ErrNotFound) {
+			if err != nil {
+				if len(items) != 0 || !errors.Is(err, kcapi.ErrNotFound) {
 					t.Errorf("%s: direct read of %s: %v", pattern.Kind, kcapi.RenderPath(pattern.Path, set), err)
 				}
 				continue
@@ -512,16 +582,34 @@ func TestLive_RelationshipKindsMatchDirectReads(t *testing.T) {
 
 	// The parents of a pair kind come from the fetch itself, so the direct
 	// reads cannot find a lost pair. The manifest is the independent source.
-	seeded := make(map[string]map[string]struct{})
-	for _, relationship := range append(pair.Relationships, mapping) {
-		if seeded[relationship.Kind] == nil {
-			seeded[relationship.Kind] = make(map[string]struct{})
+	require.NotEmpty(t, pair.Relationships, "the generated manifest has no relationship")
+	// JSON omits the method, template and path parameters. Restore them
+	// as Fetch does before converting each side’s IDs to local names.
+	pair.Relationships = append(pair.Relationships, mapping)
+	require.NoError(t, kcapi.ValidateRelationshipOperations(spec, pair.Relationships))
+	_, seeded := manifest.NormalizeForApply(spec, pair.Resources, pair.Relationships)
+	_, actual := manifest.NormalizeExport(fetched)
+	for _, want := range seeded {
+		index := slices.IndexFunc(actual, func(got manifest.RelationshipOperation) bool {
+			return got.Kind == want.Kind && got.Method == want.Method && got.Path == want.Path
+		})
+		require.GreaterOrEqual(t, index, 0, "missing %s %s", want.Kind, want.Path)
+		got := actual[index]
+		actual = slices.Delete(actual, index, index+1)
+		if len(want.Data) > 0 && want.Data[0] == '[' {
+			// Keycloak can add default roles. Check each role from the seed.
+			var wanted, returned []map[string]any
+			require.NoError(t, json.Unmarshal(want.Data, &wanted))
+			require.NoError(t, json.Unmarshal(got.Data, &returned))
+			for _, role := range wanted {
+				if want.Kind == mapping.Kind {
+					role["clientRole"], role["client"] = true, client
+				}
+				assert.Contains(t, returned, role, "%s %s", want.Kind, want.Path)
+			}
+		} else {
+			assert.Equal(t, want.Data, got.Data, "%s %s", want.Kind, want.Path)
 		}
-		seeded[relationship.Kind][relationship.Path] = struct{}{}
 	}
-	require.NotEmpty(t, seeded, "the generated manifest has no relationship")
-	for _, kind := range slices.Sorted(maps.Keys(seeded)) {
-		t.Logf("%s: %d in the manifest, %d in the fetch", kind, len(seeded[kind]), inFetch[kind])
-		assert.GreaterOrEqual(t, inFetch[kind], len(seeded[kind]), "the fetch lost relationships of kind %s", kind)
-	}
+	t.Logf("checked paths and payloads of %d seeded relationships", len(seeded))
 }

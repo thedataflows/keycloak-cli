@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -105,21 +106,43 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, baseURL, realm, cl
 }
 
 func (s *Service) SetEnvToken(key, value, envFile string) error {
-	if key == "" || value == "" {
-		return errors.New("invalid key or value")
+	return setEnvTokens(envFile, setting{key, value})
+}
+
+func SetEnvTokens(accessKey, refreshKey string, token oauth2.Token) error {
+	if accessKey == refreshKey {
+		return errors.New("access and refresh token keys must differ")
+	}
+	return setEnvTokens(".env", setting{accessKey, token.AccessToken}, setting{refreshKey, token.RefreshToken})
+}
+
+func setEnvTokens(envFile string, changes ...setting) error {
+	for _, change := range changes {
+		if change.key == "" || change.value == "" ||
+			strings.ContainsAny(change.key, "=\x00\r\n") || strings.ContainsAny(change.value, "\x00\r\n") {
+			return errors.New("invalid key or value")
+		}
 	}
 
 	if envFile == "" {
 		envFile = ".env"
 	}
 
-	if err := os.Setenv(key, value); err != nil {
-		return fmt.Errorf("set env %s: %w", key, err)
+	renewal.Lock()
+	defer renewal.Unlock()
+	lock, err := lockEnv(envFile)
+	if err != nil {
+		return err
 	}
-	if err := writeKeyValue(envFile, key, value, "="); err != nil {
-		return fmt.Errorf("write env file %s: %w", envFile, err)
-	}
-	return nil
+	defer lock.Close()
+	return saveEnv(envFile, changes...)
+}
+
+// Separate service instances share process credentials. Only reuse a renewal
+// for the same server, realm and expired credentials.
+var renewal struct {
+	sync.Mutex
+	baseURL, realm, access, refresh, result string
 }
 
 func (s *Service) AccessToken(ctx context.Context, baseURL, accessToken, refreshToken string) (string, error) {
@@ -129,25 +152,41 @@ func (s *Service) AccessToken(ctx context.Context, baseURL, accessToken, refresh
 		log.Logger.Warn().Err(err).Str("pkg", pkgAuth).Msg("access token validation failure")
 	}
 
+	renewal.Lock()
+	defer renewal.Unlock()
+	realm := adminRealm()
+	if renewal.baseURL == baseURL && renewal.realm == realm && renewal.access == accessToken && renewal.refresh == refreshToken &&
+		renewal.result == os.Getenv("KEYCLOAK_ACCESS_TOKEN") && TokenValid(renewal.result) == nil {
+		return renewal.result, nil
+	}
+	lock, err := lockEnv(".env")
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+
+	var token oauth2.Token
 	if refreshToken != "" {
-		token, err := s.refreshAccessToken(ctx, baseURL, refreshToken)
+		token, err = s.refreshAccessToken(ctx, baseURL, refreshToken)
 		if err != nil {
 			log.Logger.Warn().Err(err).Str("pkg", pkgAuth).Msg("refresh token exchange failed; falling back to password grant")
-		} else {
-			return token, nil
 		}
 	}
-
-	token, err := s.autoPasswordToken(ctx, baseURL)
-	if err != nil {
-		return "", fmt.Errorf("auto-fetch admin token: %w (obtain one manually with `keycloak-cli admin-token`)", err)
+	if token.AccessToken == "" {
+		token, err = s.PasswordToken(ctx, baseURL, realm, adminUsername(), adminPassword())
+		if err != nil {
+			return "", fmt.Errorf("auto-fetch admin token: %w (obtain one manually with `keycloak-cli admin-token`)", err)
+		}
 	}
-	return token, nil
+	if err := saveEnv(".env", setting{"KEYCLOAK_ACCESS_TOKEN", token.AccessToken}, setting{"KEYCLOAK_REFRESH_TOKEN", token.RefreshToken}); err != nil {
+		return "", fmt.Errorf("save renewed tokens: %w", err)
+	}
+	renewal.baseURL, renewal.realm = baseURL, realm
+	renewal.access, renewal.refresh, renewal.result = accessToken, refreshToken, token.AccessToken
+	return token.AccessToken, nil
 }
 
-// refreshAccessToken exchanges the refresh token for a new access token and
-// persists both tokens to the environment.
-func (s *Service) refreshAccessToken(ctx context.Context, baseURL, refreshToken string) (string, error) {
+func (s *Service) refreshAccessToken(ctx context.Context, baseURL, refreshToken string) (oauth2.Token, error) {
 	config := &oauth2.Config{
 		ClientID: "admin-cli",
 		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, adminRealm())},
@@ -157,38 +196,15 @@ func (s *Service) refreshAccessToken(ctx context.Context, baseURL, refreshToken 
 	tokenSource := config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken})
 	refreshedToken, err := tokenSource.Token()
 	if err != nil {
-		return "", fmt.Errorf("refresh token exchange: %w", err)
+		return oauth2.Token{}, fmt.Errorf("refresh token exchange: %w", err)
 	}
 	if refreshedToken == nil || refreshedToken.AccessToken == "" {
-		return "", fmt.Errorf("no access_token returned from token endpoint")
+		return oauth2.Token{}, fmt.Errorf("no access_token returned from token endpoint")
 	}
-	if err := s.SetEnvToken("KEYCLOAK_ACCESS_TOKEN", refreshedToken.AccessToken, ""); err != nil {
-		return "", fmt.Errorf("set env access token: %w", err)
+	if refreshedToken.RefreshToken == "" {
+		refreshedToken.RefreshToken = refreshToken
 	}
-	if refreshedToken.RefreshToken != "" {
-		if err := s.SetEnvToken("KEYCLOAK_REFRESH_TOKEN", refreshedToken.RefreshToken, ""); err != nil {
-			return "", fmt.Errorf("set env refresh token: %w", err)
-		}
-	}
-
-	return refreshedToken.AccessToken, nil
-}
-
-// autoPasswordToken requests a fresh token with the same password grant the
-// `admin-token` command runs, reading credentials from the environment, and
-// persists both tokens so subsequent invocations reuse them.
-func (s *Service) autoPasswordToken(ctx context.Context, baseURL string) (string, error) {
-	tokenResponse, err := s.PasswordToken(ctx, baseURL, adminRealm(), adminUsername(), adminPassword())
-	if err != nil {
-		return "", err
-	}
-	if err := s.SetEnvToken("KEYCLOAK_ACCESS_TOKEN", tokenResponse.AccessToken, ""); err != nil {
-		return "", fmt.Errorf("set env access token: %w", err)
-	}
-	if err := s.SetEnvToken("KEYCLOAK_REFRESH_TOKEN", tokenResponse.RefreshToken, ""); err != nil {
-		return "", fmt.Errorf("set env refresh token: %w", err)
-	}
-	return tokenResponse.AccessToken, nil
+	return *refreshedToken, nil
 }
 
 // envFirst returns the trimmed value of the first set environment variable,

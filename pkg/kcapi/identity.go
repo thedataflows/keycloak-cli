@@ -71,7 +71,7 @@ var defaultVolatileFields = map[string][]string{
 
 var defaultWriteOnlyFields = map[string][]string{
 	"user":             {"credentials"},
-	"client":           {"clientSecret"},
+	"client":           {"secret", "clientSecret"},
 	"identityprovider": {"clientSecret"},
 }
 
@@ -127,7 +127,12 @@ func (t *knowledge) applyFieldOverrides(overrides []FieldOverride) error {
 		if override.Type == "" {
 			return fmt.Errorf("field override missing required field 'type'")
 		}
-		t.volatile[override.Type] = patchFieldList(t.volatile[override.Type], override.AddVolatile, override.RemoveVolatile)
+		volatile, known := t.volatile[override.Type]
+		if !known {
+			// A type without a table still inherits the default ID rule.
+			volatile = []string{"id"}
+		}
+		t.volatile[override.Type] = patchFieldList(volatile, override.AddVolatile, override.RemoveVolatile)
 		t.writeOnly[override.Type] = patchFieldList(t.writeOnly[override.Type], override.AddWriteOnly, override.RemoveWriteOnly)
 		if len(override.Identifiers) > 0 {
 			t.identifiers[override.Type] = override.Identifiers

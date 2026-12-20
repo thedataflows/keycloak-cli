@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0029: Keep one spec snapshot for each request
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [spec, concurrency, mcp]
-- **Assignee**: none
+- **Assignee**: red-transport
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/kcapi.go`](../../pkg/kcapi/kcapi.go), [`pkg/kcapi/paging.go`](../../pkg/kcapi/paging.go), [`pkg/kcapi/invoke.go`](../../pkg/kcapi/invoke.go), [`pkg/mcpserver/server.go`](../../pkg/mcpserver/server.go), [`pkg/kcapi/reload_test.go`](../../pkg/kcapi/reload_test.go)
 - **Closing commits**: none

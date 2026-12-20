@@ -9,10 +9,10 @@ timestamp: 2026-12-20T00:00:00Z
 # ISSUE 0023: Save renewed token pairs together
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [auth, concurrency]
-- **Assignee**: none
+- **Assignee**: red-io
 - **Related**: none
 - **Related code**: [`pkg/auth/internal/service.go`](../../pkg/auth/internal/service.go), [`pkg/auth/internal/envfile.go`](../../pkg/auth/internal/envfile.go), [`pkg/auth/auth_test.go`](../../pkg/auth/auth_test.go)
 - **Closing commits**: none

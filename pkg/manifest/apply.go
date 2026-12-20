@@ -59,20 +59,20 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	rootType := s.Spec().RootType()
 	readOnlyResources := make([]Resource, 0)
 	applyResources := make([]Resource, 0, len(resources))
-	for i := range resources {
-		raw := resources[i].Data
+	for _, resource := range resources {
+		raw := resource.Data
 		// The deferred fields come from the registry of pkg/kcapi (ADR 0005).
-		deferred := s.Spec().DeferredFields(resources[i].Type)
-		resources[i].Data = s.sanitizeResourceData(resources[i].Type, resources[i].Data, deferred...)
-		if s.Spec().IsRelationshipView(resources[i].Type) {
-			readOnlyResources = append(readOnlyResources, resources[i])
+		deferred := s.Spec().DeferredFields(resource.Type)
+		resource.Data = s.sanitizeResourceData(resource.Type, raw, deferred...)
+		if s.Spec().IsRelationshipView(resource.Type) {
+			readOnlyResources = append(readOnlyResources, resource)
 			continue
 		}
 		// sanitizeResourceData drops the deferred realm fields, so read them from
 		// the unsanitized data and give the final pass a copy that has them.
-		if resources[i].Type == rootType && !options.Delete && !resources[i].Delete && hasDeferredConfig(raw, deferred) {
-			final := resources[i]
-			final.Data = maps.Clone(resources[i].Data)
+		if resource.Type == rootType && !options.Delete && !resource.Delete && hasDeferredConfig(raw, deferred) {
+			final := resource
+			final.Data = maps.Clone(resource.Data)
 			for key, value := range raw {
 				if hasDeferredConfig(map[string]interface{}{key: value}, deferred) {
 					final.Data[key] = sanitizeValue(value)
@@ -80,7 +80,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			}
 			realmFinalization = append(realmFinalization, final)
 		}
-		applyResources = append(applyResources, resources[i])
+		applyResources = append(applyResources, resource)
 	}
 	resources = applyResources
 	// A delete is validated on the DELETE path of its parent type. The rest
@@ -96,6 +96,8 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 		}
 		validationResources = append(validationResources, s.Spec().StripVolatileFields(r))
 	}
+	// Validation fills in the method, kind and path parameters in place.
+	relationships = slices.Clone(relationships)
 	if err := s.Spec().ValidateManifest(validationResources, relationships, false); err != nil {
 		validationErrors = append(validationErrors, err)
 	}
@@ -191,7 +193,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	}
 
 	relationships = rewriteRelationshipIDs(relationships, idMap)
-	if !options.DryRun {
+	if !options.DryRun || options.Reconcile {
 		s.resolveRelationshipReferences(ctx, relationships, resourceIndex, idMap)
 		report.Results = append(report.Results, resourceIndex.drainWarnings()...)
 	}
@@ -214,8 +216,20 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 		}
 
 		toAdd, toRemove := reconcileRelationshipSets(s.Spec(), relationships, actual)
-		// Adds go first so a failed add does not leave the parent empty.
-		relationships = append(toAdd, toRemove...)
+		// Never remove existing access when its replacement failed.
+		failedParents := make(map[string]bool)
+		for i, result := range s.applyRelationships(ctx, toAdd, options, resourceIndex) {
+			report.Results = append(report.Results, result)
+			if err := accumulateApplyResult(&report, result, options, "relationship upload failed"); err != nil {
+				return report, err
+			}
+			if result.Action == "failed" {
+				failedParents[relationshipParentKey(s.Spec(), toAdd[i])] = true
+			}
+		}
+		relationships = slices.DeleteFunc(toRemove, func(rel RelationshipOperation) bool {
+			return failedParents[relationshipParentKey(s.Spec(), rel)]
+		})
 	}
 
 	relationshipResults := s.applyRelationships(ctx, relationships, options, resourceIndex)
@@ -592,13 +606,13 @@ func (s *service) applyRelationships(ctx context.Context, relationships []Relati
 		case err == nil && options.Delete:
 			result.Action = "deleted"
 			result.Status = status
-		case options.Delete && status == http.StatusNotFound:
+		case deleting && status == http.StatusNotFound:
 			result.Action = "not-found"
 			result.Status = http.StatusOK
 		case err == nil:
 			result.Action = "applied"
 			result.Status = status
-		case status == http.StatusConflict:
+		case status == http.StatusConflict && !deleting && (!options.Reconcile || s.existingRelationships(ctx)(rel)):
 			log.Logger.Debug().Str("pkg", "admin").Msgf("relationship already satisfied: %s", result.Name)
 			result.Action = "unchanged"
 			result.Status = http.StatusOK
@@ -708,6 +722,10 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 
 	existing, resourceExists, lookupErr := s.locateExistingResource(operationCtx, &resource, idMap, index)
 	if lookupErr != nil {
+		// A repeated delete cannot list children after their parent is gone.
+		if resource.Delete && resource.ParentType != "" && isNotFound(lookupErr) {
+			return s.newResourceResult(resource, "not-found", http.StatusOK, nil, "")
+		}
 		status := http.StatusInternalServerError
 		if errors.Is(lookupErr, errAmbiguous) {
 			status = http.StatusConflict
@@ -819,8 +837,8 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 		return false
 	}
 	body, _, _ := s.writeFields(resource, http.MethodPut)
-	have, _ := s.Spec().WithoutVolatileFields(existing.Data).(map[string]interface{})
-	want, _ := s.Spec().WithoutVolatileFields(body).(map[string]interface{})
+	have := s.Spec().WithoutVolatileFieldsFor(resource.Type, existing.Data)
+	want := s.Spec().WithoutVolatileFieldsFor(resource.Type, body)
 	unordered := s.Spec().UnorderedFields(resource.Type)
 	merged := s.Spec().MergedFields(resource.Type)
 	serverDefaults := s.Spec().ServerDefaultKeys(resource.Type)
@@ -1507,7 +1525,7 @@ func (s *service) locateExistingResource(ctx context.Context, resource *Resource
 	return existing, err == nil, nil
 }
 
-// errLookupFailed marks a single GET that failed on the wire with anything but a 404.
+// errLookupFailed distinguishes a failed GET from a successful lookup with no match.
 var errLookupFailed = errors.New("existence lookup failed")
 
 // isLookupFailure reports whether err is an HTTP error status, an auth failure
@@ -1557,6 +1575,11 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 
 	fetched, fetchErr := s.siblings(ctx, *resource, index)
 	if fetchErr != nil {
+		// A declared collection must be readable, including its response body.
+		// A type with no collection can still use its single-object endpoint.
+		if strict && (isLookupFailure(fetchErr) || operationExists(resolver, *resource, http.MethodGet, kcapi.OperationCollection)) {
+			return Resource{}, fmt.Errorf("%w: %w", errLookupFailed, fetchErr)
+		}
 		return Resource{}, fetchErr
 	}
 	match, ok, err := s.matchSibling(*resource, fetched, index.matched)
@@ -1897,9 +1920,24 @@ func reconcileRelationshipSets(spec *kcapi.Spec, desired, actual []RelationshipO
 	desiredKeys := make(map[string]struct{}, len(desired))
 	desiredParents := make(map[string]struct{}, len(desired))
 	desiredData := make(map[string][]json.RawMessage, len(desired))
+	// Explicit and inferred removals may coincide only after the POST payload
+	// has been converted to the DELETE path. Compare the final requests.
+	removals := make(map[string]bool)
+	remove := func(rel RelationshipOperation) {
+		key := relationshipKey(rel, false)
+		if !removals[key] {
+			removals[key] = true
+			toRemove = append(toRemove, rel)
+		}
+	}
 	for _, rel := range desired {
 		key := relationshipKey(rel, identityFromPath(spec, rel))
 		desiredKeys[key] = struct{}{}
+		if rel.Delete {
+			// An explicit delete does not enroll its parent in reconciliation.
+			remove(rel)
+			continue
+		}
 		desiredParents[relationshipParentKey(spec, rel)] = struct{}{}
 		desiredData[relationshipParentKey(spec, rel)] = append(desiredData[relationshipParentKey(spec, rel)], rel.Data)
 		if _, ok := actualByKey[key]; !ok {
@@ -1926,7 +1964,8 @@ func reconcileRelationshipSets(spec *kcapi.Spec, desired, actual []RelationshipO
 		if !ok {
 			continue
 		}
-		toRemove = append(toRemove, deleteOp)
+		deleteOp.Kind = rel.Kind
+		remove(deleteOp)
 	}
 	return toAdd, toRemove
 }
@@ -1971,7 +2010,8 @@ func bulkItemsNotDesired(actual json.RawMessage, desired []json.RawMessage) json
 // whole path when the item is in the payload.
 func relationshipParentKey(spec *kcapi.Spec, rel RelationshipOperation) string {
 	parent := rel.Path
-	if identityFromPath(spec, rel) {
+	kind, _ := spec.Registry().ByName(rel.Kind)
+	if identityFromPath(spec, rel) || (rel.Delete && kind.DeleteItemParam != "") {
 		parent = path.Dir(parent)
 	}
 	return rel.Kind + "|" + parent

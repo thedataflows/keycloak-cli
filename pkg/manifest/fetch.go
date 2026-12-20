@@ -54,9 +54,8 @@ type FetchReport struct {
 	// RealmIDs holds the ids of the fetched realms that the report needs to
 	// make a canonical export: pass them to NormalizeForApply.
 	RealmIDs []string
-	// References holds the objects that a relationship names and that the
-	// server gave with it. NormalizeExport writes the name of such an object,
-	// not its id, also when the object is not in Resources.
+	// References holds lookup-only objects for fields and relationships.
+	// NormalizeExport uses their names without exporting the objects.
 	References []Resource
 	// spec is the spec of the service that made the report.
 	spec *kcapi.Spec
@@ -218,7 +217,8 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 
 	relationships := make([]RelationshipOperation, 0)
 	var references []Resource
-	if includeRelationships && len(realmNames) > 0 {
+	// Only a relationship-only query can read all parents without a seed.
+	if includeRelationships && len(realmNames) > 0 && (len(results) > 0 || len(reqs) == 0) {
 		if query.IncludeRelationships {
 			// Only the relationships of the fetched objects: a subset of the
 			// types does not get all relationships of the realm.
@@ -252,21 +252,44 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		}
 	}
 
-	return FetchReport{Resources: results, Relationships: relationships, Failures: failures, RealmIDs: s.referencedRealmIDs(ctx, results), References: references, spec: s.Spec()}, nil
+	report := FetchReport{Resources: results, Relationships: relationships, Failures: failures, References: references, spec: s.Spec()}
+	s.fetchFieldReferences(ctx, &report)
+	return report, nil
 }
 
-// referencedRealmIDs returns the ids of the realms that a fetched object can
-// hold in a by-id reference field (the parentId of a top-level component).
-// It reads a realm only when such a field holds an id that is not the id of
-// a fetched object. A realm that cannot be read gives no id.
-func (s *service) referencedRealmIDs(ctx context.Context, results []Resource) []string {
-	known := resourcesByID(results)
+// fetchFieldReferences looks up missing map targets and realm IDs without
+// changing the set of exported resources. Read each collection at most once.
+func (s *service) fetchFieldReferences(ctx context.Context, report *FetchReport) {
+	known := resourcesByID(report.Resources)
+	maps.Copy(known, resourcesByID(report.References))
 	read := make(map[string]bool)
-	var ids []string
-	for _, resource := range results {
-		for _, rule := range s.fieldReferences() {
+	listed := make(map[[2]string]bool)
+	rules := s.fieldReferences()
+	for _, resource := range report.Resources {
+		for _, rule := range rules {
+			if !rule.ByID || rule.Type != resource.Type {
+				continue
+			}
+			if rule.MapValues {
+				values, _ := resource.Data[rule.Field].(map[string]any)
+				key := [2]string{resource.Realm, rule.Target}
+				for _, value := range values {
+					id, _ := value.(string)
+					if _, ok := known[id]; id == "" || ok || listed[key] {
+						continue
+					}
+					listed[key] = true
+					items, err := s.fetchRealmScopedResources(ctx, rule.Target, resource.Realm, nil)
+					if err != nil {
+						report.Failures = append(report.Failures, fetchFailure(rule.Target, resource.Realm, err))
+					}
+					report.References = append(report.References, items...)
+					break
+				}
+				continue
+			}
 			value := stringID(resource.Data, rule.Field)
-			if _, fetched := known[value]; !rule.ByID || rule.Type != resource.Type || value == "" || fetched || read[resource.Realm] {
+			if _, fetched := known[value]; value == "" || fetched || read[resource.Realm] {
 				continue
 			}
 			read[resource.Realm] = true
@@ -274,11 +297,10 @@ func (s *service) referencedRealmIDs(ctx context.Context, results []Resource) []
 			realm, _, _ := s.specClient.FetchResource(operationCtx, s.Spec().RootResource(resource.Realm))
 			cancel()
 			if id := stringID(realm.Data, "id"); id != "" {
-				ids = append(ids, id)
+				report.RealmIDs = append(report.RealmIDs, id)
 			}
 		}
 	}
-	return ids
 }
 
 // FetchChildren returns one child collection of one parent resource — e.g. the
