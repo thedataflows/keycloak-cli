@@ -14,13 +14,16 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## Open
 
-*No open issues.*
+- [0037 Verify a second live Keycloak version](0037-verify-a-second-live-keycloak-version.md)
+- [0038 Investigate live collection errors](0038-investigate-live-collection-errors.md)
+- [0039 Reassess seven audit observations](0039-reassess-seven-audit-observations.md)
+- [0040 Verify mixed resource triples](0040-verify-mixed-resource-triples.md)
 
 ## In Progress
 
 *No issues in progress.*
 
-The next issue number is `0037`.
+The next issue number is `0041`.
 
 ## Done
 
