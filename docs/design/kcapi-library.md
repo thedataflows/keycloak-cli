@@ -82,9 +82,12 @@ historical context. Deviations from the design as actually built (checked agains
 - DELETE resolves for `clientscope`, `identityprovider`, `authenticationflow` and `realm`.
 - The identifier of a group and of an organization is its `id`. The `{org-id}` path value is
   the id, not the alias. `Resolve` works for `roles` and `client-scopes`.
-- Volatile fields are stripped at every depth of resource data, but not in the `attributes`
-  and `config` maps. `removeVolatile` in
-  `field-overrides.yaml` sets these fields. The keys `identifiers`, `display`, `sortKeys` and `nameFields` of
+- Canonical export and comparison ignore volatile fields at every depth except inside
+  `attributes`, `config`, `clientRoles` and `applicationRoles`. These maps have arbitrary keys.
+  For a user, the raw response retains `userProfileMetadata` when the server returns it.
+  The canonical export omits that field but retains a role mapping with that client ID.
+  `addVolatile` and `removeVolatile` in `field-overrides.yaml` change the set of volatile
+  fields per type. The keys `identifiers`, `display`, `sortKeys` and `nameFields` of
   that file replace the identifier fields, the display field and the list sort fields.
 - Token refresh uses `KEYCLOAK_REALM` (default `master`). `.env` is written with mode `0600`.
   Tokens and passwords are not written to the debug log.

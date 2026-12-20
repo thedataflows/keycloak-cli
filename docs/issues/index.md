@@ -14,10 +14,7 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 ## Open
 
-- [0037 Verify a second live Keycloak version](0037-verify-a-second-live-keycloak-version.md)
-- [0038 Investigate live collection errors](0038-investigate-live-collection-errors.md)
 - [0039 Reassess seven audit observations](0039-reassess-seven-audit-observations.md)
-- [0040 Verify mixed resource triples](0040-verify-mixed-resource-triples.md)
 
 ## In Progress
 
@@ -37,6 +34,11 @@ test packages, 24 race checks and 11 live tests. No live test was skipped.
 Commit `928cd3b` closed issues 0032–0036. The [ADR conformance report](../adr/conformance-2026-12-20.md)
 lists the checks for each decision, the two offline specs, the live server
 and the limits of the evidence.
+
+Commit `6b503de` closed issues 0037, 0038 and 0040. The [verification report](../adr/followups-2026-12-20.md)
+records both live runs, the HTTP 400 and 403 controls and all 165 triples
+on both offline specs. Issue 0039 remains open because the original audit
+did not name the seven omissions.
 
 | Issue | Title | Test that proves it |
 | --- | --- | --- |
@@ -76,6 +78,9 @@ and the limits of the evidence.
 | 0034 | Prove export and import round trips | `TestConformance_RoundTripEachType`, `TestConformance_RoundTripSubsets`, `TestADR3MixedSubsetsOnEmptyServer`, `TestADR3ExecutionReplay`, `TestADR3ExecutionConfigRoundTrip`, `TestADR3WritableSettings`, `TestADR3AllRelationshipKinds` |
 | 0035 | Prove full resource contract coverage | `TestConformance_EverySpecResourceHasAContract`, `TestADR0004IndependentResource`, `TestADR0004UnsupportedOperationsAreReported`, `TestADR0004ClientDepthAuthorizationCollections` |
 | 0036 | Prove relationship registry coverage | `TestConformance_AdminGuideRelationshipsHaveRegistryKinds`, `TestADRGuideFieldEvidence`, `TestADRNavigationWithoutGuideKinds`, `TestADRRelationshipOverrides`, `TestADRFieldOverrides`, `TestADRDeleteOnlyParametersFollowSpec`, `TestConformance_NoKeycloakVocabularyOutsideRegistry` |
+| 0037 | Verify a second live Keycloak version | `TestLive_ServerVersion`, `TestLive_ApplyTwiceAndRoundTrip`, `TestLive_ExportAppliesToEmptyRealm`, `TestLive_YAMLExportRoundTrip`, `TestADRUserProfileMetadata` |
+| 0038 | Investigate live collection errors | `TestLive_EveryCollectionTypeIsFetchable` |
+| 0040 | Verify mixed resource triples | `TestConformance_RoundTripSubsets`, `TestADR3MixedSubsetsOnEmptyServer` |
 
 ## Conventions
 

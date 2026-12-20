@@ -72,7 +72,7 @@ keycloak-cli fetch user,group,role --realm demo
 keycloak-cli fetch user --realm demo --relationships -f json
 
 # Canonicalize output for re-apply
-keycloak-cli fetch --canonicalize -o demo-manifest.json --realm demo
+keycloak-cli fetch --canonicalize -f json -o demo-manifest.json --realm demo
 
 # Search and limit results
 keycloak-cli fetch user --realm demo --search alice --max 10
@@ -511,7 +511,9 @@ Additional types—such as `resource`, `scope`, `policy`, `credential`, `event`,
 
 A path with no schema and no GET operation is an action (for example logout or copy), not a resource type. The bundled spec has 35 such paths. A manifest cannot name them (examples: `session`, `node`, `partialimport`). Use `invoke` to reach them.
 
-The identity field hints and the built-in names are a table in the code that the CLI matches against the spec. `removeVolatile` in a `field-overrides.yaml` file next to the spec sets the server-managed fields to strip. The CLI strips these fields at every depth of the resource data, but not in the `attributes` and `config` maps.
+The CLI matches identity field hints and built-in names against the spec. Canonical export and comparison ignore server-managed fields at every depth except inside `attributes`, `config`, `clientRoles` and `applicationRoles`. The keys in these maps are user data.
+
+For example, the raw response can include `userProfileMetadata` on a user. The canonical export omits this field but keeps a client ID or attribute named `userProfileMetadata`. Use `addVolatile` or `removeVolatile` in `field-overrides.yaml` next to the spec to change the server-managed fields for a resource type.
 
 The identifier of a `group` and of an `organization` is its `id`. The `{org-id}` path value is the organization id, not the alias.
 
@@ -808,14 +810,18 @@ The only way to run the tests is the task `ci:test`. It is not permitted to run 
 mise run ci:test                # go vet and the unit tests (the suite `unit`)
 mise run ci:test adr            # offline conformance checks with both OpenAPI specs
 mise run ci:test race           # focused audit and ADR tests with the Go race detector
-mise run ci:test e2e            # live tests against a new Keycloak server
+mise run ci:test e2e            # live Keycloak 26.7.1, OpenAPI spec 26.7.4
+mise run ci:test e2e-2662       # live Keycloak 26.6.2, OpenAPI spec 26.6.2
 mise run ci:test down           # remove the engine container; the cache stays
 mise run ci:test down --volumes # remove the engine container and the cache volume
 ```
 
 The `adr` suite runs `TestConformance_*`, `TestADR*`, `TestFieldRules_*`, `TestEdgesInferredFromSpec` and `TestAuditFederatedIdentityExportAndReplay` in `pkg/kcapi` and `pkg/manifest` against [26.6.2](keycloak-oapi/26.6.2.spec.json) and [26.7.4](keycloak-oapi/26.7.4.spec.json). It checks both specs even if one fails. A test failure, a skip or a package with no matching tests fails the suite.
 
-The 26.6.2 fixture comes from commit `8265dd0`. It is an offline input, not a second live server. See the [ADR conformance report](docs/adr/conformance-2026-12-20.md) for the scope of each check.
+For each spec, the offline round-trip tests request all 11 single types, 55 pairs and 165 triples from the test fixture. They check these 231 selections on populated and fresh destinations. Fresh destinations also have six fixed cases. Adding prerequisites can produce the same set of types for different selections.
+
+The 26.6.2 spec comes from commit `8265dd0`. The [original ADR conformance report](docs/adr/conformance-2026-12-20.md) covers singles and pairs, with 26.6.2 tested offline only.
+See the [follow-up report](docs/adr/followups-2026-12-20.md) for the two live versions, collection errors and mixed resource triples.
 
 The `race` suite selects `TestAudit*` and `TestADR*` in `pkg/auth/...`, `pkg/kcapi`, `pkg/manifest` and `pkg/mcpserver`. It uses only the 26.7.4 spec.
 
@@ -830,23 +836,23 @@ Requirements:
 
 How it works:
 
-- The task starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman. The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for `e2e` a Keycloak server.
+- The task starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman. The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for either live suite a Keycloak server.
 - The runner, Dagger engine, test processes and Keycloak share one systemd user slice. `CI_MEMORY` defaults to `1984m` (1,984 MiB), leaving 64 MiB below the maximum of `2g` (2 GiB). Swap is off. Only one run can use the slice at a time.
 - Before any test starts, the task checks the kernel memory and swap limits and confirms that the runner and engine are in the slice. The Dagger session must identify the engine started for this run. A failed check stops the run.
 - The task prints the shared memory peak, the `max`, `oom` and `oom_kill` counters from `memory.events`, and the exit status. If the kernel kills a process for lack of memory, the task fails even if the tests pass. It removes the engine container on exit and keeps the cache.
 - Files with the name `.env` or `.*.env`, in each directory, are not uploaded to the engine. The same is true for `.git`, `tmp`, `dist`, `graft` and the `keycloak-cli` binary.
 
-The suite `e2e`:
+Live suites (`e2e` and `e2e-2662`):
 
-- It starts a new Keycloak 26.7.1 server with an empty database for each run. The client uses the 26.7.4 spec. Read-only checks use `master`; writes use disposable realms.
-- `CI_RUN` selects the live tests. It is a `go test -run` pattern. The default is `TestLive_`.
-- The live tests have the name `TestLive_*`. They run only when `KEYCLOAK_LIVE_BASE_URL` is set. The suite sets the variables of the table for its own server.
+- Run the two commands separately. Each suite selects a fixed server image by digest and the spec shown above. The `adr` suite does not start a live server.
+- Each run starts with an empty database. Read-only checks use `master`; writes use disposable realms. Both suites set the variables below.
+- Unset `CI_RUN` to run all `TestLive_*` tests. To select a subset, set `CI_RUN` to a `go test -run` pattern. The runner rejects a run if any test is skipped or no `TestLive_*` test passes. A subset does not verify the full suite.
 
 ```bash
 CI_RUN=TestLive_PartialManifestConverges mise run ci:test e2e
 ```
 
-| Variable                 | Default | Value in `e2e` | Description |
+| Variable                 | Default | Value in both live suites | Description |
 | ------------------------ | ------- | -------------- | ----------- |
 | `KEYCLOAK_LIVE_BASE_URL` |         | `http://keycloak:8080` | URL of the live Keycloak server. It starts the live tests |
 | `KEYCLOAK_LIVE_USERNAME` | `admin` | `admin` | Admin username |

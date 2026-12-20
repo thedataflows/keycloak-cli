@@ -6,10 +6,39 @@ TestADRWriteOnlyReplayAndRotation inspects the fake server store and counts
 writes. An explicit password may cause another PUT. Omission is not a reset.
 
 Do the two specs or additional realms count as two live versions?
-No. ci/main.go selects offline specs 26.6.2 and 26.7.4. The live suite uses
-one Keycloak 26.7.1 instance per run with the 26.7.4 spec. It reads master
-and creates disposable realms. A demo fixture is not a live check of an
-existing demo or sync-* realm. More realms do not add a server version.
+No. The original report tested 26.6.2 offline only. To check both servers,
+unset CI_RUN and run the live suites separately: e2e uses Keycloak 26.7.1
+with spec 26.7.4; e2e-2662 uses Keycloak 26.6.2 with spec 26.6.2. Record
+the server version, spec, passes, failures, skips and memory events for
+each run. Neither a second realm nor a filtered run proves full coverage.
+The tests use master and disposable realms, not an existing demo or sync-* realm.
+
+Do 237 cases on a fresh destination mean 237 distinct sets of types?
+No. The 231 selections include 11 singles, 55 pairs and 165 triples before
+adding prerequisites. Different requests can then have the same types.
+TestADR3MixedSubsetsOnEmptyServer adds six fixed cases. Count distinct
+expanded sets separately: 184 before the fixed cases and 185 with them
+on each spec. This does not test all larger combinations.
+
+Do HTTP 400 and 403 count as successful collection reads?
+No. Direct reads confirmed that delete_account is not configurable (400)
+on both servers. UPDATE_PASSWORD returned 200. The master-realm client
+allowed configuration on 26.6.2 (node check 200) but not on 26.7.1 (403).
+The account client returned 200 on both. These controls do not excuse
+errors on other routes. See docs/adr/followups-2026-12-20.md.
+
+Why exclude userProfileMetadata from canonical user exports?
+The full user list on 26.6.2 returns generated profile metadata that
+the default item GET omits. A user PUT cannot set that top-level field.
+Keep the raw response and writable user attributes, including a custom
+attribute with the same name.
+
+Which seven observations did the original audit omit?
+The audit of 738def5 did not list them. Three findings from the original
+reviewers were reproduced, but the other notes and the seven diagnostic
+tests do not identify the original set. Keep issue 0039 open until the
+original list or an equivalent record identifies all seven. See
+docs/aegis/work/2026-12-20-followups/audit-observations.md.
 
 Does a guide example permit an operation missing from the spec?
 No. Both specs declare generic policy and permission operations, not the

@@ -27,6 +27,7 @@ tasks, and chores. When the README and an ADR disagree, the ADR wins.
 
 ## Conformance
 
+* [Follow-up report 2026-12-20](followups-2026-12-20.md) - Two live versions, collection errors, audit observations and mixed resource triples.
 * [Conformance report 2026-12-20](conformance-2026-12-20.md) - Checks for ADRs 0001–0005, the two offline specs and the live server.
 * [Conformance report 2026-12-19](conformance-2026-12-19.md) - Previous checks and known gaps.
 * [Conformance report 2026-12-18](conformance-2026-12-18.md) - Replaced. Measured conformance of commit 2b87202 with ADR 0001 to 0005, with the open gaps

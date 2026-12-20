@@ -34,3 +34,7 @@ Use the original audit of 738def5 and the current source. Do not substitute new 
 ## Out of Scope
 
 - A new repository audit or automatic implementation of new findings.
+
+## Notes
+
+The [reassessment](../aegis/work/2026-12-20-followups/audit-observations.md) reproduced three findings from the original reviewer reports: upload before report failure, automatic token requests without a deadline, and a false difference in relationship-only comparison. The other notes are candidates. The original audit did not name the seven omissions. Keep this issue open until the original list or an equivalent record identifies them.
