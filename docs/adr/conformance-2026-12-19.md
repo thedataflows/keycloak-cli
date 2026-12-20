@@ -21,13 +21,13 @@ and one known rule gives a result that looks like a difference).
 | ADR | Verdict |
 | --- | --- |
 | [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps |
-| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps, not confirmed live on this code |
-| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps, not confirmed live on this code |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps |
 | [0004](0004-full-spec-object-coverage.md) | Met with gaps |
 | [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps |
 
-This table gives the verdicts after the [Remaining items, 2026-12-20](#remaining-items-2026-12-20)
-section. No live run was made on the code of that section.
+This table gives the verdicts after the [Contained test runs, 2026-12-20](#contained-test-runs-2026-12-20)
+section. That section has the first live run of the 2026-12-20 code.
 The earlier state is in the [Gap closure](#gap-closure) work. The
 sections before `Gap closure` describe the code of the first live run, and
 their numbers are not the current numbers.
@@ -282,9 +282,9 @@ server (`authenticationexecution`, `authenticatorconfig`, `certificate`,
 This section was added on 2026-12-20. It records the work on the open and
 partly closed gaps of the `Gap closure` section.
 
-**No live run was made on this code.** The live server was down on
-2026-12-20. All live results in this report are from the code before this
-section. The offline test counts were not measured again for this section.
+When this section was written, no live run was made on this code. The section
+[Contained test runs, 2026-12-20](#contained-test-runs-2026-12-20) has the
+first live run of this code. The offline test counts were not measured again for this section.
 
 | Item | State | Evidence |
 | --- | --- | --- |
@@ -295,14 +295,16 @@ section. The offline test counts were not measured again for this section.
 | A manifest zero value that the server does not store | Open, by design | No stateless fix exists. The result is `updated` with a warning that names the field. |
 | Second spec version | Open | Not done. The machine has no other spec file. |
 | Concurrent spec loads | Closed | The loads are guarded (`TestNewSpec_ConcurrentLoadsAndReadsAreSafe`). |
-| Realm `demo` and YAML export files tested live | Open | The live tests `TestLive_FetchCostOfLargeRealm` and `TestLive_YAMLExportRoundTrip` are written. They are not proven: they did not run. |
+| Realm `demo` and YAML export files tested live | Open | The live tests `TestLive_FetchCostOfLargeRealm` and `TestLive_YAMLExportRoundTrip` are written. When this section was written, they did not run. See [Contained test runs, 2026-12-20](#contained-test-runs-2026-12-20). |
 
 Open risk of the deleted zero rule: a hand-written manifest that omits a nested
 key that the server adds with `false` or `0` can get a PUT request on each
 apply. `TestConformance_PartialProtocolMapperOfAClientScope` pins this risk on
 the fake server: a protocol mapper with no `consentRequired` key, against a
 server that has `consentRequired: false`, gives `updated` and one PUT request
-on each run. No rule was added for it. It needs a check on a live server.
+on each run. When this section was written, no rule was added for it. The
+section [Contained test runs, 2026-12-20](#contained-test-runs-2026-12-20)
+records the live measurement and the rules.
 
 Memory of the tests (numbers from the lead of the work, not from this
 measurement): the tests set the Go memory limit to 1500 MiB, and a watchdog
@@ -317,14 +319,83 @@ of 678 MB in 259 s.
 | ADR | Verdict | What changed | Open |
 | --- | --- | --- | --- |
 | [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps | No change. | One spec version tested. |
-| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps, not confirmed live on this code | The comparison of an apply changed: the broad zero rule is deleted. | The risk of a PUT on each apply for an omitted nested key. A manifest zero value that the server does not store gives `updated` with a warning. Write-only values give `updated` with a warning. |
-| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps, not confirmed live on this code | The same comparison change. The round trip test for each type is strict. | Realm `demo` and YAML export files not tested live. |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps (live run: see the next section) | The comparison of an apply changed: the broad zero rule is deleted. | The risk of a PUT on each apply for an omitted nested key. A manifest zero value that the server does not store gives `updated` with a warning. Write-only values give `updated` with a warning. |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps (live run: see the next section) | The same comparison change. The round trip test for each type is strict. | Realm `demo` and YAML export files not tested live. |
 | [0004](0004-full-spec-object-coverage.md) | Met with gaps | The vocabulary gap is closed offline. | 17 types absent on the test server. |
 | [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps | The vocabulary gap and the last-load gap are closed offline. | No live run on this code. |
 
+## Contained test runs, 2026-12-20
+
+All runs of this section used the task `mise run ci:test`. The tests ran in a
+Dagger engine container that Podman starts with a kernel memory limit. The
+numbers are from the lead of the work, not from a measurement for this report.
+
+### Proof of the memory limit
+
+- Limit check: Podman reports 4,294,967,296 bytes for memory and for memory with swap. The cgroup file of the kernel has the same value.
+- Negative proof with `CI_MEMORY=1g`: an allocation of 2 GB in the test container was stopped by the kernel. The exit code was 137, and 1 process was stopped at the limit. The available memory of the host was 53,870 MB before and 53,774 MB after.
+
+### Unit run
+
+9 of 9 packages pass. The peak memory of the engine was 3.9 GB of 4 GiB. 0
+processes were stopped at the limit.
+
+### Live run in the container
+
+This is the first live run of the 2026-12-20 code. Server: a new Keycloak
+26.7.1 with an empty database, realm `master`. Time: 563 s. Result: 10 tests
+pass, 1 is skipped. The peak memory of the engine was 1.44 GB. The peak of the
+test process was about 216 MB.
+
+| Test | Result | Time |
+| --- | --- | --- |
+| `TestLive_ExportMatchesItsRealm` | PASS | 71 s |
+| `TestLive_ApplyTwiceAndRoundTrip` | PASS | 190 s |
+| `TestLive_ExportAppliesToEmptyRealm` | PASS | 128 s |
+| `TestLive_OmittedObjectStaysAndDeleteIsExplicit` | PASS | 26 s |
+| `TestLive_PartialNestedMapConverges` | PASS | 1 s |
+| `TestLive_PartialManifestConverges` | PASS | 8 s |
+| `TestLive_YAMLExportRoundTrip` | PASS | 65 s |
+| `TestLive_EveryCollectionTypeIsFetchable` | PASS | 34 s |
+| `TestLive_EveryRealmGetOperationInvokes` | PASS | 5 s |
+| `TestLive_RelationshipKindsMatchDirectReads` | PASS | 36 s |
+| `TestLive_FetchCostOfLargeRealm` | Skipped | not run |
+
+`TestLive_FetchCostOfLargeRealm` needs `KEYCLOAK_LIVE_COST_REALM`. It was not set.
+
+### The risk of a hand-written partial manifest
+
+The risk is now measured, and closed for the measured keys.
+`TestLive_PartialManifestConverges` was red: a client scope and a client were
+updated on each run. The causes were `consentRequired: false`, which the
+server adds to each protocol mapper, and client attributes that the server
+adds. The test is green after three registry rules:
+
+1. `server-default` for the key `consentRequired` in `protocolMappers` of a client.
+2. `server-default` for the key `consentRequired` in `protocolMappers` of a client scope.
+3. `merged` for `attributes` of a client.
+
+Embedded ids were already ignored.
+
+### Verdicts after the contained runs
+
+| ADR | Verdict | Evidence | Open |
+| --- | --- | --- | --- |
+| [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps | `TestLive_EveryRealmGetOperationInvokes` passes on this code. | One spec version tested. |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps | `TestLive_ApplyTwiceAndRoundTrip`, `TestLive_OmittedObjectStaysAndDeleteIsExplicit`, `TestLive_PartialNestedMapConverges` and `TestLive_PartialManifestConverges` pass on this code. | Items 3, 4 and 5 of the list below. |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps | `TestLive_ExportMatchesItsRealm`, `TestLive_ExportAppliesToEmptyRealm` and `TestLive_YAMLExportRoundTrip` pass on this code. The gap of YAML export files is closed. | Only the realm `master` of a new server was used. |
+| [0004](0004-full-spec-object-coverage.md) | Met with gaps | `TestLive_EveryCollectionTypeIsFetchable` passes on this code. | Second spec version. |
+| [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps | `TestLive_RelationshipKindsMatchDirectReads` passes on this code. | Second spec version. |
+
+### Still open
+
+1. The realm `demo` and the old `sync-*` realms were not used in the container run. The run used only the realm `master` of a new server.
+2. A second spec version was not tested.
+3. A manifest zero value that the server does not store gives `updated` with a warning.
+4. Write-only values give `updated` with a warning.
+5. Other server defaults in nested objects, which no test measured, can still give a PUT request on each apply.
+
 ## Not checked
 
-- No live run was made on the code of the section `Remaining items, 2026-12-20`.
-- The realm `demo` was not read.
-- Export files in YAML were not tested live.
+- The realm `demo` and the old `sync-*` realms were not read on the 2026-12-20 code.
 - Only one real spec version and one server version were used.

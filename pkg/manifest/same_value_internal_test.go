@@ -43,8 +43,10 @@ func TestSameValue_ServerDefaultKeyOfTheRegistry(t *testing.T) {
 }
 
 // TestAlreadySatisfied_ServerDefaultRuleIsFromTheRegistry: the registry has
-// the rule for the domains of an organization, and no rule for the
-// attributes of a client.
+// the rule for the domains of an organization and for the protocol mappers
+// of a client scope, and no rule for the attributes of a group. The id of
+// an embedded object (a mapper in the list) is a server-managed field: it is
+// no difference when only the server has it.
 func TestAlreadySatisfied_ServerDefaultRuleIsFromTheRegistry(t *testing.T) {
 	s := testService(t)
 	organization := func(domain map[string]interface{}) Resource {
@@ -53,9 +55,30 @@ func TestAlreadySatisfied_ServerDefaultRuleIsFromTheRegistry(t *testing.T) {
 	assert.True(t, s.alreadySatisfied(organization(map[string]interface{}{"name": "acme.test"}), organization(map[string]interface{}{"name": "acme.test", "verified": false})))
 	assert.False(t, s.alreadySatisfied(organization(map[string]interface{}{"name": "acme.test"}), organization(map[string]interface{}{"name": "acme.test", "verified": true})))
 
+	scope := func(mapper map[string]interface{}) Resource {
+		mapper["name"] = "department"
+		return Resource{Type: "clientscope", Realm: "demo", Data: map[string]interface{}{"name": "extra", "protocolMappers": []interface{}{mapper}}}
+	}
+	const mapperID = "00000000-0000-4000-8000-000000000009"
+	assert.True(t, s.alreadySatisfied(scope(map[string]interface{}{}), scope(map[string]interface{}{"id": mapperID, "consentRequired": false})),
+		"the id and the server default of a list item, which only the server has")
+	assert.False(t, s.alreadySatisfied(scope(map[string]interface{}{}), scope(map[string]interface{}{"id": mapperID, "consentRequired": true})),
+		"not the zero value")
+	assert.False(t, s.alreadySatisfied(scope(map[string]interface{}{}), scope(map[string]interface{}{"id": mapperID, "other": false})),
+		"a key of a list item with no rule")
+
+	group := func(attributes map[string]interface{}) Resource {
+		return Resource{Type: "group", Realm: "demo", Data: map[string]interface{}{"name": "devs", "attributes": attributes}}
+	}
+	assert.False(t, s.alreadySatisfied(group(map[string]interface{}{"a": "1"}), group(map[string]interface{}{"a": "1", "b": "false"})),
+		"a zero value that only the server has, with no rule, is a difference")
+
+	// The attributes of a client are a merged map of the registry.
 	client := func(attributes map[string]interface{}) Resource {
 		return Resource{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "app", "attributes": attributes}}
 	}
-	assert.False(t, s.alreadySatisfied(client(map[string]interface{}{"a": "1"}), client(map[string]interface{}{"a": "1", "use.refresh.tokens": "false"})),
-		"a zero value that only the server has, with no rule, is a difference")
+	assert.True(t, s.alreadySatisfied(client(map[string]interface{}{"a": "1"}), client(map[string]interface{}{"a": "1", "realm_client": "false", "backchannel.logout.session.required": "true"})))
+	assert.False(t, s.alreadySatisfied(client(map[string]interface{}{"a": "2"}), client(map[string]interface{}{"a": "1", "realm_client": "false"})))
+	assert.False(t, s.alreadySatisfied(client(map[string]interface{}{}), client(map[string]interface{}{"a": "1", "realm_client": "false"})),
+		"an empty map in the manifest asks to clear the map (ISSUE 0011): it is sent")
 }

@@ -63,9 +63,12 @@ func TestFieldRules_KnowledgeRolesOfTheRegistry(t *testing.T) {
 	assert.False(t, spec.NeedsFullRepresentation("user"))
 
 	assert.Equal(t, []string{"attributes"}, spec.MergedFields("realm"))
-	assert.Empty(t, spec.MergedFields("client"))
+	assert.Equal(t, []string{"attributes"}, spec.MergedFields("client"), "the server keeps its own keys in the attributes of a client")
+	assert.Empty(t, spec.MergedFields("user"))
 
 	assert.Equal(t, map[string][]string{"domains": {"verified"}}, spec.ServerDefaultKeys("organization"))
+	assert.Equal(t, map[string][]string{"protocolMappers": {"consentRequired"}}, spec.ServerDefaultKeys("client"))
+	assert.Equal(t, map[string][]string{"protocolMappers": {"consentRequired"}}, spec.ServerDefaultKeys("clientscope"))
 	assert.Empty(t, spec.ServerDefaultKeys("user"))
 
 	for _, resourceType := range []string{"authenticationflow", "client", "group", "realm", "protocolmapper"} {
@@ -82,8 +85,13 @@ func TestFieldRules_KnowledgeRolesOfTheRegistry(t *testing.T) {
 		{Role: FieldRuleFullRepresentation, Type: "organization", Disabled: true},
 		{Role: FieldRuleOmitOnCreate, Type: "client", Field: "id", Disabled: true},
 		{Role: FieldRuleServerDefault, Type: "organization", Field: "domains", Key: "verified", Disabled: true},
+		{Role: FieldRuleServerDefault, Type: "client", Field: "protocolMappers", Key: "consentRequired", Disabled: true},
+		{Role: FieldRuleMerged, Type: "client", Field: "attributes", Disabled: true},
 	}))
 	assert.Empty(t, spec.ServerDefaultKeys("organization"))
+	assert.Empty(t, spec.ServerDefaultKeys("client"), "the rule is disabled")
+	assert.Equal(t, map[string][]string{"protocolMappers": {"consentRequired"}}, spec.ServerDefaultKeys("clientscope"), "the rule of an other type stays")
+	assert.Empty(t, spec.MergedFields("client"), "the rule is disabled")
 	assert.Equal(t, map[string][]string{"attributes": {"client.session.max.lifespan"}}, spec.NotPortableKeys("client"))
 	assert.False(t, spec.NeedsFullRepresentation("organization"))
 	assert.Empty(t, spec.OmitOnCreateFields("client"))

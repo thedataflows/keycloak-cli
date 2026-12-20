@@ -137,10 +137,10 @@ func TestConformance_PartialNestedMapConverges(t *testing.T) {
 	assert.Equal(t, "poll", attributes["cibaBackchannelTokenDeliveryMode"], "the server keeps its key")
 	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(apply(realm("https://other.test"))), "a key of the manifest with an other value")
 
-	// No rule for the attributes of a client: a key that only the server has is a difference.
-	fk.Seed("POST", "/admin/realms/demo/clients", map[string]interface{}{"clientId": "app", "attributes": map[string]interface{}{"a": "1", "pkce.code.challenge.method": "S256"}})
-	client := manifest.Resource{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "app", "attributes": map[string]interface{}{"a": "1"}}}
-	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(apply(client)))
+	// No rule for the attributes of a group: a key that only the server has is a difference.
+	fk.Seed("POST", "/admin/realms/demo/groups", map[string]interface{}{"name": "devs", "attributes": map[string]interface{}{"a": []interface{}{"1"}, "b": []interface{}{"2"}}})
+	group := manifest.Resource{Type: "group", Realm: "demo", Data: map[string]interface{}{"name": "devs", "attributes": map[string]interface{}{"a": []interface{}{"1"}}}}
+	assert.Equal(t, map[string]int{"updated": 1}, conformanceActions(apply(group)))
 }
 
 // TestConformance_ExportHasFixedOrderForSets (ADR 0003, live defect of

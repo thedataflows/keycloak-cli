@@ -52,6 +52,18 @@ func TestLiveFetchClass(t *testing.T) {
 	}
 }
 
+func TestLiveValueDifferences(t *testing.T) {
+	want := map[string]interface{}{"name": "m", "config": map[string]interface{}{"a": "1", "clientSecret": "y"}}
+	have := map[string]interface{}{"name": "m", "consentRequired": false, "config": map[string]interface{}{"a": "2", "clientSecret": "**"}}
+	assert.Equal(t, []string{
+		"client.protocolMappers.config.a = 2 (manifest: 1)",
+		"client.protocolMappers.config.clientSecret = <not shown> (manifest: <not shown>)",
+		"client.protocolMappers.consentRequired = false (not in the manifest)",
+	}, liveValueDifferences("client.protocolMappers", []interface{}{want}, []interface{}{have}))
+	assert.Empty(t, liveValueDifferences("user.username", "a", "a"))
+	assert.Equal(t, []string{"client.protocolMappers: 0 items on the server, 1 in the manifest"}, liveValueDifferences("client.protocolMappers", []interface{}{want}, nil))
+}
+
 func TestLiveHasKey(t *testing.T) {
 	keys := []string{"credentials", "clientSecret"}
 	assert.True(t, liveHasKey(map[string]interface{}{"username": "a", "credentials": []interface{}{}}, keys))

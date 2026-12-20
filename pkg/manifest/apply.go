@@ -828,8 +828,9 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 		// A field that the manifest does not have keeps its value in an update.
 		server := have[key]
 		// The server merges an update into a map that the registry names as
-		// merged: a key that only the server has keeps its value too.
-		if wantMap, isMap := value.(map[string]interface{}); isMap && slices.Contains(merged, key) {
+		// merged: a key that only the server has keeps its value too. An empty
+		// map in the manifest is not a part of the map: it asks to clear it.
+		if wantMap, isMap := value.(map[string]interface{}); isMap && len(wantMap) > 0 && slices.Contains(merged, key) {
 			if haveMap, ok := server.(map[string]interface{}); ok {
 				kept := make(map[string]interface{}, len(wantMap))
 				for name := range wantMap {

@@ -3,6 +3,7 @@
 // of this program is a child of that engine, so the limit applies to all of them together.
 //
 // Usage from the repository root: dagger api with-session go -C ci run . [unit] [e2e]
+// CI_RUN is the go test -run pattern of e2e (default TestLive_).
 package main
 
 import (
@@ -28,7 +29,10 @@ while m=$(cat "$d/memory.max" 2>/dev/null); [ "${m:-max}" = max ] && [ "$d" != /
 echo "memory.max in the test container: ${m:-max} bytes ($d)"
 `
 	unitTests = "go vet ./... && go test -p 1 -count=1 ./..."
-	liveTests = "go test -p 1 -count=1 -run TestLive_ -v -timeout 60m ./pkg/manifest/"
+	liveTests = `go test -p 1 -count=1 -run "$CI_RUN" -v -timeout 60m ./pkg/manifest/`
+	// oomProof is the hidden suite "oomproof": tail keeps 2 GiB with no line end in memory. With a limit
+	// below 2 GiB the kernel stops it (exit code 137): the proof that the limit of the engine is active.
+	oomProof = "head -c 2G /dev/zero | tail > /dev/null"
 )
 
 func main() {
@@ -43,7 +47,7 @@ func run(ctx context.Context, suites []string) error {
 		suites = []string{"unit"}
 	}
 	for _, suite := range suites {
-		if suite != "unit" && suite != "e2e" {
+		if suite != "unit" && suite != "e2e" && suite != "oomproof" {
 			return fmt.Errorf("unknown suite %q (use unit or e2e)", suite)
 		}
 	}
@@ -59,8 +63,12 @@ func run(ctx context.Context, suites []string) error {
 	c := core.NewQuery(conn)
 
 	// No build output, no git data and no secret file goes to the engine.
-	exclude := []string{".git", "tmp", "dist", "graft", "keycloak-cli", ".env", ".*.env"}
+	exclude := []string{".git", "tmp", "dist", "graft", "keycloak-cli", "**/.env", "**/.*.env"}
 	src := c.Host().Directory(root, core.HostDirectoryOpts{Exclude: exclude})
+	pattern := os.Getenv("CI_RUN")
+	if pattern == "" {
+		pattern = "TestLive_"
+	}
 	tests := c.Container().From(goImage).
 		WithMountedCache("/go/pkg/mod", c.CacheVolume("keycloak-cli-gomod")).
 		WithMountedCache("/root/.cache/go-build", c.CacheVolume("keycloak-cli-gobuild")).
@@ -71,12 +79,15 @@ func run(ctx context.Context, suites []string) error {
 		WithDirectory("/src", src).
 		WithWorkdir("/src").
 		// Dagger keeps the result of a command with equal inputs; the time makes each run a new one.
-		WithEnvVariable("CI_RUN", time.Now().Format(time.RFC3339Nano))
+		WithEnvVariable("CI_TIME", time.Now().Format(time.RFC3339Nano))
 
 	for _, suite := range suites {
 		ctr, script := tests, unitTests
-		if suite == "e2e" {
-			ctr, script = withKeycloak(c, tests), liveTests
+		switch suite {
+		case "e2e":
+			ctr, script = withKeycloak(c, tests).WithEnvVariable("CI_RUN", pattern), liveTests
+		case "oomproof":
+			script = oomProof
 		}
 		if err := sh(ctx, ctr, printLimit+script); err != nil {
 			return fmt.Errorf("%s: %w", suite, err)

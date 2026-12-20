@@ -160,8 +160,14 @@ func defaultFieldRules() []FieldRule {
 		{Role: FieldRuleFullRepresentation, Type: "organization"},
 		// The server adds its own keys to the attributes of a realm.
 		{Role: FieldRuleMerged, Type: "realm", Field: "attributes"},
+		// The server keeps its own keys in the attributes of a client
+		// (backchannel.logout.*, client.secret.creation.time, realm_client).
+		{Role: FieldRuleMerged, Type: "client", Field: "attributes"},
 		// The server adds verified=false to each domain of an organization.
 		{Role: FieldRuleServerDefault, Type: "organization", Field: "domains", Key: "verified"},
+		// The server adds consentRequired=false to each protocol mapper.
+		{Role: FieldRuleServerDefault, Type: "client", Field: "protocolMappers", Key: "consentRequired"},
+		{Role: FieldRuleServerDefault, Type: "clientscope", Field: "protocolMappers", Key: "consentRequired"},
 		{Role: FieldRuleDeferred, Type: "realm", Field: "defaultRole", Target: "role"},
 		// The service account user of a client is not in the user list.
 		{Role: FieldRuleOwnedParent, Type: "client", When: "serviceAccountsEnabled", Target: "user", Path: "/clients/{client-uuid}/service-account-user"},

@@ -205,7 +205,7 @@ Each result has an action:
 - A list is compared in its order. The fields that Keycloak keeps as a set (for example `redirectUris` of a client) are compared in any order. The `unordered` field rules give these fields (see [Override files](#override-files)).
 - A value that the manifest has and the server does not have is always sent.
 - A key that only the server has in a nested object is a difference, unless a field rule excuses it: `merged`, or `server-default` for a key that the server adds with its zero value.
-- A map field with the `merged` field rule (`attributes` of a realm) is merged by the server. A key that only the server has is not a difference. If you remove a key from the manifest, `upload` does not remove the key on the server.
+- A map field with the `merged` field rule (`attributes` of a realm and of a client) is merged by the server. A key that only the server has is not a difference. If you remove a key from the manifest, `upload` does not remove the key on the server.
 - A manifest that holds write-only values (`credentials`, `config.clientSecret`) gives `updated` with a warning on each apply. The server does not return these values, so `upload` cannot compare them. This is a rule, not a defect.
 
 Delete run (`--delete`):
@@ -580,8 +580,8 @@ Roles of a field rule:
 | `parent-address` | `path` and the paths below it address the parent of type `type` by its `field`. |
 | `id-alias`       | `type` writes its id in `field`. |
 | `unordered`      | `field` of `type` is a set. Keycloak does not keep the order of its items, so the order is not a difference in an apply. The export sorts these lists. |
-| `merged`         | `field` of `type` is a map that the server merges with its own keys. A key that only the server has is not a difference. |
-| `server-default` | The server adds `key`, with its zero value, to each object in `field` of `type`. A `key` that only the server has, with a zero value, is not a difference. Default entry: `key` `verified` in `domains` of an organization. |
+| `merged`         | `field` of `type` is a map that the server merges with its own keys. A key that only the server has is not a difference. Default entries: `attributes` of a realm and `attributes` of a client. |
+| `server-default` | The server adds `key`, with its zero value, to each object in `field` of `type`. A `key` that only the server has, with a zero value, is not a difference. Default entries: `key` `verified` in `domains` of an organization, and `key` `consentRequired` in `protocolMappers` of a client and of a client scope. |
 | `not-portable`   | The value under `key` in the map `field` of `type` is correct only in the realm that it came from. An apply does not send it. |
 | `full-representation` | The list of `type` leaves out data in its brief form. A fetch always asks for the full form. |
 | `omit-on-create` | The server gives `field` of `type`. A create request does not send it. |
@@ -794,48 +794,62 @@ KEYCLOAK_VERSION=26.7.4 mise run generate:oapi -- --force
 
 ## Development
 
-Run the tests only with the task `ci:test`. Do not run `go test` on your computer: a test process without a limit can use all the memory of the computer.
+The only way to run the tests is the task `ci:test`. It is not permitted to run `go test` on a developer machine: a test process without a limit can use all the memory of the computer.
 
 ```bash
-mise run ci:test          # go vet and the unit tests
-mise run ci:test e2e      # the live conformance tests against a new Keycloak server
-mise run ci:test unit e2e # the two suites
-mise run ci:test down     # remove the engine container
+mise run ci:test                # go vet and the unit tests (the suite `unit`)
+mise run ci:test e2e            # the live conformance tests against a new Keycloak server
+mise run ci:test unit e2e       # the two suites
+mise run ci:test down           # remove the engine container; the cache stays
+mise run ci:test down --volumes # remove the engine container and the cache volume
 ```
 
-The task needs Podman and the Dagger CLI (`mise install`). It starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman and the memory limit `CI_MEMORY` (default `6g`, no swap). The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for `e2e` a Keycloak 26.7.1 server with an empty database. The Linux kernel enforces the limit on all these processes together, so a test that uses too much memory is stopped in the container. The task refuses to run when the limit is not active, and prints the peak memory at the end.
+Requirements:
 
-The live conformance tests (8 tests with the name `TestLive_*`) run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped. The suite `e2e` sets the variables of the table for its own server, with `KEYCLOAK_LIVE_REALMS=master`.
+- Podman.
+- The Dagger CLI. `mise.toml` pins the version: run `mise install`.
+- A systemd user session that delegates the memory controller.
+- `numfmt`.
+- Go on the host, for the small program in `ci/`.
+- Network access, for the container images and the Go modules of `ci/`.
 
-| Variable                 | Default | Description |
-| ------------------------ | ------- | ----------- |
-| `KEYCLOAK_LIVE_BASE_URL` |         | URL of the live Keycloak server. It starts the live tests |
-| `KEYCLOAK_LIVE_USERNAME` | `admin` | Admin username |
-| `KEYCLOAK_LIVE_PASSWORD` | `admin` | Admin password |
-| `KEYCLOAK_LIVE_REALMS`   | all realms of the server | Comma-separated realms that the read-only tests use |
+How it works:
+
+- The task starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman. The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for `e2e` a Keycloak server.
+- `CI_MEMORY` is the memory limit of the engine container (default `6g`, no swap). The Linux kernel enforces it on all these processes together, so a test that uses too much memory is stopped in the container. The task refuses a `CI_MEMORY` that is more than half of the memory of the computer.
+- The host side (the Dagger CLI and the `ci/` program) runs in its own cgroup with a limit of 2 GiB and no swap.
+- The task refuses to run when the limit is not active: the configuration of Podman and the cgroup file of the kernel must agree.
+- The task fails when the session did not use the limited engine (the peak memory of the engine did not go up).
+- The task prints the peak memory of the engine and the number of processes that the kernel stopped at the limit.
+- The engine container stops at the end of each run.
+- Files with the name `.env` or `.*.env`, in each directory, are not uploaded to the engine. The same is true for `.git`, `tmp`, `dist`, `graft` and the `keycloak-cli` binary.
+
+The suite `e2e`:
+
+- It starts a new Keycloak 26.7.1 server with an empty database for each run, and uses the realm `master`.
+- `CI_RUN` selects the live tests. It is a `go test -run` pattern. The default is `TestLive_`.
+- The live tests have the name `TestLive_*`. They run only when `KEYCLOAK_LIVE_BASE_URL` is set. The suite sets the variables of the table for its own server.
+
+```bash
+CI_RUN=TestLive_PartialManifestConverges mise run ci:test e2e
+```
+
+| Variable                 | Default | Value in `e2e` | Description |
+| ------------------------ | ------- | -------------- | ----------- |
+| `KEYCLOAK_LIVE_BASE_URL` |         | `http://keycloak:8080` | URL of the live Keycloak server. It starts the live tests |
+| `KEYCLOAK_LIVE_USERNAME` | `admin` | `admin` | Admin username |
+| `KEYCLOAK_LIVE_PASSWORD` | `admin` | `admin` | Admin password |
+| `KEYCLOAK_LIVE_REALMS`   | all realms of the server | `master` | Comma-separated realms that the read-only tests use |
+| `KEYCLOAK_LIVE_COST_REALM` |       | not set | Realm for `TestLive_FetchCostOfLargeRealm`. Without it, that test is skipped |
 
 Safety rules of the live tests:
 
 - They write only in throwaway realms with the name `kcapi-conformance-<unix timestamp>`. The HTTP transport of the tests refuses each write request outside such a realm.
 - They delete each throwaway realm when the test ends. A new run also deletes the throwaway realms that a stopped run left, when they are older than 2 hours.
 - All live tests together send a maximum of 8 requests per second.
-- The existing realms are read-only. A large realm needs many requests: select the realms with `KEYCLOAK_LIVE_REALMS`.
+- The existing realms are read-only.
 
-Memory limit of the tests: `TestMain` of the 6 packages that load the spec calls `testutil.LimitMemory`. It sets the Go memory limit to 1500 MiB. On Linux, it also starts a watchdog that reads the resident memory of the test process each 100 ms and stops the process with a message when the memory is more than 2 GiB. A test that keeps too much memory fails, and does not use all the memory of the machine.
-
-Measured peak of `go test ./pkg/manifest/`: 189 MB in 16 s.
-
-Run the tests of `pkg/manifest` with the race detector. This needs about 259 s, with a memory peak of 678 MB:
-
-```bash
-go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/
-```
-
-Run vet:
-
-```bash
-go vet ./...
-```
+Second guard: `TestMain` of the 6 packages that load the spec calls `testutil.LimitMemory`. It sets the Go memory limit to 1500 MiB. On Linux, it also starts a watchdog that reads the resident memory of the test process each 100 ms and stops the process with a message when the memory is more than 2 GiB.
 
 Run linter:
 

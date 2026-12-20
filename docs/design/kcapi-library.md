@@ -226,7 +226,9 @@ wraps Keycloak's `first`/`max` list parameters.
   validation, body handling, pattern instantiation, edge inference, reload atomicity, error
   mapping.
 - Existing `pkg/admin` tests migrate with their code into `kcapi`/`manifest`.
-- Integration tests against a live instance stay env-gated, skipped by default.
+- Integration tests against a live instance stay env-gated, skipped by default. As built: the
+  only way to run the tests is `mise run ci:test [unit] [e2e]`, in a container with a memory
+  limit. `e2e` runs the `TestLive_*` tests against a new Keycloak server. See the README.
 - TDD throughout per repo conventions (acceptance tests first for each plan task).
 
 ## Risks

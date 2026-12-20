@@ -67,6 +67,11 @@ type fakeKeycloak struct {
 	// their value is the zero value ("" or false), as Keycloak does for some
 	// fields: a GET then does not show the field.
 	dropZeroFields []string
+	// embeddedDefaults makes the fake add what Keycloak 26.7.1 adds by itself
+	// and keeps after an update: an id and consentRequired=false in each
+	// protocol mapper that an object has, and the attributes of
+	// fakeClientAttributes in a client.
+	embeddedDefaults bool
 }
 
 // fakeRequest is one entry of the request log.
@@ -513,6 +518,7 @@ func (fk *fakeKeycloak) item(w http.ResponseWriter, method string, object map[st
 			}
 		}
 		fk.dropZero(object)
+		fk.addEmbeddedDefaults(object)
 		// As Keycloak: a realm keeps the attributes that the server made.
 		if attributes, ok := object["attributes"].(map[string]interface{}); ok && fk.serverDefaults && object["realm"] != nil {
 			attributes["cibaBackchannelTokenDeliveryMode"] = "poll"
@@ -697,6 +703,7 @@ func (fk *fakeKeycloak) mappings(canon string) map[string]interface{} {
 // create stores a new object in the collection.
 func (fk *fakeKeycloak) create(w http.ResponseWriter, collection string, object map[string]interface{}) {
 	fk.dropZero(object)
+	fk.addEmbeddedDefaults(object)
 	name := collection[strings.LastIndex(collection, "/")+1:]
 	if field, ok := fakeUniqueNames[name]; ok {
 		for _, existing := range fk.collections[collection] {
@@ -762,6 +769,44 @@ func (fk *fakeKeycloak) create(w http.ResponseWriter, collection string, object 
 	}
 	w.Header().Set("Location", fk.server.URL+"/"+collection+"/"+fakeKey(collection, object))
 	w.WriteHeader(http.StatusCreated)
+}
+
+// fakeClientAttributes are attributes that Keycloak adds to each client and
+// keeps when an update does not send them.
+var fakeClientAttributes = map[string]string{"realm_client": "false", "backchannel.logout.session.required": "true"}
+
+// addEmbeddedDefaults adds the server defaults of embeddedDefaults to the object.
+func (fk *fakeKeycloak) addEmbeddedDefaults(object map[string]interface{}) {
+	if !fk.embeddedDefaults {
+		return
+	}
+	mappers, _ := object["protocolMappers"].([]interface{})
+	for _, item := range mappers {
+		mapper, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, has := mapper["id"]; !has {
+			fk.nextID++
+			mapper["id"] = fmt.Sprintf("%s-0000-4000-8000-%012d", fk.idPrefix, fk.nextID)
+		}
+		if _, has := mapper["consentRequired"]; !has {
+			mapper["consentRequired"] = false
+		}
+	}
+	if object["clientId"] == nil {
+		return
+	}
+	attributes, _ := object["attributes"].(map[string]interface{})
+	if attributes == nil {
+		attributes = map[string]interface{}{}
+		object["attributes"] = attributes
+	}
+	for key, value := range fakeClientAttributes {
+		if _, has := attributes[key]; !has {
+			attributes[key] = value
+		}
+	}
 }
 
 // dropZero removes the fields of dropZeroFields that have the zero value.

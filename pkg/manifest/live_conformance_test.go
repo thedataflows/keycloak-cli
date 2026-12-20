@@ -216,6 +216,66 @@ func TestLive_PartialNestedMapConverges(t *testing.T) {
 	}
 }
 
+// TestLive_PartialManifestConverges (ADR 0002): hand-written objects that
+// omit keys that the server adds. The third apply of the same manifest sends
+// a write only for an object with a write-only value. Each other update is
+// in the test log as type.field.key = server value, and the test fails.
+func TestLive_PartialManifestConverges(t *testing.T) {
+	env := newLiveEnv(t)
+	realm := env.throwawayRealm(t)
+	spec := env.svc.Spec()
+	loaded := func() manifest.LoadResult {
+		mapper := func() []interface{} {
+			return []interface{}{map[string]interface{}{
+				"name": "partial-mapper", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper",
+				"config": map[string]interface{}{"user.attribute": "a", "claim.name": "a"},
+			}}
+		}
+		object := func(resourceType, parentType string, data map[string]interface{}) manifest.Resource {
+			return manifest.Resource{Type: resourceType, Realm: realm, ParentType: parentType, Data: data}
+		}
+		return manifest.LoadResult{Resources: []manifest.Resource{
+			object("realm", "", map[string]interface{}{"realm": realm, "enabled": true}),
+			object("clientscope", "", map[string]interface{}{"name": "partial-scope", "protocol": "openid-connect", "protocolMappers": mapper()}),
+			object("client", "", map[string]interface{}{"clientId": "partial-client", "protocol": "openid-connect", "protocolMappers": mapper(), "attributes": map[string]interface{}{"a": "1"}}),
+			object("group", "", map[string]interface{}{"name": "partial-group"}),
+			object("group", "group", map[string]interface{}{"name": "partial-sub", "groupId": "partial-group"}),
+			object("user", "", map[string]interface{}{"username": "partial-user"}),
+			object("identityprovider", "", map[string]interface{}{"alias": "partial-idp", "providerId": "oidc", "config": map[string]interface{}{"clientId": "x", "clientSecret": "y"}}),
+		}}
+	}
+	for run := 1; run <= 3; run++ {
+		report, writes := env.applyLoaded(t, loaded(), manifest.ApplyOptions{})
+		require.Zero(t, report.Failed, "apply %d", run)
+		if run < 3 {
+			continue
+		}
+		permitted := 0
+		for _, result := range report.Results {
+			if result.Action != "updated" {
+				continue
+			}
+			manifestObjects := loaded().Resources
+			index := slices.IndexFunc(manifestObjects, func(resource manifest.Resource) bool {
+				return resource.Type == result.Resource && spec.NameOf(resource) == result.Name
+			})
+			require.GreaterOrEqual(t, index, 0, "updated %s %q is not an object of the manifest", result.Resource, result.Name)
+			differences := env.serverDifferences(t, realm, manifestObjects[index])
+			for _, difference := range differences {
+				t.Logf("apply 3 updated %s %q: %s", result.Resource, result.Name, difference)
+			}
+			fields, err := spec.WriteOnlyFields(result.Resource)
+			require.NoError(t, err)
+			if liveHasKey(manifestObjects[index].Data, fields) {
+				permitted++
+				continue
+			}
+			t.Errorf("apply 3 updated %s %q, which has no write-only value: %v", result.Resource, result.Name, differences)
+		}
+		assert.Equal(t, permitted, writes, "the third apply must send a write request only for each object with a write-only value")
+	}
+}
+
 // TestLive_YAMLExportRoundTrip (ADR 0003): the canonical export of a realm as
 // a YAML file, loaded with the library and applied to its realm, changes
 // nothing.

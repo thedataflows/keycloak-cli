@@ -605,6 +605,72 @@ func (e *liveEnv) logDifferences(t *testing.T, loaded manifest.LoadResult, realm
 	}
 }
 
+// serverDifferences fetches the object of the manifest from the realm and
+// returns each difference in the fields of the manifest as
+// "type.field.key = server value (manifest: value)". A key that only the
+// server has is a difference below the top level only: the server has many
+// top-level fields that a manifest does not give.
+func (e *liveEnv) serverDifferences(t *testing.T, realm string, want manifest.Resource) []string {
+	t.Helper()
+	spec := e.svc.Spec()
+	fetched, err := e.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: want.Type, FullRepresentation: true})
+	require.NoError(t, err)
+	index := slices.IndexFunc(fetched.Resources, func(have manifest.Resource) bool {
+		return have.Type == want.Type && have.ParentType == want.ParentType && spec.NameOf(have) == spec.NameOf(want)
+	})
+	if index < 0 {
+		return []string{fmt.Sprintf("%s %q is not in the fetch", want.Type, spec.NameOf(want))}
+	}
+	var lines []string
+	for _, field := range slices.Sorted(maps.Keys(want.Data)) {
+		lines = append(lines, liveValueDifferences(want.Type+"."+field, want.Data[field], fetched.Resources[index].Data[field])...)
+	}
+	return lines
+}
+
+// liveValueDifferences compares a manifest value with the server value, key
+// by key and list item by list item (by position).
+func liveValueDifferences(path string, want, have interface{}) []string {
+	show := func(value interface{}) string {
+		if lower := strings.ToLower(path); strings.Contains(lower, "secret") || strings.Contains(lower, "password") {
+			return "<not shown>"
+		}
+		return fmt.Sprintf("%.120v", value)
+	}
+	var lines []string
+	switch wantTyped := want.(type) {
+	case map[string]interface{}:
+		haveMap, _ := have.(map[string]interface{})
+		keys := slices.Collect(maps.Keys(wantTyped))
+		for key := range haveMap {
+			if _, ok := wantTyped[key]; !ok {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			if _, ok := wantTyped[key]; !ok {
+				lines = append(lines, fmt.Sprintf("%s.%s = %.120v (not in the manifest)", path, key, haveMap[key]))
+				continue
+			}
+			lines = append(lines, liveValueDifferences(path+"."+key, wantTyped[key], haveMap[key])...)
+		}
+	case []interface{}:
+		haveList, _ := have.([]interface{})
+		if len(haveList) != len(wantTyped) {
+			return []string{fmt.Sprintf("%s: %d items on the server, %d in the manifest", path, len(haveList), len(wantTyped))}
+		}
+		for i := range wantTyped {
+			lines = append(lines, liveValueDifferences(path, wantTyped[i], haveList[i])...)
+		}
+	default:
+		if fmt.Sprint(want) != fmt.Sprint(have) {
+			lines = append(lines, fmt.Sprintf("%s = %s (manifest: %s)", path, show(have), show(want)))
+		}
+	}
+	return lines
+}
+
 // liveStatus returns the HTTP status of a kcapi error, or 0.
 func liveStatus(err error) int {
 	var typed *kcapi.Error
