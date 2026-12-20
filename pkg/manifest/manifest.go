@@ -294,9 +294,9 @@ func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []R
 // in place. The server gives such a list in a changing order: two exports of
 // one state must be equal. All other lists keep their order: it is state.
 func sortSetFields(spec *kcapi.Spec, resource Resource) {
-	for _, rule := range spec.Registry().FieldRules() {
-		if value, ok := resource.Data[rule.Field]; ok && rule.Role == kcapi.FieldRuleUnordered && rule.Type == resource.Type {
-			resource.Data[rule.Field] = sortStringLists(spec.NormalizeValueForRoundTrip(value, false))
+	for _, field := range spec.UnorderedFields(resource.Type) {
+		if value, ok := resource.Data[field]; ok {
+			resource.Data[field] = sortStringLists(spec.NormalizeValueForRoundTrip(value, false))
 		}
 	}
 }
@@ -324,6 +324,9 @@ func sortStringLists(value interface{}) interface{} {
 func resourcesByID(resources []Resource) map[string]Resource {
 	byID := make(map[string]Resource, len(resources))
 	for _, resource := range resources {
+		if resource.Key != "" {
+			continue
+		}
 		if id := stringID(resource.Data, "id"); id != "" {
 			byID[id] = resource
 		}
@@ -340,6 +343,7 @@ func resourcesByID(resources []Resource) map[string]Resource {
 // that holds the id of the realm (the realm object is in byID, or its id is
 // in realmIDs) is removed: the realm is the default.
 func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Resource, index resourceIndex, realmIDs ...string) {
+	rules := spec.FieldReferences()
 	for field, value := range resource.Data {
 		id, _ := value.(string)
 		target, known := byID[id]
@@ -348,15 +352,15 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 			continue
 		}
 		ruleTarget := ""
-		for _, rule := range spec.Registry().FieldRules() {
-			if rule.Role == kcapi.FieldRuleReference && rule.ByID && rule.Type == resource.Type && rule.Field == field {
+		for _, rule := range rules {
+			if rule.ByID && rule.Type == resource.Type && rule.Field == field {
 				ruleTarget = rule.Target
 			}
 		}
 		switch {
 		case ruleTarget != "" && (isRealm || target.Type == spec.RootType()):
 			delete(resource.Data, field)
-		case known && target.ParentType == "" && (target.Type == resource.ParentType || target.Type == ruleTarget):
+		case known && (target.ParentType == "" || target.ParentType == resource.ParentType && target.Type == ruleTarget) && (target.Type == resource.ParentType || target.Type == ruleTarget):
 			name := index.lookup(target.Type, id)
 			if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
 				resource.Data[field] = name
@@ -364,9 +368,9 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 		}
 	}
 	// A rule for a map field: each value of the map is the reference.
-	for _, rule := range spec.Registry().FieldRules() {
+	for _, rule := range rules {
 		values, isMap := resource.Data[rule.Field].(map[string]interface{})
-		if rule.Role != kcapi.FieldRuleReference || !rule.MapValues || rule.Type != resource.Type || !isMap {
+		if !rule.MapValues || rule.Type != resource.Type || !isMap {
 			continue
 		}
 		for key, value := range values {
@@ -627,6 +631,9 @@ func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
 func collectReferencedIDs(resources []Resource) map[string]struct{} {
 	ids := make(map[string]struct{})
 	for _, r := range resources {
+		if r.Key != "" {
+			continue
+		}
 		for key, value := range r.Data {
 			// Skip each resource's own id so self-references are not treated
 			// as cross-resource references.
@@ -657,6 +664,9 @@ func collectReferencedIDsFromValue(value interface{}, ids map[string]struct{}) {
 }
 
 func resourceLookupKeys(spec *kcapi.Spec, resource Resource) []string {
+	if resource.Key != "" {
+		return []string{resource.Key}
+	}
 	id := strings.TrimSpace(spec.IdentifierOf(resource))
 	dataID := strings.TrimSpace(stringID(resource.Data, "id"))
 	if id == "" {
@@ -752,12 +762,7 @@ func rewriteRelationshipPayloadForRoundTrip(spec *kcapi.Spec, kindName string, p
 // such an item also keeps the field When and gets the name of its owner in
 // NameField.
 func normalizeBulkRelationshipPayload(spec *kcapi.Spec, itemType string, items []interface{}, index resourceIndex) interface{} {
-	var owner kcapi.FieldRule
-	for _, rule := range spec.Registry().FieldRules() {
-		if rule.Role == kcapi.FieldRuleOwner && rule.Type == itemType {
-			owner = rule
-		}
-	}
+	owner, _ := spec.OwnerRule(itemType)
 	normalized := make([]interface{}, 0, len(items))
 	for _, item := range items {
 		mapped, ok := item.(map[string]interface{})
@@ -790,7 +795,7 @@ func normalizeBulkRelationshipPayload(spec *kcapi.Spec, itemType string, items [
 
 func resourceSortKey(spec *kcapi.Spec, resource Resource) string {
 	encoded, _ := json.Marshal(resource.Data)
-	return strings.Join([]string{resource.Type, resource.Realm, spec.NameOf(resource), spec.DisplayNameOf(resource), string(encoded)}, "|")
+	return strings.Join([]string{resource.Type, resource.Realm, resource.Collection, spec.NameOf(resource), spec.DisplayNameOf(resource), string(encoded)}, "|")
 }
 
 func roundTripResourceKey(spec *kcapi.Spec, resource Resource) string {
@@ -798,7 +803,7 @@ func roundTripResourceKey(spec *kcapi.Spec, resource Resource) string {
 	if name == "" {
 		name = strings.TrimSpace(spec.DisplayNameOf(resource))
 	}
-	return strings.Join([]string{resource.Type, resource.ParentType, strings.TrimSpace(resource.Realm), name}, "|")
+	return strings.Join([]string{resource.Type, resource.ParentType, resource.Collection, strings.TrimSpace(resource.Realm), name}, "|")
 }
 
 func relationshipSortKey(relationship RelationshipOperation) string {

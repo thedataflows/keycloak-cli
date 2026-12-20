@@ -47,6 +47,10 @@ func TestLiveCostUnavailable(t *testing.T) {
 		{"scope", "client:plain", 404, true},
 		{"resource", "client:plain", 404, true},
 		{"resource", "client:protected", 404, false},
+		{"abstractpolicy", "client:plain", 404, true},
+		{"abstractpolicy", "client:protected", 404, false},
+		{"abstractpolicy", "client:unknown", 404, false},
+		{"abstractpolicy", "client:plain", 500, false},
 	} {
 		failure := manifest.FetchFailure{Resource: tc.resource, Detail: tc.detail, NotFound: tc.status == 404, Err: &kcapi.Error{Status: tc.status}}
 		assert.Equal(t, tc.optional, liveCostUnavailable(failure, resources), "%s", failure)

@@ -19,18 +19,15 @@ import (
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
-// roundTripSpecReason returns why the spec gives no way to make one object
-// of the type and to read it back in a list, or "" when the spec gives a way.
-// Each reason is a fact of the spec (or of the registry for a view): no
-// reason comes from a list of type names. methods has the methods of each
-// spec path.
-func roundTripSpecReason(spec *kcapi.Spec, methods map[string]map[string]bool, resourceType string, depth int) string {
+// Check whether the schema supplies a collection creation fixture. The
+// inventory below also checks every type that needs a different fixture.
+func roundTripSpecReason(spec *kcapi.Spec, methods map[string]map[string]bool, resourceType string, ancestors []string) string {
 	resolver := spec.Resolver()
 	switch {
-	case depth > 4:
-		return "the chain of parent types has a cycle"
+	case slices.Contains(ancestors, resourceType):
+		return "parent cycle: " + strings.Join(append(ancestors, resourceType), " -> ")
 	case resourceType == spec.RootType():
-		return "the root type: the realm that holds the objects"
+		return "root: replayed by TestADR3MixedSubsetsOnEmptyServer"
 	case spec.IsRelationshipView(resourceType):
 		return "a relationship view of the registry: it is written as a relationship"
 	}
@@ -41,15 +38,7 @@ func roundTripSpecReason(spec *kcapi.Spec, methods map[string]map[string]bool, r
 	if _, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, kcapi.OperationCollection); err != nil {
 		return "no list operation"
 	}
-	hasItemPath := false
-	for path := range methods {
-		if rest, below := strings.CutPrefix(path, create.Path+"/"); below && strings.HasPrefix(rest, "{") && !strings.Contains(rest, "/") {
-			hasItemPath = true
-		}
-	}
 	switch {
-	case !hasItemPath:
-		return "no create operation of an object: the POST path " + create.Path + " has no item path below it"
 	case !methods[create.Path][http.MethodGet]:
 		return "no list operation on the create path " + create.Path
 	case create.RequestBodySchema == nil || create.RequestBodySchema.Schema() == nil || create.RequestBodySchema.Schema().Properties == nil:
@@ -59,7 +48,7 @@ func roundTripSpecReason(spec *kcapi.Spec, methods map[string]map[string]bool, r
 		if parent.Type == "" {
 			return "the spec does not show the type of the parent {" + parent.Placeholder + "} of " + create.Path
 		}
-		if reason := roundTripSpecReason(spec, methods, parent.Type, depth+1); reason != "" && parent.Type != spec.RootType() {
+		if reason := roundTripSpecReason(spec, methods, parent.Type, append(ancestors, resourceType)); reason != "" && parent.Type != spec.RootType() {
 			return "parent " + parent.Type + ": " + reason
 		}
 	}
@@ -100,15 +89,92 @@ func roundTripSeed(spec *kcapi.Spec, resourceType string) ([]manifest.Resource, 
 	return append(resources, seed), nil
 }
 
-// TestConformance_RoundTripEachType is the compliance check of ADR 0003 for
-// each object type of the spec: fetch of the type alone, apply of the
-// canonical export on its server, fetch again. The apply creates nothing,
-// fails nothing and sends no write, and the two exports are equal. The types
-// come from the contracts of the spec, not from a list. Each type is in one
-// of two groups: the spec gives no way to make an object and to list it
-// (the reason is a fact of the spec, see roundTripSpecReason), or the type
-// passes the round trip. A type in neither group fails the test: this is
-// also the guard for a type that passed before and stops passing.
+// Each contract outside the POST/GET collection matrix needs a supported
+// replay scenario or a reason grounded in its operations. A new writable
+// contract cannot disappear merely because it has no child item path.
+func replayDisposition(t *testing.T, spec *kcapi.Spec, c kcapi.ResourceContract, reason string) string {
+	t.Helper()
+	var paths []string
+	for _, method := range slices.Sorted(maps.Keys(c.AllOperations)) {
+		for _, op := range c.AllOperations[method] {
+			paths = append(paths, method+" "+op.Path)
+		}
+	}
+	slices.Sort(paths)
+	describe := func(label string) string { return fmt.Sprintf("%s: %s [%s]", c.Type, label, strings.Join(paths, ", ")) }
+	switch {
+	case c.Type == spec.RootType():
+		return describe("root replay: TestADR3MixedSubsetsOnEmptyServer")
+	case slices.ContainsFunc(replaySettings, func(setting replaySetting) bool { return setting.kind == c.Type }):
+		return describe("settings replay: TestADR3WritableSettings/" + c.Type)
+	case spec.IsRelationshipView(c.Type):
+		return describe("relationship view; replay as a link, not an independent object")
+	case len(c.AllOperations[http.MethodGet]) == 0:
+		return describe("no GET representation of this type")
+	case len(c.AllOperations[http.MethodPost])+len(c.AllOperations[http.MethodPut])+len(c.AllOperations[http.MethodPatch]) == 0:
+		return describe("no create or update operation for this representation")
+	}
+	switch c.Type {
+	case "authenticationexecution", "authenticatorconfig":
+		for _, op := range c.AllOperations[http.MethodGet] {
+			require.True(t, strings.HasSuffix(op.Path, "}"), "%s now has a collection GET; add a replay", c.Type)
+		}
+		if c.Type == "authenticatorconfig" {
+			return describe("linked configuration replay through execution.authenticationConfig: TestADR3ExecutionConfigRoundTrip")
+		}
+		return describe("execution item replay through the flow alias: TestADR3ExecutionReplay")
+	case "certificate", "globalrequestresult", "credential":
+		// These POSTs produce the representation. They never accept it.
+		require.NotEmpty(t, c.SchemaName, c.Type)
+		require.NotEmpty(t, c.AllOperations[http.MethodPost], c.Type)
+		for _, op := range c.AllOperations[http.MethodPost] {
+			action, _, err := spec.Operation(op.Path, http.MethodPost)
+			require.NoError(t, err)
+			require.Nil(t, action.RequestBody, "%s now accepts a body; check replay", op.Path)
+			require.Equal(t, c.SchemaName, op.ResponseSchemaName, op.Path)
+		}
+		require.Empty(t, c.AllOperations[http.MethodPatch], c.Type)
+		if c.Type == "credential" {
+			require.Len(t, c.AllOperations[http.MethodPost], 1)
+			rotate := c.AllOperations[http.MethodPost][0]
+			require.True(t, strings.HasSuffix(rotate.Path, "/client-secret"), rotate.Path)
+			require.Len(t, c.AllOperations[http.MethodPut], 1)
+			reset := c.AllOperations[http.MethodPut][0]
+			require.True(t, strings.HasSuffix(reset.Path, "/reset-password"), reset.Path)
+			require.Equal(t, "CredentialRepresentation", reset.RequestBodySchemaName)
+			return describe("the only credential input is a password reset; POST rotates the secret")
+		}
+		require.Empty(t, c.AllOperations[http.MethodPut], c.Type)
+		if c.Type == "globalrequestresult" {
+			return describe("result of an administrative action, not an import payload")
+		}
+		return describe("generation and upload actions do not accept the exported certificate object")
+	case "policy":
+		require.Empty(t, c.AllOperations[http.MethodPut])
+		require.Empty(t, c.AllOperations[http.MethodPatch])
+		require.Len(t, c.AllOperations[http.MethodPost], 1)
+		post := c.AllOperations[http.MethodPost][0]
+		require.NotNil(t, post.RequestBodySchema)
+		require.NotNil(t, post.RequestBodySchema.Schema())
+		require.Equal(t, []string{"string"}, post.RequestBodySchema.Schema().Type)
+		list, err := spec.OperationContract(post.Path, http.MethodGet)
+		require.NoError(t, err)
+		require.NotNil(t, list.ResponseSchema)
+		require.NotNil(t, list.ResponseSchema.Schema())
+		items := list.ResponseSchema.Schema().Items
+		require.NotNil(t, items)
+		require.NotNil(t, items.A)
+		require.Equal(t, "#/components/schemas/AbstractPolicyRepresentation", items.A.GetReference())
+		return describe("policy POST has a string body; its collection returns abstractpolicy, covered by TestADR3WritableSettings")
+	}
+	t.Errorf("%s", describe("uncovered writable type: "+reason))
+	return describe(reason)
+}
+
+// TestConformance_RoundTripEachType tests every collection that creates and
+// returns the same object. It verifies the source, then imports the export
+// and its explicit parents into a fresh server with different IDs.
+// List all other contracts and fail on an unclassified writable type.
 func TestConformance_RoundTripEachType(t *testing.T) {
 	ctx := context.Background()
 	spec := bundledSpec(t)
@@ -122,10 +188,10 @@ func TestConformance_RoundTripEachType(t *testing.T) {
 		methods[path][strings.ToUpper(method)] = true
 	})
 
-	var passed, failed, noWay []string
+	var passed, failed, inventory []string
 	for _, resourceType := range slices.Sorted(maps.Keys(contracts)) {
-		if reason := roundTripSpecReason(spec, methods, resourceType, 0); reason != "" {
-			noWay = append(noWay, resourceType+": "+reason)
+		if reason := roundTripSpecReason(spec, methods, resourceType, nil); reason != "" {
+			inventory = append(inventory, replayDisposition(t, spec, contracts[resourceType], reason))
 			continue
 		}
 		cause := func() string {
@@ -177,6 +243,10 @@ func TestConformance_RoundTripEachType(t *testing.T) {
 			if string(first) != string(second) {
 				return "the two exports are not equal"
 			}
+			t.Run(resourceType, func(t *testing.T) {
+				types := append([]string{spec.RootType()}, resourceTypes(seed)...)
+				replayOnEmpty(t, fk, service, manifest.FetchQuery{Realm: "demo", Resources: strings.Join(types, ","), FullRepresentation: true, IncludeRelationships: true}, nil)
+			})
 			return ""
 		}()
 		if cause != "" {
@@ -186,7 +256,8 @@ func TestConformance_RoundTripEachType(t *testing.T) {
 		passed = append(passed, resourceType)
 	}
 	t.Logf("%d types of the spec: %d pass the round trip (%v)", len(contracts), len(passed), passed)
-	t.Logf("%d types: the spec gives no way to make an object and to list it:\n%s", len(noWay), strings.Join(noWay, "\n"))
+	t.Logf("%d other contracts and their replay status:\n%s", len(inventory), strings.Join(inventory, "\n"))
+	require.Equal(t, len(contracts), len(passed)+len(failed)+len(inventory))
 	assert.Empty(t, failed, "%d types have a create and a list operation in the spec and fail the round trip:\n%s", len(failed), strings.Join(failed, "\n"))
 
 	// The types that pass, in sorted order, are equal to the golden file of

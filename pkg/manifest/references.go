@@ -245,6 +245,19 @@ func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource
 		if reference.Type != resource.Type || value == "" {
 			continue
 		}
+		if reference.Target == resource.Type && isScopedParent(s.Spec(), *resource) {
+			if route, params, _, ok := s.scopedChildRoute(*resource); ok {
+				parents := s.Spec().Resolver().PathParents(route)
+				parent := parents[len(parents)-1]
+				id, err := s.newParentLister(resource.Realm).scopedParentID(ctx, parent, params, value)
+				if err == nil {
+					resource.Data[reference.Field] = id
+				} else {
+					index.warn(resource.Type, resource.Realm, s.resourceDisplayName(*resource), err.Error())
+				}
+				continue
+			}
+		}
 		resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index, idMap)
 		switch {
 		case resolved != "" && reference.ByID:
@@ -302,6 +315,7 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 	placeholderTypes, _ := s.Spec().PlaceholderToResourceType()
 	realmParam := s.Spec().RealmParam()
 	serverIDs := make(map[string]bool, len(idMap))
+	listers := make(map[string]*parentLister)
 	for _, id := range idMap {
 		serverIDs[id] = true
 	}
@@ -332,10 +346,32 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 			return value
 		}
 
-		for param, value := range rel.PathParams {
-			if resourceType := paramType(param); param != realmParam && resourceType != "" && s.pathParamTakesID(resourceType, param) {
-				rel.PathParams[param] = resolve(resourceType, value)
+		kind, ok := s.Spec().Registry().ByName(rel.Kind)
+		// Resolve from the outside in: the collection of a scoped parent
+		// needs the ID of its owner, not the name from the manifest.
+		resolver := s.Spec().Resolver()
+		for _, parent := range resolver.PathParents(s.Spec().RealmCollectionPath() + "/" + rel.Template) {
+			param := parent.Placeholder
+			resourceType, value := paramType(param), rel.PathParams[param]
+			if resourceType == "" || value == "" || !s.pathParamTakesID(resourceType, param) {
+				continue
 			}
+			if kind.ItemUsesNaturalKey() && param == extractLeafParam(rel.Template) {
+				continue // The item is addressed by its natural key.
+			}
+			if resourceType == kind.ResourceA && len(resolver.PathParents(parent.CollectionPath)) > 0 {
+				if listers[realm] == nil {
+					listers[realm] = s.newParentLister(realm)
+				}
+				id, err := listers[realm].scopedParentID(ctx, parent, rel.PathParams, value)
+				if err != nil {
+					ambiguous = err.Error()
+				} else {
+					rel.PathParams[param] = id
+				}
+				continue
+			}
+			rel.PathParams[param] = resolve(resourceType, value)
 		}
 		rel.RebuildPath()
 		// The path does not change after this point: it is the key of the failure.
@@ -346,7 +382,6 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 		}
 		markAmbiguous()
 
-		kind, ok := s.Spec().Registry().ByName(rel.Kind)
 		if !ok || len(rel.Data) == 0 || kind.ResourceB == "" {
 			continue
 		}

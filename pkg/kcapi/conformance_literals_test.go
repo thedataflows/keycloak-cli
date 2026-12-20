@@ -5,9 +5,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +61,121 @@ func TestConformance_NoAdminPrefixOrPagingLiteralOutsideRegistry(t *testing.T) {
 		}))
 	}
 	assert.Greater(t, scanned, 20, "the scan must read the source files of both packages")
+}
+
+// ADR 0001: check path and query names from the loaded spec, and reject
+// literal routes and version-dependent dispatch, including new route helpers.
+func TestADR0001RequestLiterals(t *testing.T) {
+	spec, err := NewSpecFromBytes(realSpecBytes(t))
+	require.NoError(t, err)
+	names := make(map[string]bool)
+	spec.ForEachOperation(func(_ string, _ string, operation *v3.Operation, item *v3.PathItem) {
+		for _, p := range slices.Concat(item.Parameters, operation.Parameters) {
+			if p.In == "path" || p.In == "query" {
+				names[p.Name] = true
+			}
+		}
+	})
+	require.NotEmpty(t, names)
+	version := regexp.MustCompile(`^v?[0-9]+[.][0-9]+`)
+	route := regexp.MustCompile(`^(/|https?://|[[:alnum:]_-]+/|\{[^}]+\}/)[[:alnum:]_{.-]`)
+	scan := func(name string, src any) []string {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+		require.NoError(t, err)
+		var found []string
+		ast.PreorderStack(f, nil, func(node ast.Node, stack []ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.FuncDecl:
+				// ADR 0005 permits these tables, not all helpers in their file.
+				if name == "relationship_registry.go" {
+					switch n.Name.Name {
+					case "defaultPathPreferences", "defaultRelationshipKinds", "inferParamTypesForTemplate":
+						return false
+					}
+				}
+			case *ast.ValueSpec:
+				return name != "relationship_registry.go" || n.Names[0].Name != "fallbackPlaceholderToResourceType"
+			case *ast.ImportSpec:
+				return false
+			case *ast.SelectorExpr:
+				if n.Sel.Name == "Version" {
+					found = append(found, fmt.Sprintf("%s: version lookup", fset.Position(n.Pos())))
+				}
+			case *ast.BasicLit:
+				if n.Kind != token.STRING {
+					return true
+				}
+				value, err := strconv.Unquote(n.Value)
+				require.NoError(t, err)
+				if names[value] || value == "KEYCLOAK_VERSION" || version.MatchString(value) || route.MatchString(value) {
+					if !requestDataLiteral(value, stack) {
+						found = append(found, fmt.Sprintf("%s: %s", fset.Position(n.Pos()), n.Value))
+					}
+				}
+			}
+			return true
+		})
+		return found
+	}
+	probe := scan("probe.go", `package p
+func probe() {
+	params["id"] = data["id"]
+	params["path"] = "/new-route"
+	if spec.Version == "26.7.4" { getenv("KEYCLOAK_VERSION") }
+}`)
+	require.Len(t, probe, 6, "detect wire keys, endpoint, version and environment lookups: %v", probe)
+	for _, file := range []string{
+		"kcapi.go", "catalog.go", "internal/spec.go", "discovery.go", "invoke.go",
+		"contracts.go", "resolver.go", "runtime.go", "graph.go", "paging.go",
+		"collection_routes.go", "scope.go", "dependencies.go", "edges.go",
+		"relationship_patterns.go", "relationship_registry.go", "relationships.go", "types.go",
+		"../manifest/collection_routes.go", "../manifest/apply.go", "../manifest/fetch.go",
+		"../manifest/fetch_relationships.go", "../manifest/references.go",
+	} {
+		assert.Empty(t, scan(file, nil), "%s contains a request literal or version lookup", file)
+	}
+}
+
+// A schema property is not a wire parameter. Match the use, not the file:
+// a request map containing a literal "id" or "path" must still fail.
+func requestDataLiteral(value string, stack []ast.Node) bool {
+	parent := stack[len(stack)-1]
+	switch p := parent.(type) {
+	case *ast.BinaryExpr:
+		field := types.ExprString(p.X)
+		return value == "path" && strings.HasSuffix(field, ".In") ||
+			value == "id" && (field == "key" || field == "kind.PayloadField") ||
+			value == "application/x-www-form-urlencoded" && field == "contentType" ||
+			value == "/{" && p.Op == token.ADD
+	case *ast.CaseClause:
+		sw, ok := stack[len(stack)-3].(*ast.SwitchStmt)
+		return ok && value == "path" && types.ExprString(sw.Tag) == "parameter.In"
+	case *ast.CallExpr:
+		fn := types.ExprString(p.Fun)
+		if strings.HasPrefix(fn, "log.Logger.") {
+			return value == "type" || value == "name" || value == "status"
+		}
+		switch fn {
+		case "stringID", "stringField", "schemaPropertyExists", "stringValue":
+			return value == "id" || value == "name"
+		case "delete":
+			return value == "id" && (types.ExprString(p.Args[0]) == "item" || types.ExprString(p.Args[0]) == "resource.Data")
+		case "strings.HasSuffix":
+			return value == "/json" && types.ExprString(p.Args[0]) == "mediaType"
+		case "content.GetOrZero", "req.Header.Set":
+			return value == "application/json"
+		}
+	case *ast.IndexExpr:
+		base := types.ExprString(p.X)
+		return value == "id" && (strings.HasSuffix(base, ".Data") || base == "data" || base == "respBody" || base == "item")
+	case *ast.KeyValueExpr:
+		if len(stack) >= 3 {
+			field, ok := stack[len(stack)-3].(*ast.KeyValueExpr)
+			return ok && types.ExprString(field.Key) == "Data" && (value == "id" || value == "name")
+		}
+	}
+	return false
 }
 
 // vocabularyRegistryFiles are the files of pkg/kcapi that hold the tables of

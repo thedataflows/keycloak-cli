@@ -29,30 +29,33 @@ type ResourceIdentity struct {
 // defaultIdentifierFields gives the identifier fields of a resource type. The
 // key is the type that the identifier placeholder addresses, not its name.
 var defaultIdentifierFields = map[string][]string{
-	"realm":                   {"realm"},
-	"user":                    {"id", "username"},
-	"client":                  {"id", "clientId"},
-	"group":                   {"id", "name", "path"},
-	"role":                    {"name"},
-	"identityprovider":        {"alias"},
-	"organization":            {"id", "alias"},
-	"clientscope":             {"id", "name"},
-	"authenticationflow":      {"id", "alias"},
-	"authenticationexecution": {"id", "alias"},
+	"realm":                       {"realm"},
+	"user":                        {"id", "username"},
+	"client":                      {"id", "clientId"},
+	"group":                       {"id", "name", "path"},
+	"role":                        {"name"},
+	"identityprovider":            {"alias"},
+	"organization":                {"id", "alias"},
+	"clientscope":                 {"id", "name"},
+	"authenticationflow":          {"id", "alias"},
+	"authenticationexecution":     {"id", "alias", "authenticator"},
+	"authenticationexecutioninfo": {"id", "alias", "providerId"},
 }
 
 var defaultDisplayFields = map[string]string{
-	"realm":                   "realm",
-	"user":                    "username",
-	"client":                  "clientId",
-	"role":                    "name",
-	"group":                   "name",
-	"identityprovider":        "alias",
-	"organization":            "alias",
-	"clientscope":             "name",
-	"authenticationflow":      "alias",
-	"authenticationexecution": "id",
-	"protocolmapper":          "name",
+	"realm":                       "realm",
+	"user":                        "username",
+	"client":                      "clientId",
+	"role":                        "name",
+	"group":                       "name",
+	"identityprovider":            "alias",
+	"organization":                "alias",
+	"clientscope":                 "name",
+	"authenticationflow":          "alias",
+	"authenticationexecution":     "authenticator",
+	"authenticationexecutioninfo": "alias",
+	"authenticatorconfig":         "alias",
+	"protocolmapper":              "name",
 }
 
 var defaultVolatileFields = map[string][]string{
@@ -578,6 +581,27 @@ func (s *Spec) WriteOnlyFields(resourceType string) ([]string, error) {
 // IdentifierOf returns the best identifier value for a resource using its identity model.
 func IdentifierOf(resource Resource, identity ResourceIdentity) string {
 	return firstStringField(resource.Data, identity.IdentifierFields)
+}
+
+// CollectionType returns the representation listed at a collection path.
+// It can differ from the representation returned by an item GET.
+func (r *Resolver) CollectionType(path string) string {
+	r.PathParents("") // initialize collectionOwners
+	return r.collectionOwners[path]
+}
+
+// ScopedIdentifier returns a declared identifier for matching an unnamed
+// object within its parent. A server ID is not portable across servers.
+func (s *Spec) ScopedIdentifier(resource Resource) (field, value string) {
+	proxy := s.Resolver().contracts[resource.Type].Schema
+	if proxy != nil {
+		for _, key := range s.k().identifiers[resource.Type] {
+			if v := stringField(resource.Data, key); key != "id" && v != "" && schemaPropertyExists(proxy.Schema(), key) {
+				return key, v
+			}
+		}
+	}
+	return "", ""
 }
 
 // NameOf returns the human-readable name for a resource.

@@ -66,9 +66,15 @@ func (s *Spec) OperationContract(path, method string) (OperationContract, error)
 }
 
 func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
+	return s.resourceContracts(true), nil
+}
+
+// The public inventory includes actions on a collection. The object resolver
+// must not select a bulk or scalar action as the create/delete of one object.
+func (s *Spec) resourceContracts(includeActions bool) map[string]ResourceContract {
 	contracts := make(map[string]ResourceContract)
 	if s == nil {
-		return contracts, nil
+		return contracts
 	}
 	type entry struct {
 		path, method, resourceType, schemaName string
@@ -98,6 +104,7 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 		}
 		return ""
 	}
+	var actions []OperationContract
 	for _, e := range entries {
 		path, method, schemaName, schema := e.path, e.method, e.schemaName, e.schema
 		resourceType := e.resourceType
@@ -134,6 +141,9 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			contract.SchemaName = schemaName
 		}
 		candidate := buildOperationContract(path, method, e.operation, e.item)
+		if owner := siblingTypes[path][http.MethodGet]; includeActions && owner != "" && owner != resourceType && e.resourceType == "" && e.operation.RequestBody != nil {
+			actions = append(actions, candidate)
+		}
 		// Store in AllOperations
 		contract.AllOperations[method] = append(contract.AllOperations[method], candidate)
 		// Store highest-priority in Operations
@@ -150,7 +160,14 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 			delete(contracts, resourceType)
 		}
 	}
-	return contracts, nil
+	// The GET identifies the item type even for actions with anonymous
+	// request bodies. Attach them after every collection has a contract.
+	for _, op := range actions {
+		owner := siblingTypes[op.Path][http.MethodGet]
+		ops := contracts[owner].AllOperations
+		ops[op.Method] = append(ops[op.Method], op)
+	}
+	return contracts
 }
 
 func (s *Spec) ValidateSchema(name string, value interface{}) error {
@@ -215,18 +232,22 @@ func (s *Spec) ValidateOperationResponse(path, method string, body interface{}) 
 	if err != nil {
 		return err
 	}
-	if contract.ResponseSchema == nil {
+	return validateResponseSchema(path, method, contract.ResponseSchema, body)
+}
+
+func validateResponseSchema(path, method string, schema *base.SchemaProxy, body any) error {
+	if schema == nil {
 		return nil
 	}
 	label := path + " " + strings.ToUpper(method) + " response"
 	body = withoutNullProperties(body)
-	err = validateSchemaProxy(contract.ResponseSchema, body, label)
+	err := validateSchemaProxy(schema, body, label)
 	items, isList := body.([]interface{})
-	if err == nil || !isList {
+	if err == nil || !isList || !schemaHasType(schema, "object") {
 		return err
 	}
 	for _, item := range items {
-		if validateSchemaProxy(contract.ResponseSchema, item, label) != nil {
+		if validateSchemaProxy(schema, item, label) != nil {
 			return err
 		}
 	}
@@ -267,6 +288,10 @@ func (s *Spec) ValidateResource(resource Resource, method string) error {
 	}
 
 	resolvedMethod := strings.ToUpper(strings.TrimSpace(method))
+	routed := resource.Key != "" || resource.Collection != ""
+	if routed && resolvedMethod == "" {
+		resolvedMethod = http.MethodPost
+	}
 	if resolvedMethod == "" {
 		for _, candidate := range []string{http.MethodPost, http.MethodPut, http.MethodPatch} {
 			if _, exists := contract.Operations[candidate]; exists {
@@ -280,11 +305,22 @@ func (s *Spec) ValidateResource(resource Resource, method string) error {
 	}
 
 	op, ok := contract.Operations[resolvedMethod]
-	if !ok {
+	var body any = resource.Data
+	if routed {
+		var err error
+		op, err = s.Resolver().routeOperation(resource, resolvedMethod, OperationAny)
+		if err != nil {
+			return err
+		}
+		body, err = s.Resolver().requestBody(resource, op)
+		if err != nil {
+			return err
+		}
+	} else if !ok {
 		return fmt.Errorf("resource %s does not support %s", resourceType, resolvedMethod)
 	}
 	params, _ := s.Resolver().PathParams(resource, op)
-	input := RequestValidation{PathParams: params, Body: resource.Data}
+	input := RequestValidation{PathParams: params, Body: body}
 	if err := validateOperationInput(op, input); err != nil {
 		return fmt.Errorf("%s %s: %w", resolvedMethod, resourceType, err)
 	}

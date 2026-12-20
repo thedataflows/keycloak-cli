@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // knowledge is the Keycloak knowledge of the registry for one spec: the
@@ -15,6 +16,7 @@ import (
 // knowledge. Nothing changes it after the Spec is made, so reads need no lock.
 type knowledge struct {
 	registry    *Registry
+	deferred    func() []FieldRule
 	paramTypes  func(kind string) map[string]string
 	identifiers map[string][]string
 	display     map[string]string
@@ -96,7 +98,8 @@ func (s *Spec) bind(k *knowledge) {
 	// The lines below read the spec with the registry that is now in place.
 	k.registry.pathPrefix = s.RealmCollectionPath() + "/"
 	k.registry.rootType = s.RootType()
-	k.paramTypes = k.registry.specParamTypes(s)
+	k.paramTypes = k.registry.bindRelationships(s)
+	k.deferred = sync.OnceValue(func() []FieldRule { return s.fieldRules(FieldRuleDeferred) })
 }
 
 // Registry returns the relationship registry of the spec.
@@ -151,20 +154,21 @@ func (s *Spec) WithoutVolatileFieldsFor(resourceType string, data map[string]int
 	return s.k().normalizeMap(data, s.k().volatileFor(resourceType), false, resourceType)
 }
 
-// IdentifierOf returns the value of the first identifier field of the type
-// that the resource has, by the identity table of the spec. A type with no
-// entry has "id".
+// IdentifierOf returns the route key or the first identifier field from the
+// identity table. A type with no entry uses "id".
 func (s *Spec) IdentifierOf(resource Resource) string { return s.k().identifierOf(resource) }
 
-// NameOf returns the value of the display field of the type, by the identity
-// table of the spec, or the first name field that the resource has.
+// NameOf returns the route key, the display field of the type or the first
+// available name field.
 func (s *Spec) NameOf(resource Resource) string { return s.k().nameOf(resource) }
 
-// DisplayNameOf returns the first name field of the spec that the resource
-// has, or its id.
+// DisplayNameOf returns the route key, the first available name field or the ID.
 func (s *Spec) DisplayNameOf(resource Resource) string { return s.k().displayNameOf(resource) }
 
 func (k *knowledge) identifierOf(r Resource) string {
+	if r.Key != "" {
+		return r.Key
+	}
 	if fields, ok := k.identifiers[r.Type]; ok {
 		return rawFirstStringField(r.Data, fields)
 	}
@@ -172,6 +176,9 @@ func (k *knowledge) identifierOf(r Resource) string {
 }
 
 func (k *knowledge) nameOf(r Resource) string {
+	if r.Key != "" {
+		return r.Key
+	}
 	if name := rawStringField(r.Data, k.display[r.Type]); name != "" {
 		return name
 	}
@@ -179,6 +186,9 @@ func (k *knowledge) nameOf(r Resource) string {
 }
 
 func (k *knowledge) displayNameOf(r Resource) string {
+	if r.Key != "" {
+		return r.Key
+	}
 	if name := rawFirstStringField(r.Data, k.nameFields); name != "" {
 		return name
 	}
@@ -201,15 +211,14 @@ func (k *knowledge) matchesName(names []string, resource Resource) bool {
 // cloneResource makes the clone. realmField is the data field that holds the
 // name of the realm of a resource (Spec.rootNameField).
 func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]struct{}, realmField string) Resource {
-	clone := Resource{
-		Type:       resource.Type,
-		Realm:      strings.TrimSpace(resource.Realm),
-		Delete:     resource.Delete,
-		ParentType: resource.ParentType,
+	clone := resource
+	clone.Realm = strings.TrimSpace(resource.Realm)
+	if resource.Key != "" {
+		// The path identifies this map. All entries, including id, are user data.
+		clone.Data = maps.Clone(resource.Data)
+		return clone
 	}
-	if len(resource.Data) > 0 {
-		clone.Data = k.normalizeMap(resource.Data, k.volatileFor(resource.Type), false, resource.Type)
-	}
+	clone.Data = k.normalizeMap(resource.Data, k.volatileFor(resource.Type), false, resource.Type)
 	if clone.Realm == "" {
 		clone.Realm = rawStringField(clone.Data, realmField)
 	}
@@ -244,8 +253,8 @@ func (k *knowledge) normalizeMap(values map[string]interface{}, fields volatileF
 			nested = nil
 		} else if _, object := value.(map[string]interface{}); object && resourceType != "" {
 			// An embedded deferred object has its own server-managed fields.
-			for _, rule := range k.registry.fieldRules {
-				if rule.Role == FieldRuleDeferred && rule.Type == resourceType && rule.Field == key {
+			for _, rule := range k.deferred() {
+				if rule.Type == resourceType && rule.Field == key {
 					nested = k.volatileFor(rule.Target)
 					break
 				}

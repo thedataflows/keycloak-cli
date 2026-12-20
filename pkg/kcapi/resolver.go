@@ -43,8 +43,7 @@ type resolverCache struct {
 // contracts are built one time for each Spec; all calls share the result.
 func (s *Spec) Resolver() *Resolver {
 	s.resolverCache.once.Do(func() {
-		contracts, _ := s.ResourceContracts() // the error is always nil
-		s.resolverCache.resolver = &Resolver{spec: s, contracts: contracts}
+		s.resolverCache.resolver = &Resolver{spec: s, contracts: s.resourceContracts(false)}
 	})
 	return s.resolverCache.resolver
 }
@@ -207,6 +206,10 @@ func (r *Resolver) PathParams(resource Resource, op OperationContract) (map[stri
 			continue
 		}
 		preferIdentifier := selfPrimary && name == primary
+		if preferIdentifier && resource.Key != "" {
+			params[name] = resource.Key
+			continue
+		}
 		if value, ok := resolvePathParamValue(name, resource.Data, primary, r.spec.IdentifierOf(resource), preferIdentifier); ok {
 			params[name] = value
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -123,14 +124,13 @@ func SanitizeResources(resources []manifest.Resource, excludeFields []string) []
 	sanitized := make([]manifest.Resource, 0, len(resources))
 
 	for _, resource := range resources {
-		clone := manifest.Resource{
-			Type:       resource.Type,
-			Realm:      resource.Realm,
-			ParentType: resource.ParentType,
-			Delete:     resource.Delete,
-		}
+		clone := resource
+		clone.Data = nil
 
-		if len(resource.Data) > 0 {
+		if resource.Key != "" {
+			// Exclusions apply to representation fields, not user-defined map keys.
+			clone.Data = maps.Clone(resource.Data)
+		} else if len(resource.Data) > 0 {
 			filtered := filterValue(resource.Data, exclude)
 			if mapped, ok := filtered.(map[string]interface{}); ok {
 				clone.Data = mapped

@@ -149,6 +149,8 @@ func defaultFieldRules() []FieldRule {
 		{Role: FieldRuleReference, Type: "user", Field: "serviceAccountClientId", Target: "client"},
 		{Role: FieldRuleReference, Type: "component", Field: "parentId", Target: "component", ByID: true},
 		{Role: FieldRuleReference, Type: "group", Field: "parentId", Target: "group", ByID: true},
+		{Role: FieldRuleReference, Type: "authenticationexecution", Field: "parentFlow", Target: "authenticationflow", ByID: true},
+		{Role: FieldRuleReference, Type: "authenticationexecutioninfo", Field: "authenticationConfig", Target: "authenticatorconfig", ByID: true},
 		// The user of a user federation names the provider component.
 		{Role: FieldRuleReference, Type: "user", Field: "federationLink", Target: "component", ByID: true},
 		// Each value of the binding overrides of a client is the id of a flow.

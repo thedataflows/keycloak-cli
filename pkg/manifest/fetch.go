@@ -119,11 +119,6 @@ func isNotFound(err error) bool {
 }
 
 func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, error) {
-	realms, err := s.fetchRealms(ctx, query.Realm)
-	if err != nil {
-		return FetchReport{}, err
-	}
-
 	resourceList := strings.TrimSpace(query.Resources)
 	if resourceList == "" {
 		resourceList = defaultFetchResources
@@ -133,7 +128,17 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 	includeRelationships = includeRelationships || query.IncludeRelationships || query.Depth > 1
 	var results []Resource
 	var failures []FetchFailure
-	realmNames := realmNamesFromResources(s.Spec(), realms)
+	var realmNames []string
+	// A global-only request does not require access to the realm collection.
+	if len(reqs) == 0 || slices.ContainsFunc(reqs, func(resource string) bool {
+		return !s.Spec().IsGlobalCollection(resource)
+	}) {
+		realms, err := s.fetchRealms(ctx, query.Realm)
+		if err != nil {
+			return FetchReport{}, err
+		}
+		realmNames = realmNamesFromResources(s.Spec(), realms)
+	}
 	queryParams := buildQueryParams(s.Spec(), query)
 	// One lister for each realm: a run reads each parent collection one time.
 	listers := make(map[string]*parentLister, len(realmNames))
@@ -141,39 +146,45 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		listers[realm] = s.newParentLister(realm)
 	}
 
+	links := s.linkedItems()
+	var linked []fieldReference
 	for _, rawResource := range reqs {
 		resource := strings.TrimSpace(rawResource)
 		if resource == "" {
 			continue
 		}
 
-		if resource == s.Spec().RootType() {
-			fetched, fetchErr := s.fetchResourceCollection(ctx, resource, nil, query.Realm)
-			if fetchErr != nil {
-				logFetchError(resource, fetchErr)
-				failures = append(failures, fetchFailure(resource, "", fetchErr))
+		resourceParams := queryParams
+		root := resource == s.Spec().RootType()
+		if root {
+			resourceParams = nil
+		} else if s.Spec().NeedsFullRepresentation(resource) {
+			resourceParams = forceFullRepresentation(s.Spec(), queryParams)
+		}
+		if root || s.Spec().IsGlobalCollection(resource) {
+			fetched, err := s.fetchResourceCollection(ctx, resource, nil, query.Realm, resourceParams...)
+			if err != nil {
+				logFetchError(resource, err)
+				failures = append(failures, fetchFailure(resource, "", err))
 				continue
 			}
 			results = append(results, fetched...)
 			continue
-		}
-
-		if len(realmNames) == 0 {
-			failures = append(failures, FetchFailure{Resource: resource, Detail: "no realms available"})
-			continue
-		}
-
-		resourceParams := queryParams
-		// The registry names the types whose list is brief and drops data.
-		if s.Spec().NeedsFullRepresentation(resource) {
-			resourceParams = forceFullRepresentation(s.Spec(), queryParams)
 		}
 		// A nested type has parent placeholders in its collection path. It is
 		// fetched through each of its parents, or through the parents that
 		// --parent names.
 		nestedPaths, listable := s.nestedCollectionPaths(resource)
 		if !listable {
+			if link, ok := links[resource]; ok && slices.Contains(reqs, link.Type) {
+				linked = append(linked, link)
+				continue
+			}
 			failures = append(failures, FetchFailure{Resource: resource, Err: ErrNotListable})
+			continue
+		}
+		if len(realmNames) == 0 {
+			failures = append(failures, FetchFailure{Resource: resource, Detail: "no realms available"})
 			continue
 		}
 		matchedParents := 0
@@ -200,6 +211,12 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		}
 	}
 
+	// Resolve item references after reading all explicitly selected owners.
+	for _, link := range linked {
+		items, errs := s.fetchLinkedItems(ctx, results, link)
+		results = append(results, items...)
+		failures = append(failures, errs...)
+	}
 	seeds := results
 	if query.Filter != "" {
 		seeds = filterResources(s.Spec(), results, query.Filter)
@@ -252,6 +269,9 @@ func (s *service) Fetch(ctx context.Context, query FetchQuery) (FetchReport, err
 		}
 	}
 
+	for _, realm := range realmNames {
+		references = append(references, listers[realm].references...)
+	}
 	report := FetchReport{Resources: results, Relationships: relationships, Failures: failures, References: references, spec: s.Spec()}
 	s.fetchFieldReferences(ctx, &report)
 	return report, nil
@@ -474,6 +494,10 @@ func (s *service) nestedCollectionPaths(resourceType string) ([]string, bool) {
 	if hasCollection && len(resolver.PathParents(op.Path)) == 0 {
 		return nil, true
 	}
+	if routes := resolver.CollectionRoutes(resourceType, op.Path); len(routes) > 0 {
+		sort.Strings(routes)
+		return routes, true
+	}
 
 	var paths []string
 	downward, _ := s.Spec().BuildDownwardGraph()
@@ -508,6 +532,8 @@ func (s *service) fetchThroughParents(ctx context.Context, lister *parentLister,
 		filters = strings.Split(parentFilter, ",")
 	}
 	bindings, failures := lister.bindings(ctx, resourceType, path, filters)
+	collection := s.collectionName(resourceType, path)
+	enumerator, _ := s.itemEnumerator(resourceType)
 
 	var results []Resource
 	for _, binding := range bindings {
@@ -520,13 +546,26 @@ func (s *service) fetchThroughParents(ctx context.Context, lister *parentLister,
 			failures = append(failures, fetchFailure(resourceType, kcapi.RenderPath(path, binding.scope), err))
 			continue
 		}
+		if path == enumerator {
+			view := s.Spec().Resolver().CollectionType(path)
+			lister.references = append(lister.references, binding.last)
+			for _, raw := range fetched {
+				item, err := s.listedItem(ctx, Resource{Type: resourceType, Realm: lister.realm, Data: raw}, view)
+				if err != nil {
+					failures = append(failures, fetchFailure(resourceType, stringID(raw, "id"), err))
+					continue
+				}
+				results = append(results, item)
+			}
+			continue
+		}
 		for _, raw := range fetched {
 			for field, value := range binding.fields {
 				if _, ok := raw[field]; !ok {
 					raw[field] = value
 				}
 			}
-			results = append(results, Resource{Type: resourceType, Realm: lister.realm, ParentType: binding.parentType, Data: raw})
+			results = append(results, Resource{Type: resourceType, Realm: lister.realm, ParentType: binding.parentType, Collection: collection, Data: raw})
 		}
 	}
 	return results, len(bindings), failures
@@ -549,6 +588,8 @@ type parentLister struct {
 	// are nested under them still come from the server.
 	limited bool
 	index   map[string][]Resource
+
+	references []Resource // parents needed to export the names of item references
 
 	lists    map[string][]Resource
 	listErrs map[string]error
@@ -1057,6 +1098,22 @@ func (s *service) fetchDepthLevels(ctx context.Context, depth int, realmNames []
 }
 
 func (s *service) fetchNestedResourceCollection(ctx context.Context, childType, path, parentType string, parent Resource, params ...map[string]string) ([]Resource, error) {
+	routes := s.Spec().Resolver().CollectionRoutes(childType, path)
+	if len(routes) == 0 {
+		return s.fetchChildPath(ctx, childType, path, parentType, parent, params...)
+	}
+	var result []Resource
+	for _, route := range routes {
+		items, err := s.fetchChildPath(ctx, childType, route, parentType, parent, params...)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, items...)
+	}
+	return result, nil
+}
+
+func (s *service) fetchChildPath(ctx context.Context, childType, path, parentType string, parent Resource, params ...map[string]string) ([]Resource, error) {
 	contract := kcapi.OperationContract{Path: path, Method: http.MethodGet}
 	scope, err := s.Spec().Resolver().PathParams(parent, contract)
 	if err != nil {
@@ -1072,6 +1129,7 @@ func (s *service) fetchNestedResourceCollection(ctx context.Context, childType, 
 	}
 
 	parentFields := s.Spec().Resolver().ParentReferenceFields(path, parentType, parent)
+	collection := s.collectionName(childType, path)
 
 	resources := make([]Resource, len(fetched))
 	for i, raw := range fetched {
@@ -1084,6 +1142,7 @@ func (s *service) fetchNestedResourceCollection(ctx context.Context, childType, 
 			Type:       childType,
 			Realm:      parent.Realm,
 			ParentType: parentType,
+			Collection: collection,
 			Data:       raw,
 		}
 	}
@@ -1105,7 +1164,13 @@ func indexResourcesByTypeRealm(resources []Resource) map[string]map[string][]Res
 
 // resourceKey is the key of a fetched object for the removal of duplicates.
 func resourceKey(spec *kcapi.Spec, r Resource) string {
-	return strings.Join([]string{r.Type, r.Realm, spec.IdentifierOf(r)}, "|")
+	// Keep the type|realm|id key used by extractReferencedIDs unless the
+	// same type has distinct collections.
+	key := strings.Join([]string{r.Type, r.Realm, spec.IdentifierOf(r)}, "|")
+	if r.Collection != "" {
+		key += "|" + r.Collection
+	}
+	return key
 }
 
 func filterResources(spec *kcapi.Spec, resources []Resource, filter string) []Resource {

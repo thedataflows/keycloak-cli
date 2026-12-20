@@ -28,6 +28,15 @@ func TestFieldRules_AgreeWithBundledSpec(t *testing.T) {
 	assert.Contains(t, references, FieldRule{Role: FieldRuleReference, Type: "user", Field: "serviceAccountClientId", Target: "client"})
 	assert.Contains(t, references, FieldRule{Role: FieldRuleReference, Type: "component", Field: "parentId", Target: "component", ByID: true})
 	assert.Contains(t, references, FieldRule{Role: FieldRuleReference, Type: "group", Field: "parentId", Target: "group", ByID: true})
+	assert.Contains(t, references, FieldRule{Role: FieldRuleReference, Type: "authenticationexecution", Field: "parentFlow", Target: "authenticationflow", ByID: true})
+	identities, err := spec.ResourceIdentities()
+	require.NoError(t, err)
+	for _, kind := range []string{"authenticationexecutioninfo", "authenticatorconfig"} {
+		assert.Equal(t, "alias", identities[kind].DisplayField, kind)
+		require.NotEmpty(t, identities[kind].IdentifierFields, kind)
+		assert.Equal(t, "id", identities[kind].IdentifierFields[0], kind)
+		assert.Contains(t, identities[kind].IdentifierFields, "alias", kind)
+	}
 
 	assert.ElementsMatch(t, []string{
 		"defaultRole", "browserFlow", "registrationFlow", "directGrantFlow",
@@ -59,6 +68,8 @@ func TestFieldRules_SkippedWhenSpecHasNoSuchField(t *testing.T) {
 	without := renamedSpecBytes(t, func(name string) string { return name }, func(doc map[string]interface{}) {
 		schemas := doc["components"].(map[string]interface{})["schemas"].(map[string]interface{})
 		delete(schemas["IdentityProviderRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "firstBrokerLoginFlowAlias")
+		delete(schemas["AuthenticationExecutionInfoRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "authenticationConfig")
+		delete(schemas["AuthenticationExecutionRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "parentFlow")
 		delete(schemas["ClientRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "serviceAccountsEnabled")
 		delete(schemas["RoleRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "clientRole")
 		delete(schemas["RealmRepresentation"].(map[string]interface{})["properties"].(map[string]interface{}), "browserFlow")
@@ -68,6 +79,8 @@ func TestFieldRules_SkippedWhenSpecHasNoSuchField(t *testing.T) {
 
 	for _, reference := range spec.FieldReferences() {
 		assert.NotEqual(t, "firstBrokerLoginFlowAlias", reference.Field)
+		assert.NotEqual(t, "authenticationConfig", reference.Field)
+		assert.NotEqual(t, "parentFlow", reference.Field)
 	}
 	assert.Len(t, spec.FieldReferences(), 6)
 	assert.Empty(t, spec.OwnedParentRules("user"))

@@ -73,5 +73,25 @@ func TestSameTypeParentNestingsAreRecorded(t *testing.T) {
 		{"certificate", "/admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/upload"}:             {},
 		{"certificate", "/admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/upload-certificate"}: {},
 	}
+	// These actions add existing roles to a composite. The public inventory
+	// lists them under role, but the resolver must not use them to create one role.
+	creates := spec.Resolver().contracts["role"].AllOperations[http.MethodPost]
+	require.NotEmpty(t, creates)
+	for _, path := range []string{
+		"/admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites",
+		"/admin/realms/{realm}/roles/{role-name}/composites",
+		"/admin/realms/{realm}/roles-by-id/{role-id}/composites",
+	} {
+		expected[nesting{"role", path}] = struct{}{}
+		op, err := spec.OperationContract(path, http.MethodPost)
+		require.NoError(t, err)
+		require.True(t, schemaHasType(op.RequestBodySchema, "array"), path)
+		items := op.RequestBodySchema.Schema().Items
+		require.True(t, items != nil && items.IsA(), path)
+		assert.Equal(t, "RoleRepresentation", schemaNameFromProxy(items.A), path)
+		for _, create := range creates {
+			assert.NotEqual(t, path, create.Path)
+		}
+	}
 	assert.Equal(t, expected, found)
 }

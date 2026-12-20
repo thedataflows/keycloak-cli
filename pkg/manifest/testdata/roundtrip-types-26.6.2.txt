@@ -1,0 +1,14 @@
+authenticationflow
+client
+clientscope
+component
+group
+identityprovider
+identityprovidermapper
+organization
+protocolmapper
+resource
+role
+scope
+user
+workflow

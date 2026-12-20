@@ -1,0 +1,830 @@
+abstractpolicy GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission
+abstractpolicy GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission
+abstractpolicy GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission
+abstractpolicy GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission
+accesstoken GET main /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-access-token
+accesstoken GET any /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-access-token
+accesstoken GET collection /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-access-token
+accesstoken GET single /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-access-token
+adminevent GET main /admin/realms/{realm}/admin-events
+adminevent GET any /admin/realms/{realm}/admin-events
+adminevent GET collection /admin/realms/{realm}/admin-events
+adminevent GET single /admin/realms/{realm}/admin-events
+adminevent DELETE main /admin/realms/{realm}/admin-events
+adminevent DELETE any /admin/realms/{realm}/admin-events
+adminevent DELETE collection /admin/realms/{realm}/admin-events
+adminevent DELETE single /admin/realms/{realm}/admin-events
+attribute GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/attributes
+attribute GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/attributes
+attribute GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/attributes
+attribute GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/attributes
+authenticationexecution GET main /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution GET any /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution GET collection /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution GET single /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution POST main /admin/realms/{realm}/authentication/executions
+authenticationexecution POST any /admin/realms/{realm}/authentication/executions
+authenticationexecution POST collection /admin/realms/{realm}/authentication/executions
+authenticationexecution POST single /admin/realms/{realm}/authentication/executions
+authenticationexecution DELETE main /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution DELETE any /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution DELETE collection /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecution DELETE single /admin/realms/{realm}/authentication/executions/{executionId}
+authenticationexecutioninfo GET main /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo GET any /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo GET collection /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo GET single /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo PUT main /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo PUT any /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo PUT collection /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationexecutioninfo PUT single /admin/realms/{realm}/authentication/flows/{flowAlias}/executions
+authenticationflow GET main /admin/realms/{realm}/authentication/flows
+authenticationflow GET any /admin/realms/{realm}/authentication/flows
+authenticationflow GET collection /admin/realms/{realm}/authentication/flows
+authenticationflow GET single /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow POST main /admin/realms/{realm}/authentication/flows
+authenticationflow POST any /admin/realms/{realm}/authentication/flows
+authenticationflow POST collection /admin/realms/{realm}/authentication/flows
+authenticationflow POST single /admin/realms/{realm}/authentication/flows
+authenticationflow PUT main /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow PUT any /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow PUT collection /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow PUT single /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow DELETE main /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow DELETE any /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow DELETE collection /admin/realms/{realm}/authentication/flows/{id}
+authenticationflow DELETE single /admin/realms/{realm}/authentication/flows/{id}
+authenticator-provider GET main /admin/realms/{realm}/authentication/authenticator-providers
+authenticator-provider GET any /admin/realms/{realm}/authentication/authenticator-providers
+authenticator-provider GET collection /admin/realms/{realm}/authentication/authenticator-providers
+authenticator-provider GET single /admin/realms/{realm}/authentication/authenticator-providers
+authenticatorconfig GET main /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig GET any /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig GET any parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config/{id}
+authenticatorconfig GET collection /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig GET collection parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config/{id}
+authenticatorconfig GET single /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig GET single parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config/{id}
+authenticatorconfig POST main /admin/realms/{realm}/authentication/config
+authenticatorconfig POST any /admin/realms/{realm}/authentication/config
+authenticatorconfig POST any parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config
+authenticatorconfig POST collection /admin/realms/{realm}/authentication/config
+authenticatorconfig POST collection parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config
+authenticatorconfig POST single /admin/realms/{realm}/authentication/config
+authenticatorconfig POST single parent=authenticationexecution /admin/realms/{realm}/authentication/executions/{executionId}/config
+authenticatorconfig PUT main /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig PUT any /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig PUT collection /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig PUT single /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig DELETE main /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig DELETE any /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig DELETE collection /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfig DELETE single /admin/realms/{realm}/authentication/config/{id}
+authenticatorconfiginfo GET main /admin/realms/{realm}/authentication/config-description/{providerId}
+authenticatorconfiginfo GET any /admin/realms/{realm}/authentication/config-description/{providerId}
+authenticatorconfiginfo GET collection /admin/realms/{realm}/authentication/config-description/{providerId}
+authenticatorconfiginfo GET single /admin/realms/{realm}/authentication/config-description/{providerId}
+certificate GET main /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}
+certificate GET any /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}
+certificate GET collection /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}
+certificate GET single /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}
+certificate POST main /admin/realms/{realm}/identity-provider/upload-certificate
+certificate POST any /admin/realms/{realm}/identity-provider/upload-certificate
+certificate POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/generate
+certificate POST collection /admin/realms/{realm}/identity-provider/upload-certificate
+certificate POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/generate
+certificate POST single /admin/realms/{realm}/identity-provider/upload-certificate
+certificate POST single parent=client /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/generate
+client GET main /admin/realms/{realm}/clients
+client GET any /admin/realms/{realm}/clients
+client GET any parent=client /admin/realms/{realm}/clients/{client-uuid}
+client GET collection /admin/realms/{realm}/clients
+client GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}
+client GET single /admin/realms/{realm}/clients/{client-uuid}
+client POST main /admin/realms/{realm}/clients
+client POST any /admin/realms/{realm}/clients
+client POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/registration-access-token
+client POST any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client POST any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client POST any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client POST collection /admin/realms/{realm}/clients
+client POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/registration-access-token
+client POST collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client POST collection parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client POST collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client POST single /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/clients/{client}
+client POST single parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client POST single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client POST single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client PUT main /admin/realms/{realm}/clients/{client-uuid}
+client PUT any /admin/realms/{realm}/clients/{client-uuid}
+client PUT collection /admin/realms/{realm}/clients/{client-uuid}
+client PUT single /admin/realms/{realm}/clients/{client-uuid}
+client DELETE main /admin/realms/{realm}/clients/{client-uuid}
+client DELETE any /admin/realms/{realm}/clients/{client-uuid}
+client DELETE any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client DELETE any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client DELETE any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client DELETE collection /admin/realms/{realm}/clients/{client-uuid}
+client DELETE collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client DELETE collection parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client DELETE collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client DELETE single /admin/realms/{realm}/clients/{client-uuid}
+client DELETE single parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+client DELETE single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+client DELETE single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+client-authenticator-provider GET main /admin/realms/{realm}/authentication/client-authenticator-providers
+client-authenticator-provider GET any /admin/realms/{realm}/authentication/client-authenticator-providers
+client-authenticator-provider GET collection /admin/realms/{realm}/authentication/client-authenticator-providers
+client-authenticator-provider GET single /admin/realms/{realm}/authentication/client-authenticator-providers
+client-session-stat GET main /admin/realms/{realm}/client-session-stats
+client-session-stat GET any /admin/realms/{realm}/client-session-stats
+client-session-stat GET collection /admin/realms/{realm}/client-session-stats
+client-session-stat GET single /admin/realms/{realm}/client-session-stats
+clientinitialaccesscreatepresentation POST main /admin/realms/{realm}/clients-initial-access
+clientinitialaccesscreatepresentation POST any /admin/realms/{realm}/clients-initial-access
+clientinitialaccesscreatepresentation POST collection /admin/realms/{realm}/clients-initial-access
+clientinitialaccesscreatepresentation POST single /admin/realms/{realm}/clients-initial-access
+clientinitialaccesspresentation GET main /admin/realms/{realm}/clients-initial-access
+clientinitialaccesspresentation GET any /admin/realms/{realm}/clients-initial-access
+clientinitialaccesspresentation GET collection /admin/realms/{realm}/clients-initial-access
+clientinitialaccesspresentation GET single /admin/realms/{realm}/clients-initial-access
+clientpolicies GET main /admin/realms/{realm}/client-policies/policies
+clientpolicies GET any /admin/realms/{realm}/client-policies/policies
+clientpolicies GET collection /admin/realms/{realm}/client-policies/policies
+clientpolicies GET single /admin/realms/{realm}/client-policies/policies
+clientpolicies PUT main /admin/realms/{realm}/client-policies/policies
+clientpolicies PUT any /admin/realms/{realm}/client-policies/policies
+clientpolicies PUT collection /admin/realms/{realm}/client-policies/policies
+clientpolicies PUT single /admin/realms/{realm}/client-policies/policies
+clientprofiles GET main /admin/realms/{realm}/client-policies/profiles
+clientprofiles GET any /admin/realms/{realm}/client-policies/profiles
+clientprofiles GET collection /admin/realms/{realm}/client-policies/profiles
+clientprofiles GET single /admin/realms/{realm}/client-policies/profiles
+clientprofiles PUT main /admin/realms/{realm}/client-policies/profiles
+clientprofiles PUT any /admin/realms/{realm}/client-policies/profiles
+clientprofiles PUT collection /admin/realms/{realm}/client-policies/profiles
+clientprofiles PUT single /admin/realms/{realm}/client-policies/profiles
+clientscope GET main /admin/realms/{realm}/client-scopes
+clientscope GET any /admin/realms/{realm}/client-scopes
+clientscope GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/default-client-scopes
+clientscope GET any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope GET collection /admin/realms/{realm}/client-scopes
+clientscope GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/default-client-scopes
+clientscope GET collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope GET single /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/default-client-scopes
+clientscope POST main /admin/realms/{realm}/client-scopes
+clientscope POST any /admin/realms/{realm}/client-scopes
+clientscope POST collection /admin/realms/{realm}/client-scopes
+clientscope POST single /admin/realms/{realm}/client-scopes
+clientscope PUT main /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope PUT any /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope PUT collection /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope PUT single /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope DELETE main /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope DELETE any /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope DELETE collection /admin/realms/{realm}/client-scopes/{client-scope-id}
+clientscope DELETE single /admin/realms/{realm}/client-scopes/{client-scope-id}
+clienttypes GET main /admin/realms/{realm}/client-types
+clienttypes GET any /admin/realms/{realm}/client-types
+clienttypes GET collection /admin/realms/{realm}/client-types
+clienttypes GET single /admin/realms/{realm}/client-types
+clienttypes PUT main /admin/realms/{realm}/client-types
+clienttypes PUT any /admin/realms/{realm}/client-types
+clienttypes PUT collection /admin/realms/{realm}/client-types
+clienttypes PUT single /admin/realms/{realm}/client-types
+component GET main /admin/realms/{realm}/components
+component GET any /admin/realms/{realm}/components
+component GET collection /admin/realms/{realm}/components
+component GET single /admin/realms/{realm}/components/{id}
+component POST main /admin/realms/{realm}/components
+component POST any /admin/realms/{realm}/components
+component POST collection /admin/realms/{realm}/components
+component POST single /admin/realms/{realm}/components
+component PUT main /admin/realms/{realm}/components/{id}
+component PUT any /admin/realms/{realm}/components/{id}
+component PUT collection /admin/realms/{realm}/components/{id}
+component PUT single /admin/realms/{realm}/components/{id}
+component DELETE main /admin/realms/{realm}/components/{id}
+component DELETE any /admin/realms/{realm}/components/{id}
+component DELETE collection /admin/realms/{realm}/components/{id}
+component DELETE single /admin/realms/{realm}/components/{id}
+componenttype GET main /admin/realms/{realm}/client-registration-policy/providers
+componenttype GET any /admin/realms/{realm}/client-registration-policy/providers
+componenttype GET collection /admin/realms/{realm}/client-registration-policy/providers
+componenttype GET single /admin/realms/{realm}/client-registration-policy/providers
+configured-user-storage-credential-type GET main /admin/realms/{realm}/users/{user-id}/configured-user-storage-credential-types
+configured-user-storage-credential-type GET any /admin/realms/{realm}/users/{user-id}/configured-user-storage-credential-types
+configured-user-storage-credential-type GET collection /admin/realms/{realm}/users/{user-id}/configured-user-storage-credential-types
+configured-user-storage-credential-type GET single /admin/realms/{realm}/users/{user-id}/configured-user-storage-credential-types
+consent GET main /admin/realms/{realm}/users/{user-id}/consents
+consent GET any /admin/realms/{realm}/users/{user-id}/consents
+consent GET collection /admin/realms/{realm}/users/{user-id}/consents
+consent GET single /admin/realms/{realm}/users/{user-id}/consents
+consent DELETE main /admin/realms/{realm}/users/{user-id}/consents/{client}
+consent DELETE any /admin/realms/{realm}/users/{user-id}/consents/{client}
+consent DELETE collection /admin/realms/{realm}/users/{user-id}/consents/{client}
+consent DELETE single /admin/realms/{realm}/users/{user-id}/consents/{client}
+count GET main /admin/realms/{realm}/groups/count
+count GET any /admin/realms/{realm}/groups/count
+count GET any parent=organization /admin/realms/{realm}/organizations/{org-id}/members/count
+count GET any parent=user /admin/realms/{realm}/users/{user-id}/groups/count
+count GET collection /admin/realms/{realm}/groups/count
+count GET collection parent=organization /admin/realms/{realm}/organizations/{org-id}/members/count
+count GET collection parent=user /admin/realms/{realm}/users/{user-id}/groups/count
+count GET single /admin/realms/{realm}/groups/count
+count GET single parent=organization /admin/realms/{realm}/organizations/{org-id}/members/count
+count GET single parent=user /admin/realms/{realm}/users/{user-id}/groups/count
+credential GET main /admin/realms/{realm}/users/{user-id}/credentials
+credential GET any /admin/realms/{realm}/users/{user-id}/credentials
+credential GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential GET collection /admin/realms/{realm}/users/{user-id}/credentials
+credential GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential GET single /admin/realms/{realm}/users/{user-id}/credentials
+credential GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential POST main /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential POST any /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential POST collection /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential POST single /admin/realms/{realm}/clients/{client-uuid}/client-secret
+credential PUT main /admin/realms/{realm}/users/{user-id}/reset-password
+credential PUT any /admin/realms/{realm}/users/{user-id}/reset-password
+credential PUT collection /admin/realms/{realm}/users/{user-id}/reset-password
+credential PUT single /admin/realms/{realm}/users/{user-id}/reset-password
+credential DELETE main /admin/realms/{realm}/users/{user-id}/credentials/{credentialId}
+credential DELETE any /admin/realms/{realm}/users/{user-id}/credentials/{credentialId}
+credential DELETE any parent=client /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated
+credential DELETE collection /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated
+credential DELETE collection parent=user /admin/realms/{realm}/users/{user-id}/credentials/{credentialId}
+credential DELETE single /admin/realms/{realm}/users/{user-id}/credentials/{credentialId}
+credential DELETE single parent=client /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated
+credential-registrator GET main /admin/realms/{realm}/credential-registrators
+credential-registrator GET any /admin/realms/{realm}/credential-registrators
+credential-registrator GET collection /admin/realms/{realm}/credential-registrators
+credential-registrator GET single /admin/realms/{realm}/credential-registrators
+error POST main /admin/realms/{realm}/users/{user-id}/impersonation
+error POST any /admin/realms/{realm}/users/{user-id}/impersonation
+error POST collection /admin/realms/{realm}/users/{user-id}/impersonation
+error POST single /admin/realms/{realm}/users/{user-id}/impersonation
+event GET main /admin/realms/{realm}/events
+event GET any /admin/realms/{realm}/events
+event GET collection /admin/realms/{realm}/events
+event GET single /admin/realms/{realm}/events
+event DELETE main /admin/realms/{realm}/events
+event DELETE any /admin/realms/{realm}/events
+event DELETE collection /admin/realms/{realm}/events
+event DELETE single /admin/realms/{realm}/events
+export GET main /admin/realms/{realm}/identity-provider/instances/{alias}/export
+export GET any /admin/realms/{realm}/identity-provider/instances/{alias}/export
+export GET collection /admin/realms/{realm}/identity-provider/instances/{alias}/export
+export GET single /admin/realms/{realm}/identity-provider/instances/{alias}/export
+federatedidentity GET main /admin/realms/{realm}/users/{user-id}/federated-identity
+federatedidentity GET any /admin/realms/{realm}/users/{user-id}/federated-identity
+federatedidentity GET collection /admin/realms/{realm}/users/{user-id}/federated-identity
+federatedidentity GET single /admin/realms/{realm}/users/{user-id}/federated-identity
+federatedidentity POST main /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity POST any /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity POST collection /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity POST single /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity DELETE main /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity DELETE any /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity DELETE collection /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+federatedidentity DELETE single /admin/realms/{realm}/users/{user-id}/federated-identity/{provider}
+form-action-provider GET main /admin/realms/{realm}/authentication/form-action-providers
+form-action-provider GET any /admin/realms/{realm}/authentication/form-action-providers
+form-action-provider GET collection /admin/realms/{realm}/authentication/form-action-providers
+form-action-provider GET single /admin/realms/{realm}/authentication/form-action-providers
+form-provider GET main /admin/realms/{realm}/authentication/form-providers
+form-provider GET any /admin/realms/{realm}/authentication/form-providers
+form-provider GET collection /admin/realms/{realm}/authentication/form-providers
+form-provider GET single /admin/realms/{realm}/authentication/form-providers
+generate-example-userinfo GET main /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-userinfo
+generate-example-userinfo GET any /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-userinfo
+generate-example-userinfo GET collection /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-userinfo
+generate-example-userinfo GET single /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-userinfo
+globalrequestresult GET main /admin/realms/{realm}/clients/{client-uuid}/test-nodes-available
+globalrequestresult GET any /admin/realms/{realm}/clients/{client-uuid}/test-nodes-available
+globalrequestresult GET collection /admin/realms/{realm}/clients/{client-uuid}/test-nodes-available
+globalrequestresult GET single /admin/realms/{realm}/clients/{client-uuid}/test-nodes-available
+globalrequestresult POST main /admin/realms/{realm}/logout-all
+globalrequestresult POST any /admin/realms/{realm}/logout-all
+globalrequestresult POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/push-revocation
+globalrequestresult POST collection /admin/realms/{realm}/logout-all
+globalrequestresult POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/push-revocation
+globalrequestresult POST single /admin/realms/{realm}/logout-all
+globalrequestresult POST single parent=client /admin/realms/{realm}/clients/{client-uuid}/push-revocation
+group GET main /admin/realms/{realm}/groups
+group GET any /admin/realms/{realm}/groups
+group GET any parent=group /admin/realms/{realm}/groups/{group-id}/children
+group GET any parent=organization /admin/realms/{realm}/organizations/{org-id}/groups
+group GET any parent=user /admin/realms/{realm}/users/{user-id}/groups
+group GET collection /admin/realms/{realm}/groups
+group GET collection parent=group /admin/realms/{realm}/groups/{group-id}/children
+group GET collection parent=organization /admin/realms/{realm}/organizations/{org-id}/groups
+group GET collection parent=user /admin/realms/{realm}/users/{user-id}/groups
+group GET single /admin/realms/{realm}/groups/{group-id}
+group GET single parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group GET single parent=user /admin/realms/{realm}/users/{user-id}/groups
+group POST main /admin/realms/{realm}/groups
+group POST any /admin/realms/{realm}/groups
+group POST any parent=group /admin/realms/{realm}/groups/{group-id}/children
+group POST any parent=organization /admin/realms/{realm}/organizations/{org-id}/groups
+group POST collection /admin/realms/{realm}/groups
+group POST collection parent=group /admin/realms/{realm}/groups/{group-id}/children
+group POST collection parent=organization /admin/realms/{realm}/organizations/{org-id}/groups
+group POST single /admin/realms/{realm}/groups
+group POST single parent=group /admin/realms/{realm}/groups/{group-id}/children
+group POST single parent=organization /admin/realms/{realm}/organizations/{org-id}/groups
+group PUT main /admin/realms/{realm}/groups/{group-id}
+group PUT any /admin/realms/{realm}/groups/{group-id}
+group PUT any parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group PUT any parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+group PUT collection /admin/realms/{realm}/groups/{group-id}
+group PUT collection parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group PUT collection parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+group PUT single /admin/realms/{realm}/groups/{group-id}
+group PUT single parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group PUT single parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+group DELETE main /admin/realms/{realm}/groups/{group-id}
+group DELETE any /admin/realms/{realm}/groups/{group-id}
+group DELETE any parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group DELETE any parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+group DELETE collection /admin/realms/{realm}/groups/{group-id}
+group DELETE collection parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group DELETE collection parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+group DELETE single /admin/realms/{realm}/groups/{group-id}
+group DELETE single parent=organization /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}
+group DELETE single parent=user /admin/realms/{realm}/users/{user-id}/groups/{groupId}
+identityprovider GET main /admin/realms/{realm}/identity-provider/instances
+identityprovider GET any /admin/realms/{realm}/identity-provider/instances
+identityprovider GET any parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider GET any parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers
+identityprovider GET collection /admin/realms/{realm}/identity-provider/instances
+identityprovider GET collection parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider GET collection parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers
+identityprovider GET single /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider GET single parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers/{alias}
+identityprovider POST main /admin/realms/{realm}/identity-provider/instances
+identityprovider POST any /admin/realms/{realm}/identity-provider/instances
+identityprovider POST collection /admin/realms/{realm}/identity-provider/instances
+identityprovider POST single /admin/realms/{realm}/identity-provider/instances
+identityprovider PUT main /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider PUT any /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider PUT collection /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider PUT single /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider DELETE main /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider DELETE any /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider DELETE any parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers/{alias}
+identityprovider DELETE collection /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider DELETE collection parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers/{alias}
+identityprovider DELETE single /admin/realms/{realm}/identity-provider/instances/{alias}
+identityprovider DELETE single parent=organization /admin/realms/{realm}/organizations/{org-id}/identity-providers/{alias}
+identityprovidermapper GET main /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper GET any /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper GET collection /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper GET single /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper POST main /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper POST any /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper POST collection /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper POST single /admin/realms/{realm}/identity-provider/instances/{alias}/mappers
+identityprovidermapper PUT main /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper PUT any /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper PUT collection /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper PUT single /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper DELETE main /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper DELETE any /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper DELETE collection /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+identityprovidermapper DELETE single /admin/realms/{realm}/identity-provider/instances/{alias}/mappers/{id}
+idtoken GET main /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-id-token
+idtoken GET any /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-id-token
+idtoken GET collection /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-id-token
+idtoken GET single /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/generate-example-id-token
+keysmetadata GET main /admin/realms/{realm}/keys
+keysmetadata GET any /admin/realms/{realm}/keys
+keysmetadata GET collection /admin/realms/{realm}/keys
+keysmetadata GET single /admin/realms/{realm}/keys
+keystoreconfig POST main /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/download
+keystoreconfig POST any /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/download
+keystoreconfig POST collection /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/download
+keystoreconfig POST single /admin/realms/{realm}/clients/{client-uuid}/certificates/{attr}/download
+localization GET main /admin/realms/{realm}/localization
+localization GET any /admin/realms/{realm}/localization
+localization GET any parent=localization /admin/realms/{realm}/localization/{locale}
+localization GET collection /admin/realms/{realm}/localization
+localization GET collection parent=localization /admin/realms/{realm}/localization/{locale}
+localization GET single /admin/realms/{realm}/localization/{locale}
+localization POST main /admin/realms/{realm}/localization/{locale}
+localization POST any /admin/realms/{realm}/localization/{locale}
+localization POST collection /admin/realms/{realm}/localization/{locale}
+localization POST single /admin/realms/{realm}/localization/{locale}
+localization PUT main /admin/realms/{realm}/localization/{locale}/{key}
+localization PUT any /admin/realms/{realm}/localization/{locale}/{key}
+localization PUT collection /admin/realms/{realm}/localization/{locale}/{key}
+localization PUT single /admin/realms/{realm}/localization/{locale}/{key}
+localization DELETE main /admin/realms/{realm}/localization/{locale}
+localization DELETE any /admin/realms/{realm}/localization/{locale}
+localization DELETE collection /admin/realms/{realm}/localization/{locale}
+localization DELETE single /admin/realms/{realm}/localization/{locale}
+managementpermissionreference GET main /admin/realms/{realm}/users-management-permissions
+managementpermissionreference GET any /admin/realms/{realm}/users-management-permissions
+managementpermissionreference GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference GET any parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference GET any parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference GET any parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+managementpermissionreference GET collection /admin/realms/{realm}/users-management-permissions
+managementpermissionreference GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference GET collection parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference GET collection parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference GET collection parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+managementpermissionreference GET single /admin/realms/{realm}/users-management-permissions
+managementpermissionreference GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference GET single parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference GET single parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference GET single parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+managementpermissionreference PUT main /admin/realms/{realm}/users-management-permissions
+managementpermissionreference PUT any /admin/realms/{realm}/users-management-permissions
+managementpermissionreference PUT any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference PUT any parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference PUT any parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference PUT any parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+managementpermissionreference PUT collection /admin/realms/{realm}/users-management-permissions
+managementpermissionreference PUT collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference PUT collection parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference PUT collection parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference PUT collection parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+managementpermissionreference PUT single /admin/realms/{realm}/users-management-permissions
+managementpermissionreference PUT single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/management/permissions
+managementpermissionreference PUT single parent=group /admin/realms/{realm}/groups/{group-id}/management/permissions
+managementpermissionreference PUT single parent=identityprovider /admin/realms/{realm}/identity-provider/instances/{alias}/management/permissions
+managementpermissionreference PUT single parent=role /admin/realms/{realm}/roles/{role-name}/management/permissions
+mapper-type GET main /admin/realms/{realm}/identity-provider/instances/{alias}/mapper-types
+mapper-type GET any /admin/realms/{realm}/identity-provider/instances/{alias}/mapper-types
+mapper-type GET collection /admin/realms/{realm}/identity-provider/instances/{alias}/mapper-types
+mapper-type GET single /admin/realms/{realm}/identity-provider/instances/{alias}/mapper-types
+mappings GET main /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings
+mappings GET any /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings
+mappings GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings
+mappings GET any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings
+mappings GET any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings
+mappings GET collection /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings
+mappings GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings
+mappings GET collection parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings
+mappings GET collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings
+mappings GET single /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings
+mappings GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings
+mappings GET single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings
+mappings GET single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings
+member GET main /admin/realms/{realm}/organizations/{org-id}/members
+member GET any /admin/realms/{realm}/organizations/{org-id}/members
+member GET collection /admin/realms/{realm}/organizations/{org-id}/members
+member GET single /admin/realms/{realm}/organizations/{org-id}/members/{member-id}
+member POST main /admin/realms/{realm}/organizations/{org-id}/members
+member POST any /admin/realms/{realm}/organizations/{org-id}/members
+member POST collection /admin/realms/{realm}/organizations/{org-id}/members
+member POST single /admin/realms/{realm}/organizations/{org-id}/members
+member PUT main /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/members/{userId}
+member PUT any /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/members/{userId}
+member PUT collection /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/members/{userId}
+member PUT single /admin/realms/{realm}/organizations/{org-id}/groups/{group-id}/members/{userId}
+member DELETE main /admin/realms/{realm}/organizations/{org-id}/members/{member-id}
+member DELETE any /admin/realms/{realm}/organizations/{org-id}/members/{member-id}
+member DELETE collection /admin/realms/{realm}/organizations/{org-id}/members/{member-id}
+member DELETE single /admin/realms/{realm}/organizations/{org-id}/members/{member-id}
+offline-session-count GET main /admin/realms/{realm}/clients/{client-uuid}/offline-session-count
+offline-session-count GET any /admin/realms/{realm}/clients/{client-uuid}/offline-session-count
+offline-session-count GET collection /admin/realms/{realm}/clients/{client-uuid}/offline-session-count
+offline-session-count GET single /admin/realms/{realm}/clients/{client-uuid}/offline-session-count
+organization GET main /admin/realms/{realm}/organizations
+organization GET any /admin/realms/{realm}/organizations
+organization GET any parent=member /admin/realms/{realm}/organizations/members/{member-id}/organizations
+organization GET any parent=organization /admin/realms/{realm}/organizations/{org-id}/members/{member-id}/organizations
+organization GET collection /admin/realms/{realm}/organizations
+organization GET collection parent=member /admin/realms/{realm}/organizations/members/{member-id}/organizations
+organization GET collection parent=organization /admin/realms/{realm}/organizations/{org-id}/members/{member-id}/organizations
+organization GET single /admin/realms/{realm}/organizations/{org-id}
+organization GET single parent=member /admin/realms/{realm}/organizations/members/{member-id}/organizations
+organization POST main /admin/realms/{realm}/organizations
+organization POST any /admin/realms/{realm}/organizations
+organization POST collection /admin/realms/{realm}/organizations
+organization POST single /admin/realms/{realm}/organizations
+organization PUT main /admin/realms/{realm}/organizations/{org-id}
+organization PUT any /admin/realms/{realm}/organizations/{org-id}
+organization PUT collection /admin/realms/{realm}/organizations/{org-id}
+organization PUT single /admin/realms/{realm}/organizations/{org-id}
+organization DELETE main /admin/realms/{realm}/organizations/{org-id}
+organization DELETE any /admin/realms/{realm}/organizations/{org-id}
+organization DELETE collection /admin/realms/{realm}/organizations/{org-id}
+organization DELETE single /admin/realms/{realm}/organizations/{org-id}
+organizationinvitation GET main /admin/realms/{realm}/organizations/{org-id}/invitations
+organizationinvitation GET any /admin/realms/{realm}/organizations/{org-id}/invitations
+organizationinvitation GET collection /admin/realms/{realm}/organizations/{org-id}/invitations
+organizationinvitation GET single /admin/realms/{realm}/organizations/{org-id}/invitations/{id}
+organizationinvitation DELETE main /admin/realms/{realm}/organizations/{org-id}/invitations/{id}
+organizationinvitation DELETE any /admin/realms/{realm}/organizations/{org-id}/invitations/{id}
+organizationinvitation DELETE collection /admin/realms/{realm}/organizations/{org-id}/invitations/{id}
+organizationinvitation DELETE single /admin/realms/{realm}/organizations/{org-id}/invitations/{id}
+per-client-config-description GET main /admin/realms/{realm}/authentication/per-client-config-description
+per-client-config-description GET any /admin/realms/{realm}/authentication/per-client-config-description
+per-client-config-description GET collection /admin/realms/{realm}/authentication/per-client-config-description
+per-client-config-description GET single /admin/realms/{realm}/authentication/per-client-config-description
+policy GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/permissions
+policy GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/permissions
+policy GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/permissions
+policy GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}/permissions
+policy POST main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy
+policy POST any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy
+policy POST collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy
+policy POST single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/policy
+policyevaluationrequest POST main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/evaluate
+policyevaluationrequest POST any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/evaluate
+policyevaluationrequest POST collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/evaluate
+policyevaluationrequest POST single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/evaluate
+policyprovider GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/providers
+policyprovider GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/providers
+policyprovider GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/providers
+policyprovider GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/permission/providers
+protocolmapper GET main /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper GET any /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models
+protocolmapper GET collection /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models
+protocolmapper GET single /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper POST main /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper POST any /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models
+protocolmapper POST collection /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models
+protocolmapper POST single /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models
+protocolmapper POST single parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models
+protocolmapper PUT main /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper PUT any /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper PUT any parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper PUT collection /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper PUT collection parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper PUT single /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper PUT single parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper DELETE main /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper DELETE any /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper DELETE any parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper DELETE collection /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper DELETE collection parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapper DELETE single /admin/realms/{realm}/client-scopes/{client-scope-id}/protocol-mappers/models/{id}
+protocolmapper DELETE single parent=client /admin/realms/{realm}/clients/{client-uuid}/protocol-mappers/models/{id}
+protocolmapperevaluation GET main /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/protocol-mappers
+protocolmapperevaluation GET any /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/protocol-mappers
+protocolmapperevaluation GET collection /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/protocol-mappers
+protocolmapperevaluation GET single /admin/realms/{realm}/clients/{client-uuid}/evaluate-scopes/protocol-mappers
+provider GET main /admin/realms/{realm}/identity-provider/providers/{provider_id}
+provider GET any /admin/realms/{realm}/identity-provider/providers/{provider_id}
+provider GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/installation/providers/{providerId}
+provider GET collection /admin/realms/{realm}/identity-provider/providers/{provider_id}
+provider GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/installation/providers/{providerId}
+provider GET single /admin/realms/{realm}/identity-provider/providers/{provider_id}
+provider GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/installation/providers/{providerId}
+realm GET main /admin/realms
+realm GET any /admin/realms
+realm GET collection /admin/realms
+realm GET single /admin/realms/{realm}
+realm POST main /admin/realms
+realm POST any /admin/realms
+realm POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm POST any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm POST any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm POST any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realm POST collection /admin/realms
+realm POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm POST collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm POST collection parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm POST collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realm POST single /admin/realms
+realm POST single parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm POST single parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm POST single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm POST single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realm PUT main /admin/realms/{realm}
+realm PUT any /admin/realms/{realm}
+realm PUT collection /admin/realms/{realm}
+realm PUT single /admin/realms/{realm}
+realm DELETE main /admin/realms/{realm}
+realm DELETE any /admin/realms/{realm}
+realm DELETE any parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm DELETE any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm DELETE any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm DELETE any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realm DELETE collection /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm DELETE collection parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm DELETE collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm DELETE collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realm DELETE single /admin/realms/{realm}
+realm DELETE single parent=client /admin/realms/{realm}/clients/{client-uuid}/scope-mappings/realm
+realm DELETE single parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+realm DELETE single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+realm DELETE single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+realmeventsconfig GET main /admin/realms/{realm}/events/config
+realmeventsconfig GET any /admin/realms/{realm}/events/config
+realmeventsconfig GET collection /admin/realms/{realm}/events/config
+realmeventsconfig GET single /admin/realms/{realm}/events/config
+realmeventsconfig PUT main /admin/realms/{realm}/events/config
+realmeventsconfig PUT any /admin/realms/{realm}/events/config
+realmeventsconfig PUT collection /admin/realms/{realm}/events/config
+realmeventsconfig PUT single /admin/realms/{realm}/events/config
+reload-key GET main /admin/realms/{realm}/identity-provider/instances/{alias}/reload-keys
+reload-key GET any /admin/realms/{realm}/identity-provider/instances/{alias}/reload-keys
+reload-key GET collection /admin/realms/{realm}/identity-provider/instances/{alias}/reload-keys
+reload-key GET single /admin/realms/{realm}/identity-provider/instances/{alias}/reload-keys
+requiredactionconfig GET main /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig GET any /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig GET collection /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig GET single /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig PUT main /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig PUT any /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig PUT collection /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig PUT single /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig DELETE main /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig DELETE any /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig DELETE collection /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfig DELETE single /admin/realms/{realm}/authentication/required-actions/{alias}/config
+requiredactionconfiginfo GET main /admin/realms/{realm}/authentication/required-actions/{alias}/config-description
+requiredactionconfiginfo GET any /admin/realms/{realm}/authentication/required-actions/{alias}/config-description
+requiredactionconfiginfo GET collection /admin/realms/{realm}/authentication/required-actions/{alias}/config-description
+requiredactionconfiginfo GET single /admin/realms/{realm}/authentication/required-actions/{alias}/config-description
+requiredactionprovider GET main /admin/realms/{realm}/authentication/required-actions
+requiredactionprovider GET any /admin/realms/{realm}/authentication/required-actions
+requiredactionprovider GET any parent=identityprovider /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider GET collection /admin/realms/{realm}/authentication/required-actions
+requiredactionprovider GET collection parent=identityprovider /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider GET single /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider PUT main /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider PUT any /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider PUT collection /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider PUT single /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider DELETE main /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider DELETE any /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider DELETE collection /admin/realms/{realm}/authentication/required-actions/{alias}
+requiredactionprovider DELETE single /admin/realms/{realm}/authentication/required-actions/{alias}
+resource GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource POST main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource POST any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource POST collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource POST single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource
+resource PUT main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource PUT any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource PUT collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource PUT single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource DELETE main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource DELETE any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource DELETE collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resource DELETE single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/{resource-id}
+resourceserver GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver POST main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/import
+resourceserver POST any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/import
+resourceserver POST collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/import
+resourceserver POST single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/import
+resourceserver PUT main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver PUT any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver PUT collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+resourceserver PUT single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server
+role GET main /admin/realms/{realm}/roles
+role GET any /admin/realms/{realm}/roles
+role GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites
+role GET any parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+role GET any parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+role GET any parent=role /admin/realms/{realm}/roles/{role-name}/composites
+role GET any parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+role GET collection /admin/realms/{realm}/roles
+role GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites
+role GET collection parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/realm
+role GET collection parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/realm
+role GET collection parent=role /admin/realms/{realm}/roles/{role-name}/composites
+role GET collection parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/realm
+role GET single /admin/realms/{realm}/roles/{role-name}
+role GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role GET single parent=clientscope /admin/realms/{realm}/client-scopes/{client-scope-id}/scope-mappings/clients/{client}
+role GET single parent=group /admin/realms/{realm}/groups/{group-id}/role-mappings/clients/{client-id}
+role GET single parent=user /admin/realms/{realm}/users/{user-id}/role-mappings/clients/{client-id}
+role POST main /admin/realms/{realm}/roles
+role POST any /admin/realms/{realm}/roles
+role POST any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles
+role POST collection /admin/realms/{realm}/roles
+role POST collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles
+role POST single /admin/realms/{realm}/roles
+role POST single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles
+role PUT main /admin/realms/{realm}/roles/{role-name}
+role PUT any /admin/realms/{realm}/roles/{role-name}
+role PUT any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role PUT collection /admin/realms/{realm}/roles/{role-name}
+role PUT collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role PUT single /admin/realms/{realm}/roles/{role-name}
+role PUT single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role DELETE main /admin/realms/{realm}/roles/{role-name}
+role DELETE any /admin/realms/{realm}/roles/{role-name}
+role DELETE any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role DELETE collection /admin/realms/{realm}/roles/{role-name}
+role DELETE collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+role DELETE single /admin/realms/{realm}/roles/{role-name}
+role DELETE single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}
+scope GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope POST main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope POST any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope POST collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope POST single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope
+scope PUT main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope PUT any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope PUT collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope PUT single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope DELETE main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope DELETE any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope DELETE collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+scope DELETE single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/scope/{scope-id}
+search GET main /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/search
+search GET any /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/search
+search GET collection /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/search
+search GET single /admin/realms/{realm}/clients/{client-uuid}/authz/resource-server/resource/search
+session-count GET main /admin/realms/{realm}/clients/{client-uuid}/session-count
+session-count GET any /admin/realms/{realm}/clients/{client-uuid}/session-count
+session-count GET collection /admin/realms/{realm}/clients/{client-uuid}/session-count
+session-count GET single /admin/realms/{realm}/clients/{client-uuid}/session-count
+unmanagedattribute GET main /admin/realms/{realm}/users/{user-id}/unmanagedAttributes
+unmanagedattribute GET any /admin/realms/{realm}/users/{user-id}/unmanagedAttributes
+unmanagedattribute GET collection /admin/realms/{realm}/users/{user-id}/unmanagedAttributes
+unmanagedattribute GET single /admin/realms/{realm}/users/{user-id}/unmanagedAttributes
+unregistered-required-action GET main /admin/realms/{realm}/authentication/unregistered-required-actions
+unregistered-required-action GET any /admin/realms/{realm}/authentication/unregistered-required-actions
+unregistered-required-action GET collection /admin/realms/{realm}/authentication/unregistered-required-actions
+unregistered-required-action GET single /admin/realms/{realm}/authentication/unregistered-required-actions
+upconfig GET main /admin/realms/{realm}/users/profile
+upconfig GET any /admin/realms/{realm}/users/profile
+upconfig GET collection /admin/realms/{realm}/users/profile
+upconfig GET single /admin/realms/{realm}/users/profile
+upconfig PUT main /admin/realms/{realm}/users/profile
+upconfig PUT any /admin/realms/{realm}/users/profile
+upconfig PUT collection /admin/realms/{realm}/users/profile
+upconfig PUT single /admin/realms/{realm}/users/profile
+user GET main /admin/realms/{realm}/users
+user GET any /admin/realms/{realm}/users
+user GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/groups
+user GET any parent=group /admin/realms/{realm}/groups/{group-id}/members
+user GET any parent=role /admin/realms/{realm}/roles/{role-name}/groups
+user GET any parent=user /admin/realms/{realm}/users/{user-id}
+user GET collection /admin/realms/{realm}/users
+user GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/groups
+user GET collection parent=group /admin/realms/{realm}/groups/{group-id}/members
+user GET collection parent=role /admin/realms/{realm}/roles/{role-name}/groups
+user GET collection parent=user /admin/realms/{realm}/users/{user-id}
+user GET single /admin/realms/{realm}/users/{user-id}
+user GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/groups
+user GET single parent=group /admin/realms/{realm}/groups/{group-id}/members
+user GET single parent=role /admin/realms/{realm}/roles/{role-name}/groups
+user POST main /admin/realms/{realm}/users
+user POST any /admin/realms/{realm}/users
+user POST collection /admin/realms/{realm}/users
+user POST single /admin/realms/{realm}/users
+user PUT main /admin/realms/{realm}/users/{user-id}
+user PUT any /admin/realms/{realm}/users/{user-id}
+user PUT collection /admin/realms/{realm}/users/{user-id}
+user PUT single /admin/realms/{realm}/users/{user-id}
+user DELETE main /admin/realms/{realm}/users/{user-id}
+user DELETE any /admin/realms/{realm}/users/{user-id}
+user DELETE collection /admin/realms/{realm}/attack-detection/brute-force/users
+user DELETE collection parent=user /admin/realms/{realm}/users/{user-id}
+user DELETE single /admin/realms/{realm}/users/{user-id}
+userprofilemetadata GET main /admin/realms/{realm}/users/profile/metadata
+userprofilemetadata GET any /admin/realms/{realm}/users/profile/metadata
+userprofilemetadata GET collection /admin/realms/{realm}/users/profile/metadata
+userprofilemetadata GET single /admin/realms/{realm}/users/profile/metadata
+usersession GET main /admin/realms/{realm}/users/{user-id}/sessions
+usersession GET any /admin/realms/{realm}/users/{user-id}/sessions
+usersession GET any parent=client /admin/realms/{realm}/clients/{client-uuid}/offline-sessions
+usersession GET collection /admin/realms/{realm}/users/{user-id}/sessions
+usersession GET collection parent=client /admin/realms/{realm}/clients/{client-uuid}/offline-sessions
+usersession GET single /admin/realms/{realm}/users/{user-id}/offline-sessions/{clientUuid}
+usersession GET single parent=client /admin/realms/{realm}/clients/{client-uuid}/offline-sessions
+workflow GET main /admin/realms/{realm}/workflows
+workflow GET any /admin/realms/{realm}/workflows
+workflow GET any parent=resource /admin/realms/{realm}/workflows/scheduled/{resource-id}
+workflow GET collection /admin/realms/{realm}/workflows
+workflow GET collection parent=resource /admin/realms/{realm}/workflows/scheduled/{resource-id}
+workflow GET single /admin/realms/{realm}/workflows/{id}
+workflow GET single parent=resource /admin/realms/{realm}/workflows/scheduled/{resource-id}
+workflow POST main /admin/realms/{realm}/workflows
+workflow POST any /admin/realms/{realm}/workflows
+workflow POST collection /admin/realms/{realm}/workflows
+workflow POST single /admin/realms/{realm}/workflows
+workflow PUT main /admin/realms/{realm}/workflows/{id}
+workflow PUT any /admin/realms/{realm}/workflows/{id}
+workflow PUT collection /admin/realms/{realm}/workflows/{id}
+workflow PUT single /admin/realms/{realm}/workflows/{id}
+workflow DELETE main /admin/realms/{realm}/workflows/{id}
+workflow DELETE any /admin/realms/{realm}/workflows/{id}
+workflow DELETE collection /admin/realms/{realm}/workflows/{id}
+workflow DELETE single /admin/realms/{realm}/workflows/{id}

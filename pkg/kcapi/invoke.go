@@ -171,12 +171,12 @@ func (c *Client) InvokeResponse(ctx context.Context, call Call) (Response, error
 	}
 
 	out := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: raw}
-	if out.IsJSON() && len(bytes.TrimSpace(raw)) > 0 && declaresJSONResponseSchema(operation, resp.StatusCode) {
+	if schema := jsonResponseSchema(operation, resp.StatusCode); schema != nil && out.IsJSON() && len(bytes.TrimSpace(raw)) > 0 {
 		var decoded interface{}
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			return out, &Error{Kind: KindServer, Op: callLabel(call), Err: fmt.Errorf("response is not valid JSON: %w", err)}
 		}
-		if err := spec.ValidateOperationResponse(op.path, string(op.verb), decoded); err != nil {
+		if err := validateResponseSchema(op.path, string(op.verb), schema, decoded); err != nil {
 			return out, &Error{Kind: KindValidation, Op: callLabel(call), Err: err}
 		}
 	}
@@ -256,18 +256,28 @@ func acceptHeader(operation *v3.Operation) string {
 	return strings.Join(declared, ", ")
 }
 
-// declaresJSONResponseSchema reports whether the operation declares a JSON
-// schema for the response status.
-func declaresJSONResponseSchema(operation *v3.Operation, status int) bool {
-	if operation.Responses == nil || operation.Responses.Codes == nil {
-		return false
+// An exact status takes precedence over its class and the default response.
+func jsonResponseSchema(operation *v3.Operation, status int) *base.SchemaProxy {
+	responses := operation.Responses
+	if responses == nil {
+		return nil
 	}
-	response := operation.Responses.Codes.GetOrZero(strconv.Itoa(status))
+	response := responses.Default
+	if responses.Codes != nil {
+		if exact := responses.Codes.GetOrZero(strconv.Itoa(status)); exact != nil {
+			response = exact
+		} else if group := responses.Codes.GetOrZero(strconv.Itoa(status/100) + "XX"); group != nil {
+			response = group
+		}
+	}
 	if response == nil {
-		return false
+		return nil
 	}
 	contentType, media := preferredMedia(response.Content)
-	return isJSONMedia(contentType) && media != nil && media.Schema != nil
+	if media == nil || !isJSONMedia(contentType) {
+		return nil
+	}
+	return media.Schema
 }
 
 // schemaHasType reports whether the schema declares one of the types.

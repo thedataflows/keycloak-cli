@@ -17,6 +17,8 @@ type Resource struct {
 	Delete     bool                   `json:"delete,omitempty"`
 	Data       map[string]interface{} `json:"data"`
 	ParentType string                 `json:"parentType,omitempty"` // disambiguates multi-location types (e.g. protocolmapper under clientscope vs client)
+	Key        string                 `json:"key,omitempty"`        // item key returned by a collection of map keys
+	Collection string                 `json:"collection,omitempty"` // distinguishes sibling collections of one resource type
 }
 
 type RelationshipOperation struct {

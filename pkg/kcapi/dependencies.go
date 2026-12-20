@@ -26,12 +26,22 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 	root := s.RootType()
 
 	for resourceType, contract := range contracts {
-		postOp, hasPost := contract.Operations[http.MethodPost]
-		if !hasPost {
+		path := contract.Operations[http.MethodPost].Path
+		if posts := contract.AllOperations[http.MethodPost]; path == "" && len(posts) > 0 {
+			// String-backed sibling collections share a parent. Their creates
+			// are in the inventory, not the default object operations.
+			routes := s.Resolver().CollectionRoutes(resourceType, contract.Operations[http.MethodGet].Path)
+			for _, post := range posts {
+				if slices.Contains(routes, post.Path) {
+					path = post.Path
+					break
+				}
+			}
+		}
+		if path == "" {
 			continue
 		}
 
-		path := postOp.Path
 		segments := strings.Split(path, "/")
 
 		for i := range segments {
@@ -48,12 +58,12 @@ func (s *Spec) BuildDependencyGraph() (map[string][]string, error) {
 		}
 	}
 
-	// Ensure all contract types are in the graph (top-level resources depend on realm).
+	// Include isolated collections without inventing a dependency on the root.
 	for resourceType := range contracts {
 		if _, exists := graph[resourceType]; exists {
 			continue
 		}
-		if resourceType == root {
+		if resourceType == root || s.IsGlobalCollection(resourceType) {
 			graph[resourceType] = []string{}
 			continue
 		}
@@ -76,11 +86,7 @@ type DownwardChild struct {
 // POST paths. Relationship/mapping endpoints are excluded so the graph only
 // describes object ownership, not associations.
 func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
-	contracts, err := s.ResourceContracts()
-	if err != nil {
-		return nil, err
-	}
-
+	resolver := s.Resolver()
 	placeholderMap, err := s.PlaceholderToResourceType()
 	if err != nil {
 		return nil, err
@@ -89,9 +95,17 @@ func (s *Spec) BuildDownwardGraph() (map[string][]DownwardChild, error) {
 	collectionPaths := s.collectionGetPaths()
 	graph := make(map[string][]DownwardChild)
 
-	for childType, contract := range contracts {
+	for childType, contract := range resolver.contracts {
+		var paths []string
 		for _, post := range contract.AllOperations[http.MethodPost] {
-			path := post.Path
+			paths = append(paths, post.Path)
+		}
+		if len(paths) == 0 {
+			// String-backed creates belong to their GET collection, not the
+			// default object operations. Do not include other actions.
+			paths = resolver.CollectionRoutes(childType, contract.Operations[http.MethodGet].Path)
+		}
+		for _, path := range paths {
 			if !isCollectionEndpoint(path) {
 				continue
 			}
@@ -147,10 +161,7 @@ func parentPlaceholderChain(path string, placeholderMap map[string]string, root 
 // grandparent-chain fields the child inherits from the parent (constant down the
 // subtree). ok is false when no matching collection exists.
 func (s *Spec) ScopedChildCollection(parentType, parentParentType, childType string) (string, []string, bool) {
-	contracts, err := s.ResourceContracts()
-	if err != nil {
-		return "", nil, false
-	}
+	contracts := s.Resolver().contracts
 	placeholderMap, err := s.PlaceholderToResourceType()
 	if err != nil {
 		return "", nil, false

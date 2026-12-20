@@ -16,23 +16,59 @@ import (
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
-// newServiceWithOverrides returns a service on the bundled spec with the
-// given relationship-overrides.yaml next to it. The registry is process-wide:
-// the cleanup installs the registry of the bundled spec again.
-func newServiceWithOverrides(t *testing.T, baseURL, overrides string) manifest.Service {
+const scalarOverride = `overrides:
+  - name: x-y
+    resourceA: organization
+    resourceB: user
+    readPath: /organizations/{org-id}/x
+    writeTemplate: "{realm}/organizations/{org-id}/x"
+    writeMethod: POST
+    payloadField: id
+`
+
+// The x-y override uses the same GET and POST as organization membership.
+// Only its positive fixtures declare that extra path.
+func newServiceWithOverrides(t *testing.T, baseURL, overrides string, includeScalarRoute bool) manifest.Service {
 	t.Helper()
 	newServiceForTest(t, baseURL) // sets the token of the test
 	bundled := testutil.KeycloakSpecPath(t)
 	specPath := filepath.Join(t.TempDir(), filepath.Base(bundled))
-	require.NoError(t, os.Symlink(bundled, specPath))
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(specPath), "relationship-overrides.yaml"), []byte(overrides), 0o600))
-	t.Cleanup(func() {
-		_, err := manifest.NewService(manifest.Config{BaseURL: baseURL, SpecPath: bundled, Timeout: time.Second})
+	if includeScalarRoute {
+		raw, err := os.ReadFile(bundled)
 		require.NoError(t, err)
-	})
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		paths := doc["paths"].(map[string]any)
+		const org = "/admin/realms/{realm}/organizations/{org-id}/"
+		members := paths[org+"members"].(map[string]any)
+		require.Contains(t, members, "get")
+		require.Contains(t, members, "post")
+		paths[org+"x"] = members
+		raw, err = json.Marshal(doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(specPath, raw, 0o600))
+	} else {
+		require.NoError(t, os.Symlink(bundled, specPath))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(specPath), "relationship-overrides.yaml"), []byte(overrides), 0o600))
 	service, err := manifest.NewService(manifest.Config{BaseURL: baseURL, SpecPath: specPath, Timeout: time.Second})
 	require.NoError(t, err)
 	return service
+}
+
+func TestADR5UnorderedRuleRequiresItsConditionField(t *testing.T) {
+	const overrides = `fieldRules:
+  - role: unordered
+    type: client
+    field: redirectUris
+    when: absentCondition
+`
+	spec := newServiceWithOverrides(t, "http://unused.invalid", overrides, false).Spec()
+	resources, _ := manifest.NormalizeForApply(spec, []manifest.Resource{{
+		Type: "client", Realm: "demo", Data: map[string]any{"clientId": "app", "redirectUris": []any{"b", "a"}},
+	}}, nil)
+	require.Len(t, resources, 1)
+	require.Equal(t, []any{"b", "a"}, resources[0].Data["redirectUris"])
 }
 
 // TestApply_ClientTimeoutAttributesFollowTheRegistry (ADR 0005): the client
@@ -41,7 +77,7 @@ func newServiceWithOverrides(t *testing.T, baseURL, overrides string) manifest.S
 func TestApply_ClientTimeoutAttributesFollowTheRegistry(t *testing.T) {
 	fk := newFakeKeycloak(t)
 	fk.Seed("POST", "/admin/realms", map[string]interface{}{"realm": "demo"})
-	service := newServiceWithOverrides(t, fk.URL(), "fieldRules:\n  - role: not-portable\n    type: client\n    field: attributes\n    key: client.session.idle.timeout\n    disabled: true\n")
+	service := newServiceWithOverrides(t, fk.URL(), "fieldRules:\n  - role: not-portable\n    type: client\n    field: attributes\n    key: client.session.idle.timeout\n    disabled: true\n", false)
 
 	report, err := service.Apply(context.Background(), []manifest.Resource{{Type: "client", Realm: "demo", Data: map[string]interface{}{
 		"clientId": "app", "attributes": map[string]interface{}{"client.session.idle.timeout": "60", "client.session.max.lifespan": "120"},
@@ -64,7 +100,12 @@ func TestApply_ClientTimeoutAttributesFollowTheRegistry(t *testing.T) {
 // kind. A kind that the override file adds, with the id of an object as its
 // payload, gets the name of that object in the canonical form.
 func TestRoundTrip_ScalarPayloadKindFromOverrideFile(t *testing.T) {
-	spec := newServiceWithOverrides(t, "http://unused.invalid", "overrides:\n  - name: x-y\n    resourceA: organization\n    resourceB: user\n    readPath: /organizations/{org-id}/x\n    writeTemplate: \"{realm}/organizations/{org-id}/x\"\n    writeMethod: POST\n    payloadField: id\n").Spec()
+	missing := newServiceWithOverrides(t, "http://unused.invalid", scalarOverride, false).Spec()
+	_, active := missing.Registry().ByName("x-y")
+	assert.False(t, active, "an override cannot add an operation missing from the spec")
+	assert.Empty(t, missing.RelationshipParamTypes("x-y"))
+
+	spec := newServiceWithOverrides(t, "http://unused.invalid", scalarOverride, true).Spec()
 	const userID = "aaaaaaaa-0000-4000-8000-000000000001"
 	resources := []manifest.Resource{{Type: "user", Realm: "demo", Data: map[string]interface{}{"id": userID, "username": "alice"}}}
 	relationships := []manifest.RelationshipOperation{{Kind: "x-y", Method: "POST", Path: "demo/organizations/acme/x", Data: json.RawMessage(`"` + userID + `"`)}}
@@ -82,7 +123,7 @@ func TestService_KeepsItsOwnRegistry(t *testing.T) {
 	fk := newFakeKeycloak(t)
 	fk.Seed("POST", "/admin/realms", map[string]interface{}{"realm": "demo"})
 	_, userID := fk.Seed("POST", "/admin/realms/demo/users", map[string]interface{}{"username": "alice"})
-	first := newServiceWithOverrides(t, fk.URL(), "overrides:\n  - name: user-group-membership\n    disabled: true\n")
+	first := newServiceWithOverrides(t, fk.URL(), "overrides:\n  - name: user-group-membership\n    disabled: true\n", false)
 	second := newServiceForTest(t, fk.URL())
 
 	groupReads := func(service manifest.Service) int {
@@ -111,9 +152,9 @@ func TestService_KeepsItsOwnRegistry(t *testing.T) {
 // x-y has the id of a user as its payload. The second service is on the
 // bundled spec and is loaded last.
 func TestTwoServices_ExportAndCompareUseTheirOwnRegistry(t *testing.T) {
-	overrides := "overrides:\n  - name: x-y\n    resourceA: organization\n    resourceB: user\n    readPath: /organizations/{org-id}/x\n    writeTemplate: \"{realm}/organizations/{org-id}/x\"\n    writeMethod: POST\n    payloadField: id\n" +
+	overrides := scalarOverride +
 		"fieldRules:\n  - role: unordered\n    type: client\n    field: redirectUris\n    disabled: true\n"
-	first := newServiceWithOverrides(t, "http://unused.invalid", overrides).Spec()
+	first := newServiceWithOverrides(t, "http://unused.invalid", overrides, true).Spec()
 	second := newServiceForTest(t, "http://unused.invalid").Spec()
 
 	client := func() []manifest.Resource {

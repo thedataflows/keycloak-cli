@@ -15,6 +15,7 @@ import (
 func TestOrgGroupKindParamTypesFromDefault(t *testing.T) {
 	spec, err := kcapi.NewSpecFromBytes([]byte(`{"openapi":"3.0.3","info":{"title":"none","version":"0"},"paths":{}}`))
 	require.NoError(t, err)
+	assert.Empty(t, spec.Registry().Kinds(), "parameter hints must not enable undeclared operations")
 	assert.Equal(t, map[string]string{"org-id": "organization", "group-id": "group", "userId": "user"},
 		spec.RelationshipParamTypes("organization-group-member"))
 	assert.Equal(t, map[string]string{"org-id": "organization", "group-id": "group"},

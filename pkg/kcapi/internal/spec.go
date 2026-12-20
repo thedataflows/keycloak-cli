@@ -6,7 +6,6 @@ package internal
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -84,28 +83,8 @@ func (s *Spec) ForEachOperation(visitor func(path, method string, operation *v3.
 			continue
 		}
 
-		ops := map[string]*v3.Operation{
-			http.MethodGet:    pathItem.Get,
-			http.MethodPost:   pathItem.Post,
-			http.MethodPut:    pathItem.Put,
-			http.MethodDelete: pathItem.Delete,
-			http.MethodPatch:  pathItem.Patch,
-		}
-
-		for method, op := range ops {
-			if op == nil {
-				continue
-			}
-			visitor(path, method, op, pathItem)
-		}
-
-		if pathItem.AdditionalOperations != nil && pathItem.AdditionalOperations.Len() > 0 {
-			for extra := pathItem.AdditionalOperations.First(); extra != nil; extra = extra.Next() {
-				if extra.Value() == nil {
-					continue
-				}
-				visitor(path, extra.Key(), extra.Value(), pathItem)
-			}
+		for method, op := range pathItem.GetOperations().FromOldest() {
+			visitor(path, strings.ToUpper(method), op, pathItem)
 		}
 	}
 }
@@ -120,29 +99,12 @@ func (s *Spec) Operation(path, method string) (*v3.Operation, *v3.PathItem, erro
 		return nil, nil, fmt.Errorf("path %s not found", path)
 	}
 
-	method = strings.ToUpper(method)
-	operations := map[string]*v3.Operation{
-		http.MethodGet:    item.Get,
-		http.MethodPost:   item.Post,
-		http.MethodPut:    item.Put,
-		http.MethodDelete: item.Delete,
-		http.MethodPatch:  item.Patch,
-	}
-	operation := operations[method]
-
-	if operation == nil && item.AdditionalOperations != nil {
-		for extra := item.AdditionalOperations.First(); extra != nil; extra = extra.Next() {
-			if strings.EqualFold(extra.Key(), method) {
-				operation = extra.Value()
-				break
-			}
+	for verb, op := range item.GetOperations().FromOldest() {
+		if strings.EqualFold(verb, method) {
+			return op, item, nil
 		}
 	}
-
-	if operation == nil {
-		return nil, item, fmt.Errorf("operation %s %s not found", method, path)
-	}
-	return operation, item, nil
+	return nil, item, fmt.Errorf("operation %s %s not found", strings.ToUpper(method), path)
 }
 
 func (s *Spec) PathParameters(path, method string) ([]string, error) {

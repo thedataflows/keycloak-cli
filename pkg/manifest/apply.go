@@ -60,6 +60,11 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	readOnlyResources := make([]Resource, 0)
 	applyResources := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
+		// A keyed map has no representation fields to remove or defer.
+		if resource.Key != "" {
+			applyResources = append(applyResources, resource)
+			continue
+		}
 		raw := resource.Data
 		// The deferred fields come from the registry of pkg/kcapi (ADR 0005).
 		deferred := s.Spec().DeferredFields(resource.Type)
@@ -129,6 +134,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	}
 	idMap := make(map[string]string)
 	resourceIndex := buildResourceIdentityIndex(s.Spec(), sorted)
+	resourceIndex.linked = s.linkedItems()
 	realmType := s.realmType()
 
 	var gone map[string]bool
@@ -310,6 +316,7 @@ type resourceIdentityIndex struct {
 	spec          *kcapi.Spec
 	byTypeRealm   map[string]map[string][]Resource
 	byTypeRealmID map[string]map[string]Resource
+	linked        map[string]fieldReference
 	resolvedCache map[string]string
 	// siblings holds the server collections that one apply has read, by path.
 	siblings map[string][]Resource
@@ -346,7 +353,7 @@ func (i resourceIdentityIndex) drainWarnings() []ApplyResult {
 // seed records the server id of an applied top-level resource under its name,
 // so a later reference by name needs no request.
 func (i resourceIdentityIndex) seed(resource Resource, result ApplyResult) {
-	if resource.ParentType != "" || resource.Delete || (result.Action != "created" && result.Action != "updated" && result.Action != "unchanged") {
+	if resource.Key != "" || resource.ParentType != "" || resource.Delete || (result.Action != "created" && result.Action != "updated" && result.Action != "unchanged") {
 		return
 	}
 	id := result.CreatedID
@@ -383,7 +390,7 @@ func buildResourceIdentityIndex(spec *kcapi.Spec, resources []Resource) resource
 		}
 		byRealm[r.Realm] = append(byRealm[r.Realm], r)
 
-		if id := stringID(r.Data, "id"); id != "" {
+		if id := stringID(r.Data, "id"); r.Key == "" && id != "" {
 			byRealmID, ok := index.byTypeRealmID[r.Type]
 			if !ok {
 				byRealmID = make(map[string]Resource)
@@ -645,6 +652,9 @@ func (s *service) resourceName(resource Resource) string {
 }
 
 func (s *service) resourceDisplayName(resource Resource) string {
+	if resource.Key != "" {
+		return resource.Key
+	}
 	if identity, ok := s.resourceIdentity(resource.Type); ok {
 		if name := kcapi.DisplayNameOf(resource, identity); name != "" {
 			return name
@@ -654,9 +664,11 @@ func (s *service) resourceDisplayName(resource Resource) string {
 }
 
 func (s *service) applyResource(ctx context.Context, resource Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) ApplyResult {
-	resource.Data = remapResourceDataIDs(resource.Data, idMap)
-	s.resolveParentReferences(ctx, &resource, index, idMap)
-	if !options.DryRun {
+	if resource.Key == "" {
+		resource.Data = remapResourceDataIDs(resource.Data, idMap)
+		s.resolveParentReferences(ctx, &resource, index, idMap)
+	}
+	if resource.Key == "" && !options.DryRun {
 		kept := len(*index.warnings)
 		s.resolveFieldReferences(ctx, &resource, index, idMap)
 		if options.Delete || resource.Delete {
@@ -691,14 +703,16 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	}
 
 	resolver := s.Spec().Resolver()
-	if !resource.Delete && !operationExists(resolver, resource, http.MethodPost, kcapi.OperationAny) && !operationExists(resolver, resource, http.MethodPut, kcapi.OperationAny) {
+	// Manifest validation already checked the POST for a selected route.
+	hasPost := resource.Key != "" || resource.Collection != "" || operationExists(resolver, resource, http.MethodPost, kcapi.OperationAny)
+	if !resource.Delete && !hasPost && !operationExists(resolver, resource, http.MethodPut, kcapi.OperationAny) {
 		// A read-only view: the spec has no operation that writes it.
 		result.Action = "skipped"
 		result.Status = http.StatusOK
 		result.Warning = "read-only type: the spec has no create and no update operation"
 		return result
 	}
-	if !resource.Delete {
+	if !resource.Delete && resource.Key == "" {
 		method := http.MethodPut
 		if !operationExists(resolver, resource, http.MethodPut, kcapi.OperationAny) {
 			method = http.MethodPost
@@ -716,11 +730,22 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	operationCtx, cancel := s.operationContext(ctx)
 	defer cancel()
 
-	originalID := stringID(resource.Data, "id")
-	// Before the lookup: it copies the masked values of the server into the data.
-	writeOnly := s.carriedWriteOnlyFields(resource)
+	// Lookups can copy masked values into the data. Record user fields first.
+	var originalID string
+	var writeOnly []string
+	if resource.Key == "" {
+		originalID = stringID(resource.Data, "id")
+		writeOnly = s.carriedWriteOnlyFields(resource)
+	}
 
-	existing, resourceExists, lookupErr := s.locateExistingResource(operationCtx, &resource, idMap, index)
+	var existing Resource
+	var resourceExists bool
+	var lookupErr error
+	if owner, link, ok := index.linkedOwner(resource); ok {
+		existing, resourceExists, lookupErr = s.locateLinkedItem(operationCtx, &resource, owner, link, index, contracts[resource.Type])
+	} else {
+		existing, resourceExists, lookupErr = s.locateExistingResource(operationCtx, &resource, idMap, index)
+	}
 	if lookupErr != nil {
 		// A repeated delete cannot list children after their parent is gone.
 		if resource.Delete && resource.ParentType != "" && isNotFound(lookupErr) {
@@ -738,7 +763,6 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	}
 
 	hasDelete := operationExists(resolver, resource, http.MethodDelete, kcapi.OperationSingle)
-	hasPost := operationExists(resolver, resource, http.MethodPost, kcapi.OperationAny)
 
 	if resource.Delete {
 		return s.applyDelete(operationCtx, resource, hasDelete, resourceExists, idMap)
@@ -833,6 +857,9 @@ func (s *service) carriedWriteOnlyFields(resource Resource) []string {
 // the lists of a field that the registry names as a set (at each depth of the
 // field) are compared in any order.
 func (s *service) alreadySatisfied(resource, existing Resource) bool {
+	if resource.Key != "" {
+		return reflect.DeepEqual(resource.Data, existing.Data)
+	}
 	if existing.Data == nil {
 		return false
 	}
@@ -972,7 +999,11 @@ func (s *service) resolveParentReferences(ctx context.Context, resource *Resourc
 		return
 	}
 	resolver := s.Spec().Resolver()
-	contract, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodPost, kcapi.OperationCollection)
+	method := http.MethodPost
+	if resource.Collection != "" {
+		method = http.MethodGet
+	}
+	contract, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, method, kcapi.OperationCollection)
 	if err != nil {
 		return
 	}
@@ -1210,7 +1241,7 @@ func (s *service) applyDelete(ctx context.Context, resource Resource, hasDelete,
 	if !hasDelete {
 		return s.newResourceResult(resource, "not-supported", http.StatusOK, nil, "")
 	}
-	if !resourceExists && stringID(resource.Data, "id") == "" {
+	if !resourceExists && (resource.Key != "" || stringID(resource.Data, "id") == "") {
 		return s.newResourceResult(resource, "not-found", http.StatusOK, nil, "")
 	}
 
@@ -1263,7 +1294,7 @@ func classifyError(err error, statusCode int, operation, resource string) error 
 // tryCreate creates the resource. The last value is false when the create had
 // a conflict and the object was found on the server: the caller updates it.
 func (s *service) tryCreate(ctx context.Context, resource Resource, originalID string, idMap map[string]string, index resourceIdentityIndex) (ApplyResult, Resource, bool) {
-	status, createdID, err := s.specClient.CreateResource(ctx, s.withDeclaredFields(resource, http.MethodPost))
+	status, createdID, err := s.createResource(ctx, resource)
 	if err == nil && status < 300 {
 		// The collection that this apply has read is now out of date: add the
 		// new object when its id is known, or read the collection again.
@@ -1303,7 +1334,14 @@ func (s *service) tryCreate(ctx context.Context, resource Resource, originalID s
 }
 
 func (s *service) applyUpdate(ctx context.Context, resource Resource) ApplyResult {
-	status, err := s.specClient.UpdateResource(ctx, s.withDeclaredFields(resource, http.MethodPut))
+	var status int
+	var err error
+	if resource.Key != "" {
+		// The keyed map route uses POST for both creation and replacement.
+		status, _, err = s.specClient.CreateResource(ctx, s.withDeclaredFields(resource, http.MethodPost))
+	} else {
+		status, err = s.specClient.UpdateResource(ctx, s.withDeclaredFields(resource, http.MethodPut))
+	}
 	if err == nil {
 		return s.newResourceResult(resource, "updated", status, nil, "")
 	}
@@ -1326,6 +1364,9 @@ func (s *service) withDeclaredFields(resource Resource, method string) Resource 
 // that fill a path parameter. Without a request schema all fields are body.
 // dropped has the names of the other fields, in sorted order: they are not sent.
 func (s *service) writeFields(resource Resource, method string) (body, routing map[string]interface{}, dropped []string) {
+	if resource.Key != "" {
+		return maps.Clone(resource.Data), nil, nil
+	}
 	body, routing = make(map[string]interface{}, len(resource.Data)), make(map[string]interface{})
 	shape := kcapi.OperationSingle
 	if method == http.MethodPost {
@@ -1382,6 +1423,9 @@ func (s *service) resolveCreatedID(ctx context.Context, resource Resource, creat
 // siblingsPath returns the path of the collection that the resource is
 // created in, when the spec can also list that collection.
 func (s *service) siblingsPath(resource Resource) (string, map[string]string, bool) {
+	if route, params, _, ok := s.scopedChildRoute(resource); ok {
+		return route, params, true
+	}
 	resolver := s.Spec().Resolver()
 	contract, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodPost, kcapi.OperationCollection)
 	if err != nil {
@@ -1452,20 +1496,38 @@ var errAmbiguous = errors.New("ambiguous")
 // equally, there is no match: the error is errAmbiguous.
 func (s *service) matchSibling(resource Resource, candidates []Resource, matched map[string]bool) (Resource, bool, error) {
 	name := s.lookupName(resource)
+	var field, value string
 	if name == "" {
-		return Resource{}, false, nil
+		field, value = s.Spec().ScopedIdentifier(resource)
+		if value == "" {
+			return Resource{}, false, nil
+		}
 	}
 	parentFields := s.sameTypeParentFieldReferences(resource.Type)
 	best, bestScore, ties := Resource{}, -1, 0
 candidates:
 	for _, candidate := range candidates {
-		if !strings.EqualFold(name, s.lookupName(candidate)) || matched[stringID(candidate.Data, "id")] {
+		if matched[stringID(candidate.Data, "id")] {
 			continue
 		}
 		for _, field := range parentFields {
 			if parent := stringID(resource.Data, field); parent != "" && parent != stringID(candidate.Data, field) {
 				continue candidates
 			}
+		}
+		if name == "" {
+			// A scoped identifier must be unique. Mutable settings cannot break a tie.
+			if stringID(candidate.Data, field) != value {
+				continue
+			}
+			if bestScore >= 0 {
+				return Resource{}, false, fmt.Errorf("%w: multiple %s objects with %s %q", errAmbiguous, resource.Type, field, value)
+			}
+			best, bestScore = candidate, 0
+			continue
+		}
+		if !strings.EqualFold(name, s.lookupName(candidate)) {
+			continue
 		}
 		score := 0
 		for key, value := range resource.Data {
@@ -1510,6 +1572,14 @@ func stringID(data map[string]interface{}, key string) string {
 // It returns false when the resource cannot be found, and an error when the
 // lookup itself failed, because then existence is unknown.
 func (s *service) locateExistingResource(ctx context.Context, resource *Resource, idMap map[string]string, index resourceIdentityIndex) (Resource, bool, error) {
+	if resource.Key != "" || resource.Collection != "" {
+		return s.locateRoutedResource(ctx, resource, index)
+	}
+	if stringID(resource.Data, "id") == "" {
+		if path, field := s.itemEnumerator(resource.Type); path != "" && stringID(resource.Data, field) != "" {
+			return s.locateListedItem(ctx, resource, path, stringID(resource.Data, field), index)
+		}
+	}
 	// A GET by the natural name is the full answer for a write: a create that
 	// collides gets a 409 and falls back to the search. A resource that is
 	// addressed by id (no id, or the id of another server) and each delete
@@ -1549,7 +1619,15 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 	resolver := s.Spec().Resolver()
 	originalID := stringID(resource.Data, "id")
 
-	if operationExists(resolver, *resource, http.MethodGet, kcapi.OperationSingle) {
+	// With only one GET the resolver can return a collection even for
+	// OperationSingle. Its members, not the array, are the writable objects.
+	get, getErr := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodGet, kcapi.OperationSingle)
+	var collection bool
+	if get.ResponseSchema != nil {
+		schema := get.ResponseSchema.Schema()
+		collection = schema != nil && slices.Contains(schema.Type, "array")
+	}
+	if getErr == nil && !collection {
 		fetched, exists, err := s.specClient.FetchResource(ctx, *resource)
 		if err != nil {
 			log.Logger.Debug().Str("pkg", "admin").Msgf("fetch resource %s/%s failed: %v", resource.Type, s.resourceName(*resource), err)
@@ -1598,10 +1676,18 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 	if resource.Delete {
 		return match, nil
 	}
+	if collection {
+		// A PUT on the list path updates one member. There is no separate
+		// item GET, so compare the member returned for this parent.
+		put, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodPut, kcapi.OperationSingle)
+		if err == nil && put.Path == get.Path {
+			return match, nil
+		}
+	}
 	// A list can be a brief representation (no attributes). The check for a
 	// change needs the full object: read it, or else report no data, so that
 	// the update is sent (ISSUE 0011).
-	if operationExists(resolver, *resource, http.MethodGet, kcapi.OperationSingle) {
+	if getErr == nil && !collection {
 		if full, exists, err := s.specClient.FetchResource(ctx, *resource); err == nil && exists {
 			s.keepWriteOnlyFields(resource.Type, resource.Data, full.Data)
 			return full, nil
@@ -1774,6 +1860,11 @@ func priorityMapWithInlineReferences(resources []Resource, specGraph map[string]
 	}
 
 	for _, r := range resources {
+		// The default POST route can be unscoped. An explicit owner on a
+		// different route must exist before its child can resolve its ID.
+		if r.ParentType != "" && r.ParentType != r.Type && inManifest[r.ParentType] {
+			addEdge(r.Type, r.ParentType)
+		}
 		collectInlineReferenceTypes(r.Data, idToType, func(refType string) {
 			if refType == "" || refType == r.Type {
 				return

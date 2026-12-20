@@ -128,8 +128,26 @@ func NewRegistry() *Registry {
 	}
 }
 
-// Register adds a relationship kind to the registry.
+// removeKind drops only the indexes that still belong to this kind.
+func (r *Registry) removeKind(name string) {
+	kind, ok := r.kinds[name]
+	if !ok {
+		return
+	}
+	delete(r.kinds, name)
+	if key := readPathKey(kind.ReadPath); r.byPath[key].Name == name {
+		delete(r.byPath, key)
+	}
+	for _, template := range []string{kind.WriteTemplate, kind.DeleteTemplate} {
+		if key := writeTemplateKey(template); r.byWriteTemplate[key].Name == name {
+			delete(r.byWriteTemplate, key)
+		}
+	}
+}
+
+// Register adds or replaces a relationship kind and its routes.
 func (r *Registry) Register(kind RelationshipKind) {
+	r.removeKind(kind.Name)
 	if r.kinds == nil {
 		r.kinds = make(map[string]RelationshipKind)
 	}
@@ -260,21 +278,32 @@ func (r *Registry) RootType() string {
 	return r.rootType
 }
 
-// specParamTypes returns the parameter types of each kind under the parameter
-// names of the spec. A kind names its parameters with the labels of its own
-// templates; the spec name is the one at the same position of the spec path.
-// A kind whose write template is not in the spec keeps its labels.
-func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
+// bindRelationships keeps only operations declared by the loaded spec. The
+// spec supplies parameter names; the registry supplies their types by position.
+func (r *Registry) bindRelationships(spec *Spec) func(string) map[string]string {
+	if spec.internal == nil {
+		return r.ParamTypes
+	}
 	specTemplates := make(map[string]string)
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
 		template := spec.NormalizeRelationshipPath(path)
 		specTemplates[method+" "+writeTemplateKey(template)] = template
 	})
 	byKind := make(map[string]map[string]string, len(r.kinds))
-	for name, kind := range r.kinds {
-		byKind[name] = kind.ParamTypes
-		specTemplate, ok := specTemplates[kind.WriteMethod+" "+writeTemplateKey(kind.WriteTemplate)]
-		if !ok {
+	if len(specTemplates) == 0 {
+		// An empty spec supplies no parameter names. Keep the built-in
+		// type hints, but let the normal checks remove every operation.
+		for _, kind := range defaultRelationshipKinds() {
+			if _, enabled := r.ByName(kind.Name); enabled {
+				byKind[kind.Name] = kind.ParamTypes
+			}
+		}
+	}
+	for _, kind := range r.Kinds() {
+		_, canRead := specTemplates[kind.ReadMethod+" {}/"+readPathKey(kind.ReadPath)]
+		specTemplate, canWrite := specTemplates[kind.WriteMethod+" "+writeTemplateKey(kind.WriteTemplate)]
+		if !canRead || !canWrite {
+			r.removeKind(kind.Name)
 			continue
 		}
 		labels := extractPathParams(normalizeRelationshipPath(kind.WriteTemplate))
@@ -285,7 +314,22 @@ func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
 				renamed[names[i]] = resourceType
 			}
 		}
-		byKind[name] = renamed
+		byKind[kind.Name] = renamed
+		kind.WriteTemplate, kind.ParamTypes = specTemplate, renamed
+
+		// A collection POST has no item placeholder. Bind that name from
+		// the DELETE itself, without adding an item to the POST parameters.
+		deleteTemplate, canDelete := specTemplates[kind.DeleteMethod+" "+writeTemplateKey(kind.DeleteTemplate)]
+		if !canDelete {
+			kind.DeleteMethod, kind.DeleteItemParam = "", ""
+		} else if kind.DeleteItemParam != "" {
+			params := extractPathParams(deleteTemplate)
+			kind.DeleteItemParam = params[len(params)-1]
+			kind.ParamTypes = maps.Clone(renamed)
+			kind.ParamTypes[kind.DeleteItemParam] = kind.ResourceB
+		}
+		kind.DeleteTemplate = deleteTemplate
+		r.Register(kind)
 	}
 	return func(kindName string) map[string]string {
 		return byKind[kindName]
@@ -402,17 +446,7 @@ func ApplyRelationshipOverrides(r *Registry, overrides []RelationshipOverride) e
 			return fmt.Errorf("relationship override missing required field 'name'")
 		}
 		if override.Disabled {
-			if stored, ok := r.kinds[override.Name]; ok {
-				if key := readPathKey(stored.ReadPath); r.byPath[key].Name == stored.Name {
-					delete(r.byPath, key)
-				}
-				for _, template := range []string{stored.WriteTemplate, stored.DeleteTemplate} {
-					if key := writeTemplateKey(template); r.byWriteTemplate[key].Name == stored.Name {
-						delete(r.byWriteTemplate, key)
-					}
-				}
-			}
-			delete(r.kinds, override.Name)
+			r.removeKind(override.Name)
 			continue
 		}
 
@@ -574,6 +608,9 @@ func extractStringValue(payload interface{}, key string) string {
 
 // BuildDeleteOperation creates a delete operation for an existing relationship.
 func BuildDeleteOperation(actual RelationshipOperation, kind RelationshipKind) (RelationshipOperation, error) {
+	if kind.DeleteTemplate == "" || kind.DeleteMethod == "" {
+		return RelationshipOperation{}, fmt.Errorf("no delete operation for relationship %s", kind.Name)
+	}
 	params := make(map[string]string, len(actual.PathParams))
 	for k, v := range actual.PathParams {
 		params[k] = v

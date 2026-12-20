@@ -133,6 +133,19 @@ func TestConformance_ApplyTwiceIsIdempotent(t *testing.T) {
 				assert.Len(t, fk.Objects(path), count, path)
 			}
 			snapshot := fk.Snapshot()
+			export := func() manifest.LoadResult {
+				t.Helper()
+				fetched, err := service.Fetch(t.Context(), manifest.FetchQuery{
+					Realm: "demo", Resources: liveCoreTypes, Depth: 1, IncludeRelationships: true, FullRepresentation: true,
+				})
+				require.NoError(t, err)
+				require.Empty(t, fetched.Failures)
+				objects, links := manifest.NormalizeExport(fetched)
+				require.NotEmpty(t, objects)
+				require.NotEmpty(t, links)
+				return manifest.LoadResult{Resources: objects, Relationships: links}
+			}
+			before := export()
 			for _, link := range []string{
 				base + "/users/" + userID + "/groups", base + "/users/" + userID + "/role-mappings/realm",
 				base + "/users/" + userID + "/role-mappings/clients/" + clientID, base + "/organizations/" + orgID + "/members",
@@ -147,6 +160,7 @@ func TestConformance_ApplyTwiceIsIdempotent(t *testing.T) {
 			assert.Zero(t, second.Failed, "run 2")
 			assert.Zero(t, conformanceActions(second)["created"], "run 2 must create nothing: %v", conformanceActions(second))
 			assert.Equal(t, snapshot, fk.Snapshot(), "run 2 must not change the server")
+			assert.Empty(t, liveExportDiff(service.Spec(), before, export()), "run 2 changed the fetched state")
 		})
 	}
 }

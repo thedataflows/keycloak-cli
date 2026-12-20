@@ -137,6 +137,14 @@ func (s *service) fetchRelationshipsForPatternInstance(ctx context.Context, real
 		var data any
 		if pattern.PayloadField != "" {
 			data = stringValue(item, pattern.PayloadField)
+		} else if pattern.ResourceA == pattern.ResourceB && pattern.ItemParamName == "" {
+			// A child POST is addressed by its parent. Neither server ID
+			// belongs in the body or in the comparison with an existing child.
+			child := s.Spec().StripVolatileFields(Resource{Type: pattern.ResourceB, Data: item})
+			for _, field := range s.sameTypeParentFieldReferences(child.Type) {
+				delete(child.Data, field)
+			}
+			data = child.Data
 		} else if useItem {
 			data = item
 		}

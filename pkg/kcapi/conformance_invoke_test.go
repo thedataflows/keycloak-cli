@@ -3,12 +3,14 @@ package kcapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -84,18 +86,29 @@ func assertEveryOperationReachable(t *testing.T, specBytes []byte) {
 	require.NoError(t, json.Unmarshal(specBytes, &doc))
 
 	var mu sync.Mutex
-	var gotMethod, gotPath string
+	var got capturedRequest
+	var reply Response
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
 		mu.Lock()
-		gotMethod, gotPath = r.Method, r.URL.EscapedPath()
+		got = capturedRequest{Method: r.Method, Path: r.URL.EscapedPath(), RawQuery: r.URL.RawQuery, ContentType: r.Header.Get("Content-Type"), Body: body}
+		response := reply
 		mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
+		if response.Status == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", response.ContentType)
+		w.WriteHeader(response.Status)
+		_, _ = w.Write(response.Body)
 	}))
 	t.Cleanup(srv.Close)
 	c := newInvokeClient(t, srv.URL, specBytes)
 
 	methods := map[string]bool{"get": true, "put": true, "post": true, "delete": true, "patch": true, "head": true, "options": true, "trace": true}
-	total, reached := 0, 0
+	var declared, listed []string
+	var total, reached, filters, bodies, responses int
 	for template, rawItem := range doc["paths"].(map[string]any) {
 		item := rawItem.(map[string]any)
 		for method, rawOperation := range item {
@@ -105,30 +118,71 @@ func assertEveryOperationReachable(t *testing.T, specBytes []byte) {
 			total++
 			operation := rawOperation.(map[string]any)
 			call := Call{Path: template, Verb: Verb(strings.ToUpper(method)), Params: P{}}
+			label := string(call.Verb) + " " + template
+			declared = append(declared, label)
 			want := template
 			for _, match := range conformancePlaceholder.FindAllStringSubmatch(template, -1) {
 				value := conformancePathValue(match[1], item, operation)
 				call.Params[match[1]] = value
 				want = strings.ReplaceAll(want, match[0], value)
 			}
-			if requestBody, ok := operation["requestBody"].(map[string]any); ok && requestBody["required"] == true {
-				for _, media := range requestBody["content"].(map[string]any) {
-					schema, _ := media.(map[string]any)["schema"].(map[string]any)
-					call.Body = conformanceSample(doc, schema)
-					break
+			query := url.Values{}
+			for _, owner := range []map[string]any{item, operation} {
+				params, _ := owner["parameters"].([]any)
+				for _, raw := range params {
+					p := raw.(map[string]any)
+					if p["in"] != "query" {
+						continue
+					}
+					name := p["name"].(string)
+					schema, _ := p["schema"].(map[string]any)
+					query.Set(name, fmt.Sprint(conformanceSample(doc, schema)))
+					if schema["type"] == "array" {
+						query[name] = []string{"a", "b"}
+					}
+					call.Params[name] = strings.Join(query[name], ",")
 				}
 			}
-
-			mu.Lock()
-			gotMethod, gotPath = "", ""
-			mu.Unlock()
-			_, err := c.Invoke(context.Background(), call)
-			if !assert.NoError(t, err, "%s %s", method, template) {
-				continue
+			filters += len(query)
+			request, _ := operation["requestBody"].(map[string]any)
+			content, _ := request["content"].(map[string]any)
+			bodies += len(content)
+			if len(content) == 0 {
+				content = map[string]any{"": nil} // still exercise operations without a body
 			}
-			if assert.Equal(t, strings.ToUpper(method), gotMethod, "method of %s %s", method, template) &&
-				assert.Equal(t, want, gotPath, "path of %s %s", method, template) {
+			ok := true
+			for media, raw := range content {
+				call.ContentType = media
+				wantBody := conformanceRequestBody(t, doc, raw, &call)
+				mu.Lock()
+				got = capturedRequest{}
+				reply = Response{}
+				mu.Unlock()
+				_, err := c.Invoke(t.Context(), call)
+				if !assert.NoError(t, err, label) {
+					ok = false
+					continue
+				}
+				mu.Lock()
+				observed := got
+				mu.Unlock()
+				ok = assert.Equal(t, string(call.Verb), observed.Method, label) && ok
+				ok = assert.Equal(t, want, observed.Path, label) && ok
+				assert.Equal(t, query.Encode(), observed.RawQuery, label)
+				assert.Equal(t, media, observed.ContentType, label)
+				assert.Equal(t, wantBody, string(observed.Body), label)
+			}
+			if ok {
 				reached++
+			}
+			for _, expected := range conformanceResponses(t, doc, operation) {
+				mu.Lock()
+				reply = expected
+				mu.Unlock()
+				response, err := c.InvokeResponse(t.Context(), call)
+				assert.NoError(t, err, label)
+				assert.Equal(t, expected, response, label)
+				responses++
 			}
 		}
 	}
@@ -136,12 +190,73 @@ func assertEveryOperationReachable(t *testing.T, specBytes []byte) {
 	ops, err := c.Operations(OpFilter{})
 	require.NoError(t, err)
 	require.NotZero(t, total)
+	for _, op := range ops {
+		listed = append(listed, string(op.Verb)+" "+op.Path)
+	}
+	assert.ElementsMatch(t, declared, listed)
 	assert.Equal(t, total, len(ops), "Operations() must list every (path, method) pair of the spec")
 	assert.Equal(t, total, reached, "every (path, method) pair of the spec must be reachable through Invoke")
-	t.Logf("reached %d of %d operations", reached, total)
+	t.Logf("reached %d of %d operations, %d filters, %d request and %d response media declarations", reached, total, filters, bodies, responses)
 }
 
-// renamePathParameters returns a copy of the spec where every path parameter
+// Serve a sample for every declared success status and media type.
+func conformanceResponses(t *testing.T, doc, operation map[string]any) []Response {
+	t.Helper()
+	var replies []Response
+	for status, raw := range operation["responses"].(map[string]any) {
+		if !strings.HasPrefix(status, "2") {
+			continue
+		}
+		code, err := strconv.Atoi(status)
+		require.NoError(t, err)
+		content, _ := raw.(map[string]any)["content"].(map[string]any)
+		for media, entry := range content {
+			schema, _ := entry.(map[string]any)["schema"].(map[string]any)
+			body, err := json.Marshal(conformanceSample(doc, schema))
+			require.NoError(t, err)
+			switch media {
+			case "*/*":
+				media = "application/json"
+			case "application/octet-stream":
+				body = []byte{0, 255, 17}
+			case "text/plain":
+				body = []byte("plain text")
+			}
+			replies = append(replies, Response{Status: code, ContentType: media, Body: body})
+		}
+	}
+	return replies
+}
+
+// Return the expected wire bytes, independently of the client encoder.
+func conformanceRequestBody(t *testing.T, doc map[string]any, raw any, call *Call) string {
+	t.Helper()
+	if raw == nil {
+		return ""
+	}
+	schema, _ := raw.(map[string]any)["schema"].(map[string]any)
+	switch call.ContentType {
+	case "application/json":
+		call.Body = conformanceSample(doc, schema)
+		encoded, err := json.Marshal(call.Body)
+		require.NoError(t, err)
+		return string(encoded)
+	case "application/x-www-form-urlencoded":
+		fields := map[string]any{}
+		form := url.Values{}
+		for name := range schema["properties"].(map[string]any) {
+			fields[name] = "value + " + name
+			form.Set(name, "value + "+name)
+		}
+		call.Body = fields
+		return form.Encode()
+	default:
+		call.Body = "sample"
+		return "sample"
+	}
+}
+
+// renamePathParameters returns a copy of the spec where every path and query parameter
 // has a new name, in the path templates and in the parameter declarations.
 func renamePathParameters(t *testing.T, specBytes []byte) []byte {
 	t.Helper()
@@ -150,7 +265,7 @@ func renamePathParameters(t *testing.T, specBytes []byte) []byte {
 	rename := func(owner map[string]any) {
 		params, _ := owner["parameters"].([]any)
 		for _, raw := range params {
-			if param := raw.(map[string]any); param["in"] == "path" {
+			if param := raw.(map[string]any); param["in"] == "path" || param["in"] == "query" {
 				param["name"] = param["name"].(string) + "_r"
 			}
 		}

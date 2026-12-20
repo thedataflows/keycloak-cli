@@ -144,7 +144,23 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 	}
 
 	resources := make([]Resource, len(rawResources))
+	keyed := r.spec.Resolver().keyedItem(resourceType, contract) != ""
 	for i, raw := range rawResources {
+		if keyed {
+			key, _ := raw["value"].(string)
+			if key == "" {
+				return nil, fmt.Errorf("%s: expected a non-empty key", contract.Path)
+			}
+			item, found, err := r.FetchResource(ctx, Resource{Type: resourceType, Realm: scope[r.spec.RealmParam()], Key: key})
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				return nil, fmt.Errorf("%s: missing item %q", contract.Path, key)
+			}
+			resources[i] = item
+			continue
+		}
 		resources[i] = Resource{
 			Type:  resourceType,
 			Realm: extractRealm(raw, r.spec.rootNameField(), scope[r.spec.RealmParam()]),
@@ -158,7 +174,7 @@ func (r *RuntimeClient) FetchResources(ctx context.Context, resourceType string,
 // FetchResourcesWithParent fetches a resource collection scoped by the resource's
 // parent type, so nested resources resolve to the correct endpoint.
 func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource Resource, params ...map[string]string) ([]Resource, error) {
-	contract, err := r.spec.Resolver().ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodGet, OperationCollection)
+	contract, err := r.spec.Resolver().routeOperation(resource, http.MethodGet, OperationCollection)
 	if err != nil {
 		return nil, err
 	}
@@ -186,11 +202,21 @@ func (r *RuntimeClient) FetchResourcesWithParent(ctx context.Context, resource R
 	}
 
 	resources := make([]Resource, len(rawResources))
+	var parentFields []string
+	if resource.Collection != "" {
+		parentFields = r.spec.Resolver().ParentReferenceFieldNames(resource.Type, contract)
+	}
 	for i, raw := range rawResources {
+		for _, field := range parentFields {
+			if value, ok := resource.Data[field]; ok {
+				raw[field] = value
+			}
+		}
 		resources[i] = Resource{
-			Type:  resource.Type,
-			Realm: extractRealm(raw, r.spec.rootNameField(), paramsMap[r.spec.RealmParam()]),
-			Data:  raw,
+			Type:       resource.Type,
+			Collection: resource.Collection,
+			Realm:      extractRealm(raw, r.spec.rootNameField(), paramsMap[r.spec.RealmParam()]),
+			Data:       raw,
 		}
 	}
 
@@ -382,9 +408,14 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 		return Resource{}, false, err
 	}
 
+	realm := params[r.spec.RealmParam()]
+	if resource.Key == "" {
+		realm = extractRealm(raw, r.spec.rootNameField(), realm)
+	}
 	return Resource{
 		Type:  resource.Type,
-		Realm: extractRealm(raw, r.spec.rootNameField(), params[r.spec.RealmParam()]),
+		Key:   resource.Key,
+		Realm: realm,
 		Data:  raw,
 	}, true, nil
 }
@@ -415,13 +446,16 @@ func (r *RuntimeClient) CreateResource(ctx context.Context, resource Resource) (
 	if err != nil {
 		return 0, "", err
 	}
-	r.sanitizeResourcePayload(&resource, http.MethodPost, contract)
-	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodPost, RequestValidation{PathParams: params, Body: resource.Data}); err != nil {
+	payload, err := r.spec.Resolver().requestBody(resource, contract)
+	if err != nil {
+		return 0, "", err
+	}
+	if err := r.spec.ValidateOperationRequest(contract.Path, http.MethodPost, RequestValidation{PathParams: params, Body: payload}); err != nil {
 		return 0, "", err
 	}
 
 	fullURL := r.baseURL + requestPath
-	body, err := json.Marshal(resource.Data)
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return 0, "", err
 	}
@@ -606,6 +640,9 @@ func (r *RuntimeClient) resourceOperation(ctx context.Context, resource Resource
 // It handles the realm special case and uses OperationCollection for create
 // operations to avoid picking nested single-resource endpoints.
 func (r *RuntimeClient) resolveResourceContract(resource Resource, method string) (OperationContract, error) {
+	if resource.Key != "" || resource.Collection != "" {
+		return r.spec.Resolver().routeOperation(resource, method, OperationAny)
+	}
 	if resource.Type == r.spec.RootType() {
 		switch method {
 		case http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -733,6 +770,10 @@ func (r *RuntimeClient) Authorize(ctx context.Context, req *http.Request) error 
 }
 
 func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method string, contract OperationContract) {
+	r.spec.Resolver().sanitizeResourcePayload(resource, method, contract)
+}
+
+func (r *Resolver) sanitizeResourcePayload(resource *Resource, method string, contract OperationContract) {
 	if resource == nil {
 		return
 	}
@@ -755,7 +796,7 @@ func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method strin
 			for _, field := range r.spec.OmitOnCreateFields(resource.Type) {
 				delete(resource.Data, field)
 			}
-			if source := r.spec.Resolver().contracts[resource.Type]; source.Schema != nil && !schemaPropertyExists(source.Schema.Schema(), "id") {
+			if source := r.contracts[resource.Type]; source.Schema != nil && !schemaPropertyExists(source.Schema.Schema(), "id") {
 				delete(resource.Data, "id")
 			}
 		}
@@ -766,7 +807,7 @@ func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method strin
 		}
 		// Parent-reference fields are needed to route to the correct nested endpoint
 		// but are not part of the child's request schema.
-		for _, field := range r.spec.Resolver().ParentReferenceFieldNames(resource.Type, contract) {
+		for _, field := range r.ParentReferenceFieldNames(resource.Type, contract) {
 			delete(resource.Data, field)
 		}
 		// A same-type parent binding (a group nested under a group) is invisible to
@@ -777,8 +818,8 @@ func (r *RuntimeClient) sanitizeResourcePayload(resource *Resource, method strin
 		// create contract's parent-reference fields on every write when a parent
 		// type is set (ISSUE 0005).
 		if resource.ParentType != "" {
-			if createContract, err := r.spec.Resolver().ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodPost, OperationCollection); err == nil {
-				for _, field := range r.spec.Resolver().ParentReferenceFieldNames(resource.Type, createContract) {
+			if createContract, err := r.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodPost, OperationCollection); err == nil {
+				for _, field := range r.ParentReferenceFieldNames(resource.Type, createContract) {
 					delete(resource.Data, field)
 				}
 			}

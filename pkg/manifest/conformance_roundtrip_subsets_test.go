@@ -22,7 +22,16 @@ import (
 // the other server finds the objects that are not in the subset.
 func TestConformance_RoundTripSubsets(t *testing.T) {
 	ctx := context.Background()
-	seedResources, _ := conformanceManifest(true)
+	// The name-based seed is independent of the export. Comparing exports
+	// alone would miss a resource or link lost on both servers.
+	seedResources, seedLinks := conformanceManifest(false)
+	linkSources := map[string]struct{ parent, method string }{
+		"user-group-membership":    {"user", "PUT"},
+		"user-realm-role-mapping":  {"user", "POST"},
+		"user-client-role-mapping": {"user", "POST"},
+		"organization-member":      {"organization", "POST"},
+	}
+	require.Len(t, seedLinks, len(linkSources))
 	seen := map[string]struct{}{}
 	for _, resource := range seedResources {
 		seen[resource.Type] = struct{}{}
@@ -36,6 +45,7 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 			subsets = append(subsets, first+","+second)
 		}
 	}
+	require.Len(t, subsets, 66, "each single type and pair of the fixture must run")
 
 	// The subsets are in groups that run in parallel. Each group has its own
 	// two servers: server A with the objects, and server B with the same
@@ -45,8 +55,10 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 	const groups = 4
 	for group := 0; group < groups; group++ {
 		serverA := newFakeKeycloak(t)
+		serverA.serverDefaults = true // Both realms supply the same built-in client.
 		serviceA := newServiceForTest(t, serverA.URL())
 		serverB, serviceB := emptyServer(t)
+		require.NotEqual(t, serverA.idPrefix, serverB.idPrefix)
 
 		t.Run(fmt.Sprintf("group-%d", group), func(t *testing.T) {
 			t.Parallel()
@@ -65,11 +77,39 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 				}
 				t.Run(subset, func(t *testing.T) {
 					query := manifest.FetchQuery{Realm: "demo", Resources: subset, IncludeRelationships: true, FullRepresentation: true, Depth: 1}
-					fetched, err := serviceA.Fetch(ctx, query)
-					require.NoError(t, err)
-					require.Empty(t, fetched.Failures)
-					resources, relationships := manifest.NormalizeExport(fetched)
+					export := func(service manifest.Service) ([]manifest.Resource, []manifest.RelationshipOperation) {
+						t.Helper()
+						fetched, err := service.Fetch(ctx, query)
+						require.NoError(t, err)
+						require.Empty(t, fetched.Failures)
+						return manifest.NormalizeExport(fetched)
+					}
+					resources, relationships := export(serviceA)
 					require.NotEmpty(t, resources)
+					requested := strings.Split(subset, ",")
+					for _, kind := range requested {
+						require.True(t, slices.ContainsFunc(resources, func(r manifest.Resource) bool {
+							return r.Type == kind
+						}), "missing requested type %s", kind)
+					}
+					for _, want := range seedLinks {
+						source, ok := linkSources[want.Kind]
+						require.True(t, ok, "no source for seeded link %s", want.Kind)
+						if !slices.Contains(requested, source.parent) {
+							continue
+						}
+						at := slices.IndexFunc(relationships, func(got manifest.RelationshipOperation) bool {
+							return got.Kind == want.Kind && got.Path == want.Path
+						})
+						require.GreaterOrEqual(t, at, 0, "missing %s %s", want.Kind, want.Path)
+						got := relationships[at]
+						require.Equal(t, source.method, got.Method, want.Path)
+						if len(want.Data) == 0 {
+							require.Empty(t, got.Data, want.Path)
+						} else {
+							require.JSONEq(t, string(want.Data), string(got.Data), want.Path)
+						}
+					}
 
 					ownResources, ownRelationships := cloneManifest(t, resources, relationships)
 					before := serverA.Snapshot()
@@ -80,6 +120,9 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 					assert.Zero(t, conformanceActions(own)["created"], "own server: %v", conformanceActions(own))
 					assert.Empty(t, serverA.Writes(), "own server")
 					assert.Equal(t, before, serverA.Snapshot(), "the import of an export must not change its server")
+					ownResources, ownRelationships = export(serviceA)
+					assert.Equal(t, resources, ownResources, "own server resources")
+					assert.Equal(t, relationships, ownRelationships, "own server relationships")
 
 					for run := 1; run <= 2; run++ {
 						copyResources, copyRelationships := cloneManifest(t, resources, relationships)
@@ -92,9 +135,9 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 							assert.Empty(t, serverB.Writes(), "other server, run 2 sends no write")
 						}
 					}
-					exported, err := serviceB.Fetch(ctx, query)
-					require.NoError(t, err)
-					copyResources, copyRelationships := manifest.NormalizeExport(exported)
+					copyResources, copyRelationships := export(serviceB)
+					assert.ElementsMatch(t, resources, copyResources, "other server resources")
+					assert.ElementsMatch(t, relationships, copyRelationships, "other server relationships")
 					comparison := manifest.CompareRoundTrip(serviceB.Spec(), resources, relationships, copyResources, copyRelationships)
 					assert.True(t, comparison.Match, "missing %v, mismatched %v, unexpected %v, missing relationships %v, unexpected relationships %v",
 						comparison.MissingResources, comparison.MismatchedResources, comparison.UnexpectedResources, comparison.MissingRelationships, comparison.UnexpectedRelationships)

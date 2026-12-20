@@ -62,6 +62,7 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	env := newLiveEnv(t)
 	realm := env.throwawayRealm(t)
 	generated, _ := env.seed(t, realm)
+	before := env.load(t, env.export(t, realm))
 
 	second, secondWrites := env.apply(t, generated, manifest.ApplyOptions{})
 	assert.Zero(t, second.Failed, "second apply of the generated manifest")
@@ -70,8 +71,14 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	// Only an object with a write-only value can be updated again: the server
 	// does not return the value, so the apply cannot compare it.
 	env.assertUpdatedHaveWriteOnlyValue(t, env.load(t, generated), second)
+	for _, result := range second.Results {
+		if result.Action == "updated" {
+			assert.Contains(t, result.Warning, "write-only", "%s %q", result.Resource, result.Name)
+		}
+	}
 
 	first := env.export(t, realm)
+	assert.Empty(t, liveExportDiff(env.svc.Spec(), before, env.load(t, first)), "the repeated generated manifest changed the export")
 	exportApply, writes := env.apply(t, first, manifest.ApplyOptions{})
 	assert.Zero(t, exportApply.Failed, "apply of the export to its realm")
 	assert.Zero(t, liveActions(exportApply)["created"], "the apply of the export must create nothing")
@@ -162,6 +169,17 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	user := withoutUser.Resources[userIndex]
 	userID, _ := user.Data["id"].(string)
 	require.NotEmpty(t, userID)
+	// The generated ID is not necessarily the ID assigned by Keycloak.
+	findUser := func() []manifest.Resource {
+		t.Helper()
+		found, err := env.svc.Fetch(t.Context(), manifest.FetchQuery{Realm: realm, Resources: "user", Filter: env.svc.Spec().NameOf(user)})
+		require.NoError(t, err)
+		require.Empty(t, found.Failures)
+		return found.Resources
+	}
+	before := findUser()
+	require.Len(t, before, 1)
+	require.NotEmpty(t, before[0].Data["id"])
 	withoutUser.Resources = slices.Delete(withoutUser.Resources, userIndex, userIndex+1)
 	withoutUser.Relationships = slices.DeleteFunc(withoutUser.Relationships, func(relationship manifest.RelationshipOperation) bool {
 		return strings.Contains(relationship.Path, userID) || strings.Contains(string(relationship.Data), userID)
@@ -171,9 +189,9 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	omitted, _ := env.applyLoaded(t, withoutUser, manifest.ApplyOptions{})
 	assert.Zero(t, omitted.Failed, "apply of the manifest without user %s", env.svc.Spec().NameOf(user))
 	assert.Zero(t, env.transport.snapshot()[http.MethodDelete]-deletesBefore, "an apply must send no DELETE request")
-	kept, err := env.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: "user", Filter: env.svc.Spec().NameOf(user)})
-	require.NoError(t, err)
-	assert.Len(t, kept.Resources, 1, "user %s must stay: it is only omitted from the manifest", env.svc.Spec().NameOf(user))
+	kept := findUser()
+	require.Len(t, kept, 1, "user %s must stay: it is only omitted from the manifest", env.svc.Spec().NameOf(user))
+	assert.Equal(t, before[0].Data["id"], kept[0].Data["id"], "omission must not replace the user")
 
 	withoutRealm := func() manifest.LoadResult {
 		loaded := env.load(t, generated)
@@ -182,6 +200,7 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	}
 	deleted, _ := env.applyLoaded(t, withoutRealm(), manifest.ApplyOptions{Delete: true})
 	assert.Zero(t, deleted.Failed, "delete run")
+	assert.Empty(t, findUser(), "the explicit delete must remove the omitted user")
 
 	expected := withoutRealm().Resources
 	types := make(map[string]struct{})
@@ -203,11 +222,12 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 
 	again, _ := env.applyLoaded(t, withoutRealm(), manifest.ApplyOptions{Delete: true})
 	assert.Zero(t, again.Failed, "second delete run")
+	assert.Empty(t, findUser(), "repeating the delete must keep the user absent")
 }
 
 // TestLive_PartialNestedMapConverges (ADR 0002): the manifest of a realm has
-// one key of the attributes, and the server adds its own keys. The third
-// apply of the same manifest sends no write request.
+// one key of the attributes, and the server adds its own keys. Neither
+// repeated apply may send a write request.
 func TestLive_PartialNestedMapConverges(t *testing.T) {
 	env := newLiveEnv(t)
 	realm := env.throwawayRealm(t)
@@ -225,14 +245,15 @@ func TestLive_PartialNestedMapConverges(t *testing.T) {
 		if run > 1 && writes > 0 {
 			env.logDifferences(t, loaded(), realm, "realm")
 		}
-		if run == 3 {
-			assert.Zero(t, writes, "the third apply of the same manifest must send no write request")
+		if run > 1 {
+			assert.Zero(t, writes, "apply %d of the same manifest must send no write request", run)
+			assert.Equal(t, 1, liveActions(report)["unchanged"])
 		}
 	}
 }
 
 // TestLive_PartialManifestConverges (ADR 0002): hand-written objects that
-// omit keys that the server adds. The third apply of the same manifest sends
+// omit keys that the server adds. Each repeated apply of the manifest sends
 // a write only for an object with a write-only value. Each other update is
 // in the test log as type.field.key = server value, and the test fails.
 func TestLive_PartialManifestConverges(t *testing.T) {
@@ -262,9 +283,10 @@ func TestLive_PartialManifestConverges(t *testing.T) {
 	for run := 1; run <= 3; run++ {
 		report, writes := env.applyLoaded(t, loaded(), manifest.ApplyOptions{})
 		require.Zero(t, report.Failed, "apply %d", run)
-		if run < 3 {
+		if run == 1 {
 			continue
 		}
+		assert.Zero(t, liveActions(report)["created"], "apply %d", run)
 		permitted := 0
 		for _, result := range report.Results {
 			if result.Action != "updated" {
@@ -277,17 +299,18 @@ func TestLive_PartialManifestConverges(t *testing.T) {
 			require.GreaterOrEqual(t, index, 0, "updated %s %q is not an object of the manifest", result.Resource, result.Name)
 			differences := env.serverDifferences(t, realm, manifestObjects[index])
 			for _, difference := range differences {
-				t.Logf("apply 3 updated %s %q: %s", result.Resource, result.Name, difference)
+				t.Logf("apply %d updated %s %q: %s", run, result.Resource, result.Name, difference)
 			}
 			fields, err := spec.WriteOnlyFields(result.Resource)
 			require.NoError(t, err)
 			if liveHasKey(manifestObjects[index].Data, fields) {
+				assert.Contains(t, result.Warning, "write-only", "%s %q", result.Resource, result.Name)
 				permitted++
 				continue
 			}
-			t.Errorf("apply 3 updated %s %q, which has no write-only value: %v", result.Resource, result.Name, differences)
+			t.Errorf("apply %d updated %s %q, which has no write-only value: %v", run, result.Resource, result.Name, differences)
 		}
-		assert.Equal(t, permitted, writes, "the third apply must send a write request only for each object with a write-only value")
+		assert.Equal(t, permitted, writes, "apply %d must write only objects with a write-only value", run)
 	}
 }
 
@@ -352,8 +375,8 @@ func TestLive_FetchCostOfLargeRealm(t *testing.T) {
 	t.Logf("cost check read errors: unavailable by type %v, %d failed", unavailable, failed)
 }
 
-// Keycloak returns 404 for disabled organizations and for authorization
-// resources and scopes on clients that do not use authorization services.
+// Keycloak returns 404 for disabled organizations and for resources,
+// scopes and policies on clients that do not use authorization services.
 func liveCostUnavailable(failure manifest.FetchFailure, resources []manifest.Resource) bool {
 	if !failure.NotFound {
 		return false
@@ -364,7 +387,7 @@ func liveCostUnavailable(failure manifest.FetchFailure, resources []manifest.Res
 			if r.Type == "realm" {
 				return r.Data["organizationsEnabled"] != true
 			}
-		case "resource", "scope":
+		case "resource", "scope", "abstractpolicy":
 			if id, ok := r.Data["id"].(string); r.Type == "client" && ok && failure.Detail == "client:"+id {
 				return r.Data["authorizationServicesEnabled"] != true
 			}
