@@ -8,7 +8,11 @@ timestamp: 2026-12-20T00:00:00Z
 
 # Audit observations for issue 0039
 
-[Issue 0039](../../../issues/0039-reassess-seven-audit-observations.md) remains open. The audit of `738def5` reported seven smaller observations outside the 20 published findings but did not name them. The [checkpoint](20-checkpoint.md) records the omission. The five original reviewer contexts were `audit-commands`, `audit-transport`, `audit-export`, `audit-write` and `audit-model`. Three numbered reviewer findings were outside [issues 0012–0031](../../../issues/index.md#done). No source maps all seven omissions to findings. Recover the original list or a contemporaneous mapping before closing the issue.
+[Issue 0039](../../../issues/0039-reassess-seven-audit-observations.md) remains open. The original audit of `738def5` ended with this statement:
+
+> Seven smaller findings were omitted to keep the report within the requested 20-finding limit.
+
+Commit `ad6bed8` added only [issues 0012–0031](../../../issues/index.md#done) and updated the ledger. The original reports from `audit-commands`, `audit-transport`, `audit-export`, `audit-write` and `audit-model` identify three numbered reviewer findings outside those issues. Neither the reports nor the unranked notes identify the seven omissions. Recover the original list or a contemporaneous mapping before closing the issue.
 
 ## Diagnostic evidence
 
@@ -42,3 +46,22 @@ The first three notes came from `audit-write`, the last two from `audit-export`.
 - **Realm finalization** (`pkg/manifest/apply.go:185–195,302–311`): fail the first of two deferred realm updates with continue-on-error disabled. Both updates run before error handling. Check that processing stops at the first failure.
 - **Parent filter** (`pkg/manifest/fetch.go:634–655`): return 403 for the parent list with and without `--parent`. A supplied name becomes a raw path value and can hide the lookup error. Distinguish an unavailable listing operation from a failed read.
 - **Reference cost** (`pkg/manifest/fetch.go:1070`, `pkg/manifest/references.go:38–40,67–79,106–135`): export UUID-rich data from multiple realms. Count collection reads and scans per candidate type and realm before changing lookup scope. No performance regression was measured here.
+
+## Other unranked reviewer notes
+
+These are candidates, not the original list. The source references below use `9ba43f9`. The cited test results come from `tmp/follow-proof-race.log` (R) and `tmp/follow-proof-adr.log` (A).
+
+### Transport (`audit-transport`)
+
+- **Final 3xx: fixed in 0024.** `pkg/kcapi/invoke.go:162–165` rejects any final status outside 2xx. `TestAuditInvokeRejectsRedirectedWrite` rejected a redirected PUT and accepted a direct 204 (R:114).
+- **First success schema: fixed in 0032.** `pkg/kcapi/invoke.go:174,260–281` selects the exact status, then its range, then the default. `TestADR0001NewOperation/response_schema_follows_status` rejected a 200 integer for a 201 object on both runs (A:23,80791).
+- **JSON-shaped text: still reformatted.** `cmd/invoke.go:79–80` and `pkg/mcpserver/server.go:240–241,592–598` encode valid JSON even for `text/plain`. The text examples in `cmd/invoke_test.go:262` and `pkg/mcpserver/server_test.go:272–285` are not JSON. Check whitespace preservation with a JSON-shaped text message.
+- **Error size: limits differ.** Raw invocation reads up to 10 MiB plus one byte before checking status (`pkg/kcapi/invoke.go:24,162–170`); `pkg/kcapi/runtime.go:856–859` reads 4 KiB for errors. `pkg/kcapi/transport_paging_test.go:52–64` checks oversized success. Measure bytes read on a large 500 response before changing the limit.
+- **Initial spec URL: timeout gap in the library.** With no supplied HTTP client, `New` loads the URL with a background context and the default client before applying `Config.Timeout` (`pkg/kcapi/kcapi.go:76–100,195–203`). The CLI supplies a path (`cmd/root.go:90–95`). Extend `pkg/kcapi/reload_test.go:15–38` with a delayed initial GET.
+
+### Relationship writes (`audit-write`)
+
+- **409: partly addressed by 0012.** Reconciliation checks membership again after a conflict (R:47989–47992). Ordinary additions still report any 409 as unchanged (`pkg/manifest/apply.go:622–625`). `pkg/manifest/admin_test.go:101–124` expects this for a duplicate. Check an unrelated conflict with no membership before changing that behavior.
+- **Reconciliation reads: cost unmeasured.** `pkg/manifest/apply.go:208,2040` selects parents after fetching relationships without a parent-type filter (`pkg/manifest/fetch_relationships.go:13–18,47–58`). Count GETs for unrelated parents in `pkg/manifest/apply_reconcile_e2e_test.go:69–112`, which checks writes.
+
+Other notes already covered: `audit-export` duplicate resources and ordered lists (0027, `TestAuditCompareReportsExtraCopy`, `TestAuditCompareUsesRegistryListOrder`); `audit-model` client `access` override (0020, `TestAuditRemoveVolatileOnlyForClient`) and catalog reuse (0031, `TestAuditValidateResourcesBuildsOneCatalog`). All four passed (R:106,108,48117,48121).
