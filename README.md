@@ -27,7 +27,7 @@ Not all knowledge comes from the spec. The relationship kinds, the field rules, 
 - **Dry-run uploads** — Validate and preview changes without sending them.
 - **Continue-on-error** — Apply as many resources as possible even when individual items fail.
 - **Admin token retrieval** — Password-grant flow with automatic `.env` storage.
-- **Integration stack** — Docker Compose stack for local Keycloak testing via `mise`.
+- **Tests in a container** — the task `mise run ci:test` runs the unit tests and the live tests through Dagger in a container with a memory limit.
 
 ## Build
 
@@ -778,36 +778,6 @@ KEYCLOAK_PASSWORD=admin
 KEYCLOAK_REALM=master
 ```
 
-## Local integration stack
-
-A Docker Compose stack is available for local Keycloak testing. Tasks are managed with [mise-en-place](https://mise.jdx.dev/).
-
-Start:
-
-```bash
-mise run integration:up
-# or
-bash mise-tasks/integration/up.sh
-```
-
-Test:
-
-```bash
-mise run integration:test
-# or
-bash mise-tasks/integration/test.sh
-```
-
-Stop:
-
-```bash
-mise run integration:down
-# or
-bash mise-tasks/integration/down.sh
-```
-
-The stack reads `KEYCLOAK_VERSION`, `KC_BOOTSTRAP_ADMIN_USERNAME`, and `KC_BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
-
 ## Updating the OpenAPI spec
 
 Download a new Keycloak OpenAPI spec:
@@ -824,21 +794,18 @@ KEYCLOAK_VERSION=26.7.4 mise run generate:oapi -- --force
 
 ## Development
 
-Run tests:
+Run the tests only with the task `ci:test`. Do not run `go test` on your computer: a test process without a limit can use all the memory of the computer.
 
 ```bash
-go test ./...
+mise run ci:test          # go vet and the unit tests
+mise run ci:test e2e      # the live conformance tests against a new Keycloak server
+mise run ci:test unit e2e # the two suites
+mise run ci:test down     # remove the engine container
 ```
 
-Run the live conformance tests (8 tests with the name `TestLive_*`). They run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped. The Docker integration test in Go is deleted: use this suite to test against a server.
+The task needs Podman and the Dagger CLI (`mise install`). It starts one Dagger engine container (`keycloak-cli-ci-engine`) with Podman and the memory limit `CI_MEMORY` (default `6g`, no swap). The Go program in `ci/` then runs each command in a container inside that engine: `go vet`, `go test`, and for `e2e` a Keycloak 26.7.1 server with an empty database. The Linux kernel enforces the limit on all these processes together, so a test that uses too much memory is stopped in the container. The task refuses to run when the limit is not active, and prints the peak memory at the end.
 
-```bash
-KEYCLOAK_LIVE_BASE_URL=http://localhost:8080 \
-KEYCLOAK_LIVE_USERNAME=admin \
-KEYCLOAK_LIVE_PASSWORD=admin \
-KEYCLOAK_LIVE_REALMS=master,demo \
-go test -count=1 -run TestLive_ -v -timeout 60m ./pkg/manifest/
-```
+The live conformance tests (8 tests with the name `TestLive_*`) run only when `KEYCLOAK_LIVE_BASE_URL` is set. Without it, each test is skipped. The suite `e2e` sets the variables of the table for its own server, with `KEYCLOAK_LIVE_REALMS=master`.
 
 | Variable                 | Default | Description |
 | ------------------------ | ------- | ----------- |
