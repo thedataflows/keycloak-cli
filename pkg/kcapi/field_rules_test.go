@@ -20,7 +20,7 @@ func TestFieldRules_AgreeWithBundledSpec(t *testing.T) {
 	for _, role := range fieldRuleRoles {
 		matched += len(spec.fieldRules(role))
 	}
-	assert.Equal(t, len(DefaultRegistry().FieldRules()), matched, "a rule of the registry does not agree with the bundled spec")
+	assert.Equal(t, len(defaultsSpec().Registry().FieldRules()), matched, "a rule of the registry does not agree with the bundled spec")
 
 	references := spec.FieldReferences()
 	assert.Contains(t, references, FieldRule{Role: FieldRuleReference, Type: "identityprovider", Field: "firstBrokerLoginFlowAlias", Target: "authenticationflow"})
@@ -106,8 +106,6 @@ func TestParentAddressField(t *testing.T) {
 // ADR 0005: the user can disable and add a field rule with the relationship
 // override file that is next to the spec.
 func TestFieldRules_OverrideFileDisablesAndAdds(t *testing.T) {
-	restoreDefaultRegistry(t)
-
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "spec.json")
 	require.NoError(t, os.WriteFile(specPath, realSpecBytes(t), 0o644))
@@ -129,7 +127,6 @@ fieldRules:
 `), 0o644))
 	spec, err := NewSpec(specPath)
 	require.NoError(t, err)
-	require.NoError(t, InstallDefaultRegistry(specPath, spec))
 
 	references := spec.FieldReferences()
 	assert.NotContains(t, references, FieldRule{Role: FieldRuleReference, Type: "user", Field: "serviceAccountClientId", Target: "client"}, "disabled rule")

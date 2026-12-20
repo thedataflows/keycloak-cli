@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -31,7 +32,13 @@ func NewSpec(path string) (*Spec, error) {
 	return NewSpecFromBytes(data)
 }
 
+// loadMu makes a load and the clear of the libopenapi caches one step: the
+// clear replaces process-wide pools that a load in an other goroutine uses.
+var loadMu sync.Mutex
+
 func NewSpecFromBytes(data []byte) (*Spec, error) {
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	// libopenapi keeps each parsed document in process-wide caches. Clear them
 	// when the build is done, or a long process keeps each spec that it loads.
 	defer libopenapi.ClearAllCaches()

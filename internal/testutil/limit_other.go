@@ -5,7 +5,8 @@ package testutil
 import "runtime/debug"
 
 // LimitMemory limits the memory of the test process. On this system it sets
-// only the Go memory limit (8 GiB): the address space limit is for Linux.
+// only the Go memory limit (1500 MiB): the watchdog of the resident memory
+// is for Linux.
 func LimitMemory() {
-	debug.SetMemoryLimit(8 << 30)
+	debug.SetMemoryLimit(1500 << 20)
 }

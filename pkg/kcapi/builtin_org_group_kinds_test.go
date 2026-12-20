@@ -31,7 +31,7 @@ func TestBuiltinOrgGroupKinds(t *testing.T) {
 		return ok
 	}
 
-	reg := DefaultRegistry()
+	reg := defaultsSpec().Registry()
 
 	member, ok := reg.ByName("organization-group-member")
 	require.True(t, ok, "organization-group-member must be a built-in kind")

@@ -3,28 +3,74 @@ package manifest_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
+// roundTripSpecReason returns why the spec gives no way to make one object
+// of the type and to read it back in a list, or "" when the spec gives a way.
+// Each reason is a fact of the spec (or of the registry for a view): no
+// reason comes from a list of type names. methods has the methods of each
+// spec path.
+func roundTripSpecReason(spec *kcapi.Spec, methods map[string]map[string]bool, resourceType string, depth int) string {
+	resolver := spec.Resolver()
+	switch {
+	case depth > 4:
+		return "the chain of parent types has a cycle"
+	case resourceType == spec.RootType():
+		return "the root type: the realm that holds the objects"
+	case spec.IsRelationshipView(resourceType):
+		return "a relationship view of the registry: it is written as a relationship"
+	}
+	create, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodPost, kcapi.OperationCollection)
+	if err != nil {
+		return "no create operation"
+	}
+	if _, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, kcapi.OperationCollection); err != nil {
+		return "no list operation"
+	}
+	hasItemPath := false
+	for path := range methods {
+		if rest, below := strings.CutPrefix(path, create.Path+"/"); below && strings.HasPrefix(rest, "{") && !strings.Contains(rest, "/") {
+			hasItemPath = true
+		}
+	}
+	switch {
+	case !hasItemPath:
+		return "no create operation of an object: the POST path " + create.Path + " has no item path below it"
+	case !methods[create.Path][http.MethodGet]:
+		return "no list operation on the create path " + create.Path
+	case create.RequestBodySchema == nil || create.RequestBodySchema.Schema() == nil || create.RequestBodySchema.Schema().Properties == nil:
+		return "the create body of " + create.Path + " is not an object"
+	}
+	for _, parent := range resolver.PathParents(create.Path) {
+		if parent.Type == "" {
+			return "the spec does not show the type of the parent {" + parent.Placeholder + "} of " + create.Path
+		}
+		if reason := roundTripSpecReason(spec, methods, parent.Type, depth+1); reason != "" && parent.Type != spec.RootType() {
+			return "parent " + parent.Type + ": " + reason
+		}
+	}
+	return ""
+}
+
 // roundTripSeed returns a manifest that makes one object of resourceType in
 // the realm demo, with one object of each parent type of its create path
 // before it. All comes from the spec: the create path, its parents, and the
 // name fields of the request schema. The error says why no seed is possible.
-func roundTripSeed(spec *kcapi.Spec, resourceType string, depth int) ([]manifest.Resource, error) {
-	if depth > 4 {
-		return nil, errors.New("the chain of parent types has a cycle")
-	}
+func roundTripSeed(spec *kcapi.Spec, resourceType string) ([]manifest.Resource, error) {
 	resolver := spec.Resolver()
 	create, err := resolver.ResolveResourceOperation(resourceType, "", http.MethodPost, kcapi.OperationCollection)
 	if err != nil {
@@ -33,24 +79,19 @@ func roundTripSeed(spec *kcapi.Spec, resourceType string, depth int) ([]manifest
 	seed := manifest.Resource{Type: resourceType, Realm: "demo", Data: map[string]interface{}{}}
 	var resources []manifest.Resource
 	for _, parent := range resolver.PathParents(create.Path) {
-		if parent.Type == "" {
-			return nil, fmt.Errorf("the spec does not show the type of the parent {%s} in %s", parent.Placeholder, create.Path)
-		}
-		parents, err := roundTripSeed(spec, parent.Type, depth+1)
+		parents, err := roundTripSeed(spec, parent.Type)
 		if err != nil {
 			return nil, fmt.Errorf("parent %s: %w", parent.Type, err)
 		}
 		resources = append(resources, parents...)
-		seed.Data[parent.Field] = parents[len(parents)-1].Name()
+		seed.Data[parent.Field] = spec.NameOf(parents[len(parents)-1])
 		seed.ParentType = parent.Type
 	}
 	named := false
-	if schema := create.RequestBodySchema; schema != nil && schema.Schema() != nil && schema.Schema().Properties != nil {
-		for _, field := range []string{"name", "alias", "clientId", "username"} {
-			if property, ok := schema.Schema().Properties.Get(field); ok && property.Schema() != nil && slices.Contains(property.Schema().Type, "string") {
-				seed.Data[field] = "seed-" + resourceType
-				named = true
-			}
+	for _, field := range []string{"name", "alias", "clientId", "username"} {
+		if property, ok := create.RequestBodySchema.Schema().Properties.Get(field); ok && property.Schema() != nil && slices.Contains(property.Schema().Type, "string") {
+			seed.Data[field] = "seed-" + resourceType
+			named = true
 		}
 	}
 	if !named {
@@ -63,31 +104,34 @@ func roundTripSeed(spec *kcapi.Spec, resourceType string, depth int) ([]manifest
 // each object type of the spec: fetch of the type alone, apply of the
 // canonical export on its server, fetch again. The apply creates nothing,
 // fails nothing and sends no write, and the two exports are equal. The types
-// come from the contracts of the spec. A type that fails the round trip is
-// in the failure message with the cause. A type with a create operation and a
-// list operation that the test cannot seed from the spec (no name field, no
-// object below the create path) is in the log with the cause.
+// come from the contracts of the spec, not from a list. Each type is in one
+// of two groups: the spec gives no way to make an object and to list it
+// (the reason is a fact of the spec, see roundTripSpecReason), or the type
+// passes the round trip. A type in neither group fails the test: this is
+// also the guard for a type that passed before and stops passing.
 func TestConformance_RoundTripEachType(t *testing.T) {
 	ctx := context.Background()
-	spec := newServiceForTest(t, "http://unused.invalid").Spec()
+	spec := bundledSpec(t)
 	contracts, err := spec.ResourceContracts()
 	require.NoError(t, err)
+	methods := map[string]map[string]bool{}
+	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
+		if methods[path] == nil {
+			methods[path] = map[string]bool{}
+		}
+		methods[path][strings.ToUpper(method)] = true
+	})
 
-	var passed, failed, notSeeded, notWritable []string
+	var passed, failed, noWay []string
 	for _, resourceType := range slices.Sorted(maps.Keys(contracts)) {
-		resolver := spec.Resolver()
-		_, createErr := resolver.ResolveResourceOperation(resourceType, "", http.MethodPost, kcapi.OperationCollection)
-		_, listErr := resolver.ResolveResourceOperation(resourceType, "", http.MethodGet, kcapi.OperationCollection)
-		if createErr != nil || listErr != nil || spec.IsRelationshipView(resourceType) || resourceType == spec.RootType() {
-			// No object to make and read back: an action, a view, a singleton.
-			notWritable = append(notWritable, resourceType)
+		if reason := roundTripSpecReason(spec, methods, resourceType, 0); reason != "" {
+			noWay = append(noWay, resourceType+": "+reason)
 			continue
 		}
 		cause := func() string {
-			seed, err := roundTripSeed(spec, resourceType, 0)
+			seed, err := roundTripSeed(spec, resourceType)
 			if err != nil {
-				notSeeded = append(notSeeded, resourceType+": "+err.Error())
-				return ""
+				return "no seed: " + err.Error()
 			}
 			fk := newFakeKeycloak(t)
 			fk.Seed("POST", "/admin/realms", map[string]interface{}{"realm": "demo"})
@@ -98,23 +142,18 @@ func TestConformance_RoundTripEachType(t *testing.T) {
 			}
 			export := func() ([]manifest.Resource, []manifest.RelationshipOperation, string) {
 				fetched, err := service.Fetch(ctx, manifest.FetchQuery{Realm: "demo", Resources: resourceType, FullRepresentation: true, IncludeRelationships: true})
-				if len(fetched.Failures) == 1 && errors.Is(fetched.Failures[0].Err, manifest.ErrNotListable) {
-					return nil, nil, "not listable"
-				}
 				if err != nil || len(fetched.Failures) > 0 {
 					return nil, nil, fmt.Sprintf("fetch: %v %v", err, fetched.Failures)
 				}
 				resources, relationships := manifest.NormalizeExport(fetched)
-				if !slices.ContainsFunc(resources, func(r manifest.Resource) bool { return r.Type == resourceType && r.Name() == "seed-"+resourceType }) {
+				if !slices.ContainsFunc(resources, func(r manifest.Resource) bool {
+					return r.Type == resourceType && spec.NameOf(r) == "seed-"+resourceType
+				}) {
 					return nil, nil, "the export does not have the seed object"
 				}
 				return resources, relationships, ""
 			}
 			resources, relationships, problem := export()
-			if problem == "not listable" || problem == "the export does not have the seed object" {
-				notSeeded = append(notSeeded, resourceType+": "+problem)
-				return ""
-			}
 			if problem != "" {
 				return problem
 			}
@@ -144,13 +183,17 @@ func TestConformance_RoundTripEachType(t *testing.T) {
 			failed = append(failed, resourceType+": "+strings.ReplaceAll(cause, "\n", " "))
 			continue
 		}
-		if len(notSeeded) == 0 || !strings.HasPrefix(notSeeded[len(notSeeded)-1], resourceType+":") {
-			passed = append(passed, resourceType)
-		}
+		passed = append(passed, resourceType)
 	}
 	t.Logf("%d types of the spec: %d pass the round trip (%v)", len(contracts), len(passed), passed)
-	t.Logf("%d types have no create or no list operation: %v", len(notWritable), notWritable)
-	t.Logf("%d types are not seeded:\n%s", len(notSeeded), strings.Join(notSeeded, "\n"))
-	assert.Empty(t, failed, "%d types fail the round trip:\n%s", len(failed), strings.Join(failed, "\n"))
-	assert.Greater(t, len(passed), 10)
+	t.Logf("%d types: the spec gives no way to make an object and to list it:\n%s", len(noWay), strings.Join(noWay, "\n"))
+	assert.Empty(t, failed, "%d types have a create and a list operation in the spec and fail the round trip:\n%s", len(failed), strings.Join(failed, "\n"))
+
+	// The types that pass, in sorted order, are equal to the golden file of
+	// this spec version: a type that stops passing, and a type that a change
+	// of the rules in roundTripSpecReason moves to the other group, fail here.
+	golden := filepath.Join("testdata", "roundtrip-types-"+os.Getenv("KEYCLOAK_VERSION")+".txt")
+	want, err := os.ReadFile(golden)
+	require.NoError(t, err, "no golden file for this spec version: write the sorted names of the types that pass, one in each line, to %s", golden)
+	assert.Equal(t, strings.Fields(string(want)), passed, "the types that pass the round trip are not the types of %s", golden)
 }

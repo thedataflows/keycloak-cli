@@ -35,20 +35,30 @@ historical context. Deviations from the design as actually built (checked agains
   (`relationship_registry.go`: kinds, path matching, param types, delete-operation building), not
   reduced to display-name-only overrides; it still powers the manifest relationship flows pending
   a successor design. The registry also holds field rules (`FieldRule`, roles `reference`,
-  `deferred`, `owned-parent`, `owner`, `parent-address`, `id-alias`, `unordered`) and the names of
-  the paging and filter query parameters. The keys `fieldRules` and `queryParams` of
-  `relationship-overrides.yaml` change them.
-- The registry and the field tables are kept for each `Spec` that is loaded from a path
-  (`kcapi.New` with `SpecSource.Path`, `Client.Reload`, `NewRuntimeClient` with a spec path).
-  The load reads `relationship-overrides.yaml`, `field-overrides.yaml` and
-  `built-in-resources.yaml` of the spec directory, and a later load does not change the tables
-  of an earlier `Spec`. The `Spec` methods read them: `Spec.Registry`, `Spec.FieldReferences`,
+  `deferred`, `owned-parent`, `owner`, `parent-address`, `id-alias`, `unordered`, `not-portable`,
+  `full-representation`, `omit-on-create`, `merged`, `server-default`), the names of the paging
+  and filter query parameters, and the path preferences. The keys `fieldRules`, `queryParams`
+  and `pathPreferences` of `relationship-overrides.yaml` change them.
+- Each `Spec` builds its own registry and field tables at construction. `NewSpec` reads
+  `relationship-overrides.yaml`, `field-overrides.yaml` and `built-in-resources.yaml` of the
+  directory of the spec. `NewSpecFromBytes` uses the built-in values. A later load does not
+  change the tables of an earlier `Spec`. The package-level `Install*` functions and the
+  `Apply*` functions that changed process-wide tables are deleted. The `Spec` methods read them: `Spec.Registry`, `Spec.FieldReferences`,
   `Spec.UnorderedFields`, `Spec.MergedFields`, `Spec.IsBuiltIn`, `Spec.DoNotCreate`,
   `Spec.IdentifierOf`, `Spec.NameOf` and the others.
-- `kcapi.DefaultSpec` returns the spec of the last load from a path. The functions that have
-  no service use it: `manifest.NormalizeForApply`, `manifest.NormalizeRoundTrip`,
-  `manifest.CompareRoundTrip` and `manifest.LoadPaths`. A `Spec` from bytes or from a URL has no
-  override directory: it uses the tables of the last load.
+- No function uses the spec of the last load. `kcapi.DefaultSpec` and `kcapi.DefaultRegistry`
+  are deleted. `manifest.NormalizeForApply`, `manifest.NormalizeRoundTrip`,
+  `manifest.CompareRoundTrip`, `manifest.LoadPaths` and `manifest.ParseRelationshipManifest`
+  take a `*kcapi.Spec` as the first argument. `manifest.Config.Spec` gives a service a spec that
+  is already loaded. A `Spec` from bytes or from a URL has no override directory: it has its own
+  default tables (`TestSpecFromBytes_HasItsOwnDefaultTables`).
+- `Resource.Identifier`, `Resource.Name` and `Resource.DisplayName` are deleted. Use
+  `spec.IdentifierOf`, `spec.NameOf` and `spec.DisplayNameOf`.
+- `output.WriteResourceTable`, `output.WriteResourcesToDir` and `output.WriteComparisonReport`
+  take a `*kcapi.Spec`.
+- A nil `Spec` gives an error in `LoadPaths` and `ParseRelationshipManifest`, and a panic with
+  a clear message in `NormalizeForApply`, `NormalizeRoundTrip`, `CompareRoundTrip` and
+  `NormalizeExport`.
 - `Spec.RootType` returns the type that the realm placeholder of the spec addresses. The code
   does not assume the name `realm`.
 - The admin prefix comes from the spec: `Spec.RealmPath` is the leading part that most

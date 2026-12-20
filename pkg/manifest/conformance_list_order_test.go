@@ -21,7 +21,7 @@ func namedObjects(names ...string) []interface{} {
 // canonical export keeps it. Only a field that the registry names as a set
 // (the protocol mappers of a client) is sorted, so that two exports are equal.
 func TestConformance_CanonicalExportKeepsListOrder(t *testing.T) {
-	export, _ := manifest.NormalizeForApply([]manifest.Resource{
+	export, _ := manifest.NormalizeForApply(bundledSpec(t), []manifest.Resource{
 		{Type: "upconfig", Realm: "demo", Data: map[string]interface{}{"attributes": namedObjects("username", "email", "firstName", "lastName"), "groups": namedObjects("user-metadata", "address")}},
 		{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "app", "protocolMappers": namedObjects("z", "a")}},
 	}, nil)

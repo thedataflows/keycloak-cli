@@ -8,6 +8,7 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/rs/zerolog/log"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 	"github.com/thedataflows/keycloak-cli/pkg/output"
 )
@@ -54,7 +55,7 @@ func (c *FetchCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	if err := c.outputResources(report); err != nil {
+	if err := c.outputResources(specClient.Spec(), report); err != nil {
 		return err
 	}
 
@@ -87,7 +88,7 @@ func (c *FetchCmd) Run(ctx *kong.Context, cli *CLI) error {
 	return nil
 }
 
-func (c *FetchCmd) outputResources(report manifest.FetchReport) error {
+func (c *FetchCmd) outputResources(spec *kcapi.Spec, report manifest.FetchReport) error {
 	resources := report.Resources
 	relationships := report.Relationships
 	if c.Canonicalize {
@@ -99,7 +100,7 @@ func (c *FetchCmd) outputResources(report manifest.FetchReport) error {
 		if c.Format == "table" {
 			return fmt.Errorf("directory output requires a structured format (json|yaml|toml), got %q", c.Format)
 		}
-		return output.WriteResourcesToDir(c.Output, sanitized, relationships, c.Format, c.Force)
+		return output.WriteResourcesToDir(c.Output, spec, sanitized, relationships, c.Format, c.Force)
 	}
 	dest, shouldClose, err := output.Destination(c.Output, c.Force)
 	if err != nil {
@@ -115,7 +116,7 @@ func (c *FetchCmd) outputResources(report manifest.FetchReport) error {
 		return output.WritePayload(dest, fetchOutputPayload(sanitized, relationships), c.Format)
 	case "table":
 		if len(sanitized) > 0 {
-			if err := output.WriteResourceTable(dest, sanitized, c.Long); err != nil {
+			if err := output.WriteResourceTable(dest, spec, sanitized, c.Long); err != nil {
 				return err
 			}
 		}

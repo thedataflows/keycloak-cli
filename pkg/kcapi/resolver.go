@@ -94,7 +94,7 @@ func (r *Resolver) ResolveResourceOperation(resourceType, parentType, method str
 	var best OperationContract
 	var bestScore int
 	for _, candidate := range candidates {
-		score := operationPriority(candidate, resourceType, r.spec.RealmPath())
+		score := r.spec.operationPriority(candidate, resourceType)
 		if best.Path == "" || score > bestScore {
 			best = candidate
 			bestScore = score
@@ -207,7 +207,7 @@ func (r *Resolver) PathParams(resource Resource, op OperationContract) (map[stri
 			continue
 		}
 		preferIdentifier := selfPrimary && name == primary
-		if value, ok := resolvePathParamValue(name, resource.Data, primary, resource.Identifier(), preferIdentifier); ok {
+		if value, ok := resolvePathParamValue(name, resource.Data, primary, r.spec.IdentifierOf(resource), preferIdentifier); ok {
 			params[name] = value
 		}
 	}
@@ -342,7 +342,7 @@ func (r *Resolver) ParentReferenceFields(childPath, parentType string, parent Re
 		if !ok || paramType != parentType {
 			continue
 		}
-		value := parentReferenceValue(parent, param)
+		value := r.parentReferenceValue(parent)
 		if value == "" {
 			continue
 		}
@@ -554,11 +554,13 @@ func (r *Resolver) OwnedParents(resourceType string) []OwnedParent {
 	return matched
 }
 
-func parentReferenceValue(parent Resource, placeholder string) string {
+// parentReferenceValue returns the value of a parent for a path: its id, or
+// its identifier by the identity table of the spec.
+func (r *Resolver) parentReferenceValue(parent Resource) string {
 	if data := parent.Data; data != nil {
 		if id, ok := data["id"].(string); ok && id != "" {
 			return id
 		}
 	}
-	return parent.Identifier()
+	return r.spec.IdentifierOf(parent)
 }

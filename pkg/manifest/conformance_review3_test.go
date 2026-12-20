@@ -68,7 +68,7 @@ func TestConformance_LargeIntegerIsUnchanged(t *testing.T) {
 
 	// Compare has the same rule.
 	actual := []manifest.Resource{{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo", "ssoSessionMaxLifespan": float64(5184000)}}}
-	assert.True(t, manifest.CompareRoundTrip(realm(), nil, actual, nil).Match)
+	assert.True(t, manifest.CompareRoundTrip(service.Spec(), realm(), nil, actual, nil).Match)
 }
 
 // TestConformance_CompareStopsAtManifestDepth (ADR 0003): the canonical
@@ -96,10 +96,10 @@ func TestConformance_CompareStopsAtManifestDepth(t *testing.T) {
 	fetched, err := service.Fetch(ctx, manifest.FetchQuery{Realm: "demo", Resources: "organization", Depth: 2, FullRepresentation: true})
 	require.NoError(t, err)
 	require.Empty(t, fetched.Failures)
-	resources, relationships := manifest.NormalizeForApply(fetched.Resources, fetched.Relationships)
+	resources, relationships := manifest.NormalizeForApply(service.Spec(), fetched.Resources, fetched.Relationships)
 	var names []string
 	for _, resource := range resources {
-		names = append(names, resource.Name())
+		names = append(names, bundledSpec(t).NameOf(resource))
 	}
 	require.Subset(t, names, []string{"acme", "staff", "a", "b"})
 	require.NotContains(t, names, "below-depth-2")
@@ -144,10 +144,10 @@ func TestConformance_SubsetExportHasNoRealmID(t *testing.T) {
 	fetched, err := service.Fetch(ctx, manifest.FetchQuery{Realm: "demo", Resources: "component"})
 	require.NoError(t, err)
 	require.Empty(t, fetched.Failures)
-	resources, _ := manifest.NormalizeForApply(fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
+	resources, _ := manifest.NormalizeForApply(service.Spec(), fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
 	require.Len(t, resources, 2)
 	for _, resource := range resources {
-		switch resource.Name() {
+		switch bundledSpec(t).NameOf(resource) {
 		case "ldap":
 			assert.NotContains(t, resource.Data, "parentId", "the realm is the default parent")
 		case "email":

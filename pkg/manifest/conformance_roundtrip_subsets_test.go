@@ -95,7 +95,7 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 					exported, err := serviceB.Fetch(ctx, query)
 					require.NoError(t, err)
 					copyResources, copyRelationships := manifest.NormalizeExport(exported)
-					comparison := manifest.CompareRoundTrip(resources, relationships, copyResources, copyRelationships)
+					comparison := manifest.CompareRoundTrip(serviceB.Spec(), resources, relationships, copyResources, copyRelationships)
 					assert.True(t, comparison.Match, "missing %v, mismatched %v, unexpected %v, missing relationships %v, unexpected relationships %v",
 						comparison.MissingResources, comparison.MismatchedResources, comparison.UnexpectedResources, comparison.MissingRelationships, comparison.UnexpectedRelationships)
 				})

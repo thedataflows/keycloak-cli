@@ -73,11 +73,14 @@ func TestCompareCmdRunReturnsMismatch(t *testing.T) {
 
 func TestCompareCmdResolveRealm(t *testing.T) {
 	cmd := &CompareCmd{}
-	realm, err := cmd.resolveRealm(kcapi.DefaultSpec(), manifest.LoadResult{Resources: []manifest.Resource{{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}}}})
+	// A spec with no path has the built-in tables of the registry.
+	spec, err := kcapi.NewSpecFromBytes([]byte(`{"openapi":"3.0.3","info":{"title":"none","version":"0"},"paths":{}}`))
+	require.NoError(t, err)
+	realm, err := cmd.resolveRealm(spec, manifest.LoadResult{Resources: []manifest.Resource{{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}}}})
 	require.NoError(t, err)
 	assert.Equal(t, "demo", realm)
 
-	_, err = cmd.resolveRealm(kcapi.DefaultSpec(), manifest.LoadResult{Resources: []manifest.Resource{
+	_, err = cmd.resolveRealm(spec, manifest.LoadResult{Resources: []manifest.Resource{
 		{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo"}},
 		{Type: "realm", Realm: "other", Data: map[string]interface{}{"realm": "other"}},
 	}})

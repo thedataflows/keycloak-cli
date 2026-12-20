@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ func TestLive_ExportMatchesItsRealm(t *testing.T) {
 			first := env.export(t, realm)
 
 			seen := make(map[string]int)
-			for _, relationship := range liveLoad(t, first).Relationships {
+			for _, relationship := range env.load(t, first).Relationships {
 				seen[relationship.Kind+" "+relationship.Path+" "+string(relationship.Data)]++
 			}
 			for relationship, count := range seen {
@@ -39,11 +40,11 @@ func TestLive_ExportMatchesItsRealm(t *testing.T) {
 				}
 			}
 
-			report := env.compare(t, liveLoad(t, first), realm)
+			report := env.compare(t, env.load(t, first), realm)
 			assert.True(t, report.Match, "the export of %s does not match its realm", realm)
 
 			second := env.export(t, realm)
-			diff := liveExportDiff(liveLoad(t, first), liveLoad(t, second))
+			diff := liveExportDiff(env.svc.Spec(), env.load(t, first), env.load(t, second))
 			assert.Empty(t, diff, "the second export of %s is not equal to the first", realm)
 
 			dryRun, writes := env.apply(t, first, manifest.ApplyOptions{DryRun: true})
@@ -67,7 +68,7 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	assert.Zero(t, liveActions(second)["created"], "the second apply must create nothing")
 	// Only an object with a write-only value can be updated again: the server
 	// does not return the value, so the apply cannot compare it.
-	env.assertUpdatedHaveWriteOnlyValue(t, liveLoad(t, generated), second)
+	env.assertUpdatedHaveWriteOnlyValue(t, env.load(t, generated), second)
 
 	first := env.export(t, realm)
 	exportApply, writes := env.apply(t, first, manifest.ApplyOptions{})
@@ -75,28 +76,28 @@ func TestLive_ApplyTwiceAndRoundTrip(t *testing.T) {
 	assert.Zero(t, liveActions(exportApply)["created"], "the apply of the export must create nothing")
 	assert.Zero(t, writes, "the apply of the export to its realm must send no write request")
 
-	diff := liveExportDiff(liveLoad(t, first), liveLoad(t, env.export(t, realm)))
+	diff := liveExportDiff(env.svc.Spec(), env.load(t, first), env.load(t, env.export(t, realm)))
 	assert.Empty(t, diff, "the export after the apply is not equal to the export before")
 
-	report := env.compare(t, liveLoad(t, first), realm)
+	report := env.compare(t, env.load(t, first), realm)
 	assert.True(t, report.Match, "the export does not match its realm")
 
 	// Negative control: one changed field of one client must be a difference
 	// for compare and one update for apply.
-	changed := liveLoad(t, first)
-	seeded := liveLoad(t, generated).Resources
+	changed := env.load(t, first)
+	seeded := env.load(t, generated).Resources
 	index := slices.IndexFunc(changed.Resources, func(resource manifest.Resource) bool {
 		return resource.Type == "client" && resource.ParentType == "" && slices.ContainsFunc(seeded, func(seed manifest.Resource) bool {
-			return seed.Type == "client" && seed.Name() == resource.Name()
+			return seed.Type == "client" && env.svc.Spec().NameOf(seed) == env.svc.Spec().NameOf(resource)
 		})
 	})
 	require.GreaterOrEqual(t, index, 0, "the export has no client of the generated manifest")
 	client := changed.Resources[index]
 	client.Data["description"] = "changed by the live test"
 	report = env.compare(t, changed, realm)
-	assert.False(t, report.Match, "compare must find the changed description of client %s", client.Name())
+	assert.False(t, report.Match, "compare must find the changed description of client %s", env.svc.Spec().NameOf(client))
 	if assert.Len(t, report.MismatchedResources, 1) {
-		assert.Equal(t, client.Name(), report.MismatchedResources[0].Expected.Name())
+		assert.Equal(t, env.svc.Spec().NameOf(client), env.svc.Spec().NameOf(report.MismatchedResources[0].Expected))
 	}
 	changedApply, writes := env.applyLoaded(t, changed, manifest.ApplyOptions{})
 	assert.Zero(t, changedApply.Failed, "apply of the changed export")
@@ -126,10 +127,10 @@ func TestLive_ExportAppliesToEmptyRealm(t *testing.T) {
 	assert.Zero(t, liveActions(second)["created"], "the second apply must create nothing")
 	assert.Zero(t, writes, "the second apply must send no write request")
 
-	report := env.compare(t, liveLoad(t, renamed), copyRealm)
+	report := env.compare(t, env.load(t, renamed), copyRealm)
 	assert.True(t, report.Match, "the renamed export does not match realm %s", copyRealm)
 	if writes > 0 {
-		env.logDifferences(t, liveLoad(t, renamed), copyRealm, "realm", "component")
+		env.logDifferences(t, env.load(t, renamed), copyRealm, "realm", "component")
 	}
 }
 
@@ -140,7 +141,7 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	realm := env.throwawayRealm(t)
 	generated, _ := env.seed(t, realm)
 
-	withoutUser := liveLoad(t, generated)
+	withoutUser := env.load(t, generated)
 	userIndex := slices.IndexFunc(withoutUser.Resources, func(resource manifest.Resource) bool { return resource.Type == "user" })
 	require.GreaterOrEqual(t, userIndex, 0)
 	user := withoutUser.Resources[userIndex]
@@ -153,14 +154,14 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 
 	deletesBefore := env.transport.snapshot()[http.MethodDelete]
 	omitted, _ := env.applyLoaded(t, withoutUser, manifest.ApplyOptions{})
-	assert.Zero(t, omitted.Failed, "apply of the manifest without user %s", user.Name())
+	assert.Zero(t, omitted.Failed, "apply of the manifest without user %s", env.svc.Spec().NameOf(user))
 	assert.Zero(t, env.transport.snapshot()[http.MethodDelete]-deletesBefore, "an apply must send no DELETE request")
-	kept, err := env.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: "user", Filter: user.Name()})
+	kept, err := env.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: "user", Filter: env.svc.Spec().NameOf(user)})
 	require.NoError(t, err)
-	assert.Len(t, kept.Resources, 1, "user %s must stay: it is only omitted from the manifest", user.Name())
+	assert.Len(t, kept.Resources, 1, "user %s must stay: it is only omitted from the manifest", env.svc.Spec().NameOf(user))
 
 	withoutRealm := func() manifest.LoadResult {
-		loaded := liveLoad(t, generated)
+		loaded := env.load(t, generated)
 		loaded.Resources = slices.DeleteFunc(loaded.Resources, func(resource manifest.Resource) bool { return resource.Type == "realm" })
 		return loaded
 	}
@@ -177,10 +178,10 @@ func TestLive_OmittedObjectStaysAndDeleteIsExplicit(t *testing.T) {
 	left := 0
 	for _, resource := range expected {
 		if slices.ContainsFunc(after.Resources, func(actual manifest.Resource) bool {
-			return actual.Type == resource.Type && actual.ParentType == resource.ParentType && actual.Name() == resource.Name()
+			return actual.Type == resource.Type && actual.ParentType == resource.ParentType && env.svc.Spec().NameOf(actual) == env.svc.Spec().NameOf(resource)
 		}) {
 			left++
-			t.Errorf("%s %q is still on the server after the delete run", resource.Type, resource.Name())
+			t.Errorf("%s %q is still on the server after the delete run", resource.Type, env.svc.Spec().NameOf(resource))
 		}
 	}
 	t.Logf("delete run: %d of %d manifest objects are gone, %d objects of these types stay in the realm", len(expected)-left, len(expected), len(after.Resources))
@@ -213,6 +214,53 @@ func TestLive_PartialNestedMapConverges(t *testing.T) {
 			assert.Zero(t, writes, "the third apply of the same manifest must send no write request")
 		}
 	}
+}
+
+// TestLive_YAMLExportRoundTrip (ADR 0003): the canonical export of a realm as
+// a YAML file, loaded with the library and applied to its realm, changes
+// nothing.
+func TestLive_YAMLExportRoundTrip(t *testing.T) {
+	env := newLiveEnv(t)
+	realm := env.throwawayRealm(t)
+	env.seed(t, realm)
+
+	loaded := env.load(t, env.exportAs(t, realm, "yaml"))
+	require.NotEmpty(t, loaded.Resources, "the YAML export has no resource")
+	require.NotEmpty(t, loaded.Relationships, "the YAML export has no relationship")
+	report, writes := env.applyLoaded(t, loaded, manifest.ApplyOptions{})
+	assert.Zero(t, report.Failed, "apply of the YAML export to its realm")
+	assert.Equal(t, map[string]int{"unchanged": len(report.Results)}, liveActions(report), "each result of the apply of the YAML export must be unchanged")
+	assert.Zero(t, writes, "the apply of the YAML export to its realm must send no write request")
+}
+
+// TestLive_FetchCostOfLargeRealm (read-only) measures the GET requests of one
+// export fetch of the realm KEYCLOAK_LIVE_COST_REALM. It stops the fetch
+// when the fetch passes liveCostBudget requests, and fails.
+func TestLive_FetchCostOfLargeRealm(t *testing.T) {
+	realm := os.Getenv("KEYCLOAK_LIVE_COST_REALM")
+	if realm == "" {
+		t.Skip("KEYCLOAK_LIVE_COST_REALM is not set")
+	}
+	env := newLiveEnv(t)
+	gets := func() int { return env.transport.snapshot()[http.MethodGet] }
+	before := gets()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if gets()-before > liveCostBudget {
+				cancel()
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+
+	start := time.Now()
+	report, err := env.svc.Fetch(ctx, manifest.FetchQuery{Realm: realm, Resources: liveCoreTypes, IncludeRelationships: true, Depth: 2})
+	stopped := ctx.Err() != nil
+	t.Logf("fetch of %s: %d GET requests in %s, stopped=%v, %d resources, %d relationships, %d failures, error %v",
+		realm, gets()-before, time.Since(start).Round(time.Second), stopped, len(report.Resources), len(report.Relationships), len(report.Failures), err)
+	assert.False(t, stopped, "one fetch of %s needs more than %d GET requests", realm, liveCostBudget)
 }
 
 // TestLive_EveryCollectionTypeIsFetchable (ADR 0004, read-only): each
@@ -315,13 +363,13 @@ func TestLive_RelationshipKindsMatchDirectReads(t *testing.T) {
 
 	// The generated manifest has no relationship between two different parent
 	// types. Add one: a role of the first client for the first user.
-	pair := liveLoad(t, generated)
+	pair := env.load(t, generated)
 	first := func(resourceType string) string {
 		index := slices.IndexFunc(pair.Resources, func(resource manifest.Resource) bool {
 			return resource.Type == resourceType && resource.ParentType == ""
 		})
 		require.GreaterOrEqual(t, index, 0, "the generated manifest has no %s", resourceType)
-		return pair.Resources[index].Name()
+		return env.svc.Spec().NameOf(pair.Resources[index])
 	}
 	user, client := first("user"), first("client")
 	mapping, err := manifest.NewRelationshipOperation("{realm}/users/{user-id}/role-mappings/clients/{client-id}", http.MethodPost,

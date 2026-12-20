@@ -43,7 +43,7 @@ func TestDiscoverRelationshipPatterns_FindsEveryRegisteredKind(t *testing.T) {
 	require.NoError(t, err)
 	byKind := patternsByKind(t, spec)
 
-	for _, kind := range DefaultRegistry().Kinds() {
+	for _, kind := range defaultsSpec().Registry().Kinds() {
 		assert.Contains(t, byKind, kind.Name)
 	}
 	assert.Equal(t, "/admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites", byKind["client-role-composite"].Path)
@@ -72,7 +72,7 @@ func TestDiscoverRelationshipPatterns_SpecWithOtherParameterNames(t *testing.T) 
 
 // The delete operation must use the parameter names of the operation it removes.
 func TestBuildDeleteOperation_UsesParameterNamesOfActualOperation(t *testing.T) {
-	kind, ok := DefaultRegistry().ByName("user-group-membership")
+	kind, ok := defaultsSpec().Registry().ByName("user-group-membership")
 	require.True(t, ok)
 	actual, err := NewRelationshipOperation("{realm}/users/{userId}/groups/{groupId}", "PUT",
 		map[string]string{"realm": "demo", "userId": "alice", "groupId": "g1"}, nil)

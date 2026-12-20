@@ -65,19 +65,14 @@ func TestConformance_NoAdminPrefixOrPagingLiteralOutsideRegistry(t *testing.T) {
 // Keycloak knowledge (ADR 0005). The scan does not read them.
 var vocabularyRegistryFiles = []string{"relationship_registry.go", "field_rules.go", "identity.go", "builtins.go"}
 
-// vocabularyCommonWords are type names of the spec that are also common words.
-var vocabularyCommonWords = []string{"provider", "search"}
+// vocabularyCommonWords are type names and schema names of the spec that are
+// also common words ("Authorization" is the name of the HTTP header).
+var vocabularyCommonWords = []string{"provider", "search", "Authorization"}
 
 // vocabularyBaseline is the number of literals with Keycloak vocabulary in
-// each file outside the registry. A number can only go down: lower it in the
-// commit that removes a literal. The end condition is an empty map.
-var vocabularyBaseline = map[string]int{
-	"knowledge.go":            1,
-	"contracts.go":            6,
-	"runtime.go":              1,
-	"../manifest/manifest.go": 1,
-	"../mcpserver/server.go":  1,
-}
+// each file outside the registry. The map is empty: the end condition is
+// reached, and a new literal makes the test fail.
+var vocabularyBaseline = map[string]int{}
 
 // keycloakVocabulary returns the function that says if a string literal is
 // Keycloak vocabulary of the bundled spec: a type name, a schema name, or a

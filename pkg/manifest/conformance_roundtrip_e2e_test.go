@@ -46,7 +46,7 @@ func TestConformance_RoundTripIsIdempotent(t *testing.T) {
 				require.NoError(t, err)
 				require.Empty(t, fetched.Failures)
 				if form == "canonical" {
-					return manifest.NormalizeForApply(fetched.Resources, fetched.Relationships)
+					return manifest.NormalizeForApply(service.Spec(), fetched.Resources, fetched.Relationships)
 				}
 				return fetched.Resources, fetched.Relationships
 			}
@@ -54,15 +54,15 @@ func TestConformance_RoundTripIsIdempotent(t *testing.T) {
 			resources, relationships := export()
 			for _, seed := range seedResources {
 				assert.True(t, slices.ContainsFunc(resources, func(r manifest.Resource) bool {
-					return r.Type == seed.Type && r.ParentType == seed.ParentType && r.Name() == seed.Name()
-				}), "the export has no %s %s (parent type %q)", seed.Type, seed.Name(), seed.ParentType)
+					return r.Type == seed.Type && r.ParentType == seed.ParentType && bundledSpec(t).NameOf(r) == bundledSpec(t).NameOf(seed)
+				}), "the export has no %s %s (parent type %q)", seed.Type, bundledSpec(t).NameOf(seed), seed.ParentType)
 			}
 			require.NotEmpty(t, relationships)
 			data, err := json.Marshal(map[string]interface{}{"resources": resources, "relationships": relationships})
 			require.NoError(t, err)
 			file := filepath.Join(t.TempDir(), "export.json")
 			require.NoError(t, os.WriteFile(file, data, 0o600))
-			loaded, err := manifest.LoadPaths([]string{file})
+			loaded, err := manifest.LoadPaths(service.Spec(), []string{file})
 			require.NoError(t, err)
 			require.Len(t, loaded.Resources, len(resources))
 			require.Len(t, loaded.Relationships, len(relationships))
@@ -84,7 +84,7 @@ func TestConformance_RoundTripIsIdempotent(t *testing.T) {
 			// Compare, as the compare command does it: the file against the server.
 			// The file is loaded again: the apply above wrote the ids of the server
 			// in the data of its manifest.
-			expected, err := manifest.LoadPaths([]string{file})
+			expected, err := manifest.LoadPaths(service.Spec(), []string{file})
 			require.NoError(t, err)
 			comparison, err := service.Compare(ctx, "demo", expected.Resources, expected.Relationships)
 			require.NoError(t, err)

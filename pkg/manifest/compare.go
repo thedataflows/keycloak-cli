@@ -59,7 +59,7 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	if len(relationships) == 0 {
 		actualRelationships = nil
 	}
-	return compareRoundTrip(s.Spec(), resources, relationships, actual, actualRelationships), nil
+	return CompareRoundTrip(s.Spec(), resources, relationships, actual, actualRelationships), nil
 }
 
 // compareFetchResources returns the types that a compare fetches: the types

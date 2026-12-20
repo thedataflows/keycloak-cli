@@ -3,9 +3,7 @@ package kcapi
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -45,12 +43,6 @@ var defaultDoNotCreateNames = map[string][]string{
 	"resource": {"Default Resource"},
 }
 
-// The built-in values of the two tables: each install starts from them.
-var (
-	builtinBuiltInResourceNames = maps.Clone(defaultBuiltInResourceNames)
-	builtinDoNotCreateNames     = maps.Clone(defaultDoNotCreateNames)
-)
-
 // LoadBuiltInResources reads built-in resource overrides from a YAML file.
 func LoadBuiltInResources(path string) ([]BuiltInResource, error) {
 	data, err := os.ReadFile(path)
@@ -84,43 +76,15 @@ func applyBuiltInResources(builtIns, doNotCreate map[string][]string, overrides 
 	return nil
 }
 
-// ApplyBuiltInResources merges override entries into the built-in tables in
-// use. The tables change in one step, and only when all entries are valid.
-func ApplyBuiltInResources(overrides []BuiltInResource) error {
-	current := currentKnowledge().ownCopy()
-	if err := applyBuiltInResources(current.builtIns, current.doNotCreate, overrides); err != nil {
-		return err
-	}
-	publish(func() { defaultBuiltInResourceNames, defaultDoNotCreateNames = current.builtIns, current.doNotCreate })
-	return nil
-}
-
-// InstallDefaultBuiltInResources loads built-in resource overrides from the
-// directory containing the spec and puts the built-in table in use (it is not
-// in use before the first install). It is safe to call when no override file
-// exists. Each install starts from the defaults, and the tables in use change
-// in one step at the end.
-func InstallDefaultBuiltInResources(specPath string) error {
-	specDir := filepath.Dir(specPath)
-	overridePath := filepath.Join(specDir, "built-in-resources.yaml")
-
-	builtIns, doNotCreate := maps.Clone(builtinBuiltInResourceNames), maps.Clone(builtinDoNotCreateNames)
-
-	overrides, err := LoadBuiltInResources(overridePath)
+// loadBuiltInResources merges the built-in resources file into the two
+// tables. A file that is not there changes nothing.
+func (k *knowledge) loadBuiltInResources(path string) error {
+	overrides, err := LoadBuiltInResources(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := applyBuiltInResources(builtIns, doNotCreate, overrides); err != nil {
-		return err
-	}
-	publish(func() {
-		defaultBuiltInResourceNames, defaultDoNotCreateNames, builtInsInstalled = builtIns, doNotCreate, true
-	})
-	return nil
+	return applyBuiltInResources(k.builtIns, k.doNotCreate, overrides)
 }
-
-// builtInsInstalled is true after the first InstallDefaultBuiltInResources.
-var builtInsInstalled bool
 
 // DoNotCreate reports whether the server makes the resource, so that an
 // apply must not create it.

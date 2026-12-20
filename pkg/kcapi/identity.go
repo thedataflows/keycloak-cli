@@ -3,10 +3,8 @@ package kcapi
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -24,6 +22,8 @@ type ResourceIdentity struct {
 	PrimaryKey       string
 	IdentifierFields []string
 	DisplayField     string
+	// nameFields are the name fields of the spec of the identity (NameOf).
+	nameFields []string
 }
 
 // defaultIdentifierFields gives the identifier fields of a resource type. The
@@ -75,26 +75,15 @@ var defaultWriteOnlyFields = map[string][]string{
 	"identityprovider": {"clientSecret"},
 }
 
-// nameFields are the fields that can name an object of a type that has no
-// entry in the tables above, in the order of use. The nameFields list of
-// field-overrides.yaml replaces them.
-var nameFields = []string{"name", "alias", "clientId", "username", "realm"}
+// defaultNameFields are the fields that can name an object of a type that
+// has no entry in the tables above, in the order of use. The nameFields list
+// of field-overrides.yaml replaces them.
+var defaultNameFields = []string{"name", "alias", "clientId", "username", "realm"}
 
-// listSortKeys are the fields that give the order of a list of objects: the
-// first one that an object has is its sort key. The sortKeys list of
-// field-overrides.yaml replaces them.
-var listSortKeys = []string{"name", "username", "clientId", "alias", "realm", "provider", "identityProvider", "path", "type"}
-
-// The built-in values of the field tables. An override replaces an entry of
-// a table and never changes a list in place, so a shallow copy is enough.
-var (
-	builtinIdentifierFields = maps.Clone(defaultIdentifierFields)
-	builtinDisplayFields    = maps.Clone(defaultDisplayFields)
-	builtinVolatileFields   = maps.Clone(defaultVolatileFields)
-	builtinWriteOnlyFields  = maps.Clone(defaultWriteOnlyFields)
-	builtinListSortKeys     = listSortKeys
-	builtinNameFields       = nameFields
-)
+// defaultListSortKeys are the fields that give the order of a list of
+// objects: the first one that an object has is its sort key. The sortKeys
+// list of field-overrides.yaml replaces them.
+var defaultListSortKeys = []string{"name", "username", "clientId", "alias", "realm", "provider", "identityProvider", "path", "type"}
 
 // FieldOverride describes per-resource-type additions or removals to the
 // volatile and write-only field sets used for normalization and apply.
@@ -132,29 +121,8 @@ func loadFieldOverridesFile(path string) (FieldOverridesFile, error) {
 	return file, nil
 }
 
-// fieldTables are the field tables of the registry that field-overrides.yaml changes.
-type fieldTables struct {
-	identifiers map[string][]string
-	display     map[string]string
-	volatile    map[string][]string
-	writeOnly   map[string][]string
-	sortKeys    []string
-	nameFields  []string
-}
-
-// publish makes the tables the tables in use, in one step.
-func (t fieldTables) publish() {
-	volatileSet, writeOnlySet := mergedVolatileFields(fieldSets(t.volatile)), fieldSets(t.writeOnly)
-	publish(func() {
-		defaultIdentifierFields, defaultDisplayFields = t.identifiers, t.display
-		defaultVolatileFields, defaultWriteOnlyFields = t.volatile, t.writeOnly
-		listSortKeys, nameFields = t.sortKeys, t.nameFields
-		volatileRoundTripFields, writeOnlyResourceFields = volatileSet, writeOnlySet
-	})
-}
-
-// apply merges the override entries into the tables.
-func (t fieldTables) apply(overrides []FieldOverride) error {
+// applyFieldOverrides merges the override entries into the field tables.
+func (t *knowledge) applyFieldOverrides(overrides []FieldOverride) error {
 	for _, override := range overrides {
 		if override.Type == "" {
 			return fmt.Errorf("field override missing required field 'type'")
@@ -168,18 +136,6 @@ func (t fieldTables) apply(overrides []FieldOverride) error {
 			t.display[override.Type] = override.Display
 		}
 	}
-	return nil
-}
-
-// ApplyFieldOverrides merges the override entries into the field tables in
-// use. The tables change in one step, and only when all entries are valid.
-func ApplyFieldOverrides(overrides []FieldOverride) error {
-	current := currentKnowledge().ownCopy()
-	tables := fieldTables{current.identifiers, current.display, current.volatile, current.writeOnly, current.sortKeys, current.nameFields}
-	if err := tables.apply(overrides); err != nil {
-		return err
-	}
-	tables.publish()
 	return nil
 }
 
@@ -202,42 +158,26 @@ func patchFieldList(current, add, remove []string) []string {
 	return result
 }
 
-// InstallDefaultFieldOverrides loads field overrides from the directory
-// containing the spec. It is safe to call when no override file exists.
-// Each install starts from the built-in values: the overrides of an earlier
-// install do not stay. The tables in use change in one step at the end.
-func InstallDefaultFieldOverrides(specPath string) error {
-	specDir := filepath.Dir(specPath)
-	overridePath := filepath.Join(specDir, "field-overrides.yaml")
-
-	tables := fieldTables{
-		identifiers: maps.Clone(builtinIdentifierFields),
-		display:     maps.Clone(builtinDisplayFields),
-		volatile:    maps.Clone(builtinVolatileFields),
-		writeOnly:   maps.Clone(builtinWriteOnlyFields),
-		sortKeys:    builtinListSortKeys,
-		nameFields:  builtinNameFields,
-	}
-
-	file, err := loadFieldOverridesFile(overridePath)
+// loadFieldOverrides merges the field override file into the field tables. A
+// file that is not there changes nothing.
+func (t *knowledge) loadFieldOverrides(path string) error {
+	file, err := loadFieldOverridesFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			tables.publish()
 			return nil
 		}
 		return err
 	}
 
-	if err := tables.apply(file.Overrides); err != nil {
+	if err := t.applyFieldOverrides(file.Overrides); err != nil {
 		return err
 	}
 	if len(file.SortKeys) > 0 {
-		tables.sortKeys = file.SortKeys
+		t.sortKeys = file.SortKeys
 	}
 	if len(file.NameFields) > 0 {
-		tables.nameFields = file.NameFields
+		t.nameFields = file.NameFields
 	}
-	tables.publish()
 	return nil
 }
 
@@ -497,6 +437,7 @@ func (s *Spec) deriveResourceIdentities() (map[string]ResourceIdentity, error) {
 			PrimaryKey:       primaryKey,
 			IdentifierFields: fields,
 			DisplayField:     display,
+			nameFields:       s.k().nameFields,
 		}
 	}
 	return identities, nil
@@ -641,7 +582,7 @@ func NameOf(resource Resource, identity ResourceIdentity) string {
 			return v
 		}
 	}
-	return firstStringField(resource.Data, slices.Concat(currentKnowledge().nameFields, []string{"id"}))
+	return firstStringField(resource.Data, slices.Concat(identity.nameFields, []string{"id"}))
 }
 
 // DisplayNameOf returns a display name, falling back to the identifier.

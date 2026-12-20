@@ -67,14 +67,14 @@ func TestResourceFields(t *testing.T) {
 		},
 	}
 
-	assert.Equal(t, "client-id", resource.Identifier())
-	assert.Equal(t, "app", resource.Name())
-	assert.Equal(t, "app", resource.DisplayName())
+	assert.Equal(t, "client-id", bundledSpec(t).IdentifierOf(resource))
+	assert.Equal(t, "app", bundledSpec(t).NameOf(resource))
+	assert.Equal(t, "app", bundledSpec(t).DisplayNameOf(resource))
 	assert.NoError(t, manifest.ValidateResources([]manifest.Resource{resource}))
 }
 
 func TestParseRelationshipManifest(t *testing.T) {
-	relManifest, ok, err := manifest.ParseRelationshipManifest([]byte(`{
+	relManifest, ok, err := manifest.ParseRelationshipManifest(bundledSpec(t), []byte(`{
 		"relationships": [
 			{"path": "/admin/realms/demo/users/user-1/groups/group-1"}
 		]
@@ -111,7 +111,7 @@ func TestLoadPathsFailsOnUnparsableManifest(t *testing.T) {
 	err = os.WriteFile(invalidPath, []byte(`{"$schema":"http://example.com"}`), 0o644)
 	require.NoError(t, err)
 
-	_, err = manifest.LoadPaths([]string{tmpDir})
+	_, err = manifest.LoadPaths(bundledSpec(t), []string{tmpDir})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), invalidPath)
 	assert.Contains(t, err.Error(), "unsupported manifest format")
@@ -121,7 +121,7 @@ func TestLoadPathsRejectsMultiDocumentYAML(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "realms.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("type: realm\nrealm: one\ndata:\n  realm: one\n---\ntype: realm\nrealm: two\ndata:\n  realm: two\n"), 0o644))
 
-	_, err := manifest.LoadPaths([]string{path})
+	_, err := manifest.LoadPaths(bundledSpec(t), []string{path})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), path)
 	assert.Contains(t, err.Error(), "multi-document YAML is not supported")
@@ -134,13 +134,13 @@ func TestLoadPathsUnsupportedExtension(t *testing.T) {
 	require.NoError(t, os.WriteFile(tomlPath, []byte("type = \"realm\"\n"), 0o644))
 
 	t.Run("named file is an error", func(t *testing.T) {
-		_, err := manifest.LoadPaths([]string{tomlPath})
+		_, err := manifest.LoadPaths(bundledSpec(t), []string{tomlPath})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), tomlPath)
 	})
 
 	t.Run("inside a walked directory is ignored", func(t *testing.T) {
-		loaded, err := manifest.LoadPaths([]string{tmpDir})
+		loaded, err := manifest.LoadPaths(bundledSpec(t), []string{tmpDir})
 		require.NoError(t, err)
 		assert.Len(t, loaded.Resources, 1)
 	})
@@ -171,7 +171,7 @@ func TestNormalizeRoundTripResources(t *testing.T) {
 		},
 	}
 
-	normalizedResources, normalizedRelationships := manifest.NormalizeRoundTrip(resources, nil)
+	normalizedResources, normalizedRelationships := manifest.NormalizeRoundTrip(bundledSpec(t), resources, nil)
 	require.Len(t, normalizedResources, 2)
 	assert.Nil(t, normalizedRelationships)
 	assert.Equal(t, "group", normalizedResources[0].Type)
@@ -217,7 +217,7 @@ func TestNormalizeForApplyPreservesReferencedIDs(t *testing.T) {
 		},
 	}
 
-	normalizedResources, _ := manifest.NormalizeForApply(resources, nil)
+	normalizedResources, _ := manifest.NormalizeForApply(bundledSpec(t), resources, nil)
 	require.Len(t, normalizedResources, 3)
 
 	// Find the flow and client by iterating; order is sorted by resource key.
@@ -333,7 +333,7 @@ func TestNormalizeRoundTripRelationships(t *testing.T) {
 		},
 	}
 
-	_, normalizedRelationships := manifest.NormalizeRoundTrip(resources, relationships)
+	_, normalizedRelationships := manifest.NormalizeRoundTrip(bundledSpec(t), resources, relationships)
 	require.Len(t, normalizedRelationships, 7)
 	byKind := make(map[string]manifest.RelationshipOperation, len(normalizedRelationships))
 	for _, relationship := range normalizedRelationships {
@@ -361,7 +361,7 @@ func TestNormalizeForApplyPreservesParentType(t *testing.T) {
 		ParentType: "clientscope",
 		Data:       map[string]interface{}{"id": "mapper-1", "name": "email"},
 	}}
-	normalized, _ := manifest.NormalizeForApply(resources, nil)
+	normalized, _ := manifest.NormalizeForApply(bundledSpec(t), resources, nil)
 	require.Len(t, normalized, 1)
 	assert.Equal(t, "protocolmapper", normalized[0].Type)
 	assert.Equal(t, "clientscope", normalized[0].ParentType)
@@ -426,7 +426,7 @@ func TestCompareRoundTrip(t *testing.T) {
 		},
 	}}
 
-	report := manifest.CompareRoundTrip(expectedResources, expectedRelationships, actualResources, actualRelationships)
+	report := manifest.CompareRoundTrip(bundledSpec(t), expectedResources, expectedRelationships, actualResources, actualRelationships)
 	assert.True(t, report.Match)
 	assert.Empty(t, report.UnexpectedResources)
 	assert.Empty(t, report.MissingResources)
@@ -443,7 +443,7 @@ func TestCompareRoundTrip(t *testing.T) {
 			"enabled":  false,
 		},
 	}}
-	report = manifest.CompareRoundTrip(expectedResources, nil, mismatchedActual, nil)
+	report = manifest.CompareRoundTrip(bundledSpec(t), expectedResources, nil, mismatchedActual, nil)
 	assert.False(t, report.Match)
 	assert.Len(t, report.MismatchedResources, 1)
 }
@@ -462,7 +462,7 @@ func TestCompareRoundTripIgnoresBuiltInResources(t *testing.T) {
 		{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "account"}},
 	}
 
-	report := manifest.CompareRoundTrip(expected, nil, actual, nil)
+	report := manifest.CompareRoundTrip(bundledSpec(t), expected, nil, actual, nil)
 	assert.True(t, report.Match)
 	assert.Empty(t, report.UnexpectedResources)
 }
@@ -478,7 +478,7 @@ func TestCompareRoundTripMatchReflectsUnexpectedResources(t *testing.T) {
 		{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "extra"}},
 	}
 
-	report := manifest.CompareRoundTrip(expected, nil, actual, nil)
+	report := manifest.CompareRoundTrip(bundledSpec(t), expected, nil, actual, nil)
 	assert.False(t, report.Match)
 	assert.Len(t, report.UnexpectedResources, 1)
 }
@@ -494,7 +494,7 @@ func TestParseCombinedEnvelope(t *testing.T) {
 			{"path":"demo/users/alice/groups/devs","method":"PUT"}
 		]
 	}`), 0644))
-	loaded, err := manifest.LoadPaths([]string{envelopePath})
+	loaded, err := manifest.LoadPaths(bundledSpec(t), []string{envelopePath})
 	require.NoError(t, err)
 	require.Len(t, loaded.Resources, 1)
 	require.Len(t, loaded.Relationships, 1)

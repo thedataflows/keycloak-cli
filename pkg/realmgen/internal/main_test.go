@@ -1,0 +1,14 @@
+package internal
+
+import (
+	"os"
+	"testing"
+
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
+)
+
+// TestMain limits the memory of the test process.
+func TestMain(m *testing.M) {
+	testutil.LimitMemory()
+	os.Exit(m.Run())
+}

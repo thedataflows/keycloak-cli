@@ -12,6 +12,7 @@ import (
 	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -738,10 +739,53 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 		return s.newResourceResult(resource, "unchanged", http.StatusOK, nil, "")
 	}
 	result = s.applyUpdate(operationCtx, resource)
-	if result.Action == "updated" && len(writeOnly) > 0 {
-		result.Warning = fmt.Sprintf("write-only value sent (%s): the server does not return it, so apply cannot compare it and sends it on each run", strings.Join(writeOnly, ", "))
+	if result.Action != "updated" {
+		return result
 	}
+	var warnings []string
+	if len(writeOnly) > 0 {
+		warnings = append(warnings, fmt.Sprintf("write-only value sent (%s): the server does not return it, so apply cannot compare it and sends it on each run", strings.Join(writeOnly, ", ")))
+	}
+	// A zero value of the manifest that the server did not have before the
+	// update: when the server still does not have it after the update, it does
+	// not store this value. An apply has no memory of an earlier run, so it
+	// cannot know this before the write.
+	if candidates := s.manifestOnlyZeroFields(resource, existing); resourceExists && len(candidates) > 0 {
+		if after, exists, err := s.specClient.FetchResource(operationCtx, resource); err == nil && exists {
+			if unstored := s.manifestOnlyZeroFields(resource, after); len(unstored) > 0 {
+				quoted := make([]string, len(unstored))
+				for i, field := range unstored {
+					quoted[i] = strconv.Quote(field)
+				}
+				warnings = append(warnings, fmt.Sprintf("the server does not store the zero value of %s: apply cannot compare it and sends it on each run; remove it from the manifest", strings.Join(quoted, ", ")))
+			}
+		}
+	}
+	result.Warning = strings.Join(warnings, "; ")
 	return result
+}
+
+// manifestOnlyZeroFields returns the fields of the update body that have a
+// zero value (false, 0, "", "false", "0") and that the server object does not
+// have, in sorted order. A key of a nested object has the form field.key.
+func (s *service) manifestOnlyZeroFields(resource, server Resource) []string {
+	body, _, _ := s.writeFields(resource, http.MethodPut)
+	var fields []string
+	var walk func(prefix string, want, have map[string]interface{})
+	walk = func(prefix string, want, have map[string]interface{}) {
+		for key, value := range want {
+			serverValue, has := have[key]
+			if nested, ok := value.(map[string]interface{}); ok {
+				serverNested, _ := serverValue.(map[string]interface{})
+				walk(prefix+key+".", nested, serverNested)
+			} else if !has && isZeroValue(value) {
+				fields = append(fields, prefix+key)
+			}
+		}
+	}
+	walk("", body, server.Data)
+	slices.Sort(fields)
+	return fields
 }
 
 // carriedWriteOnlyFields returns the write-only fields of the type that the
@@ -779,11 +823,8 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 	want, _ := s.Spec().WithoutVolatileFields(body).(map[string]interface{})
 	unordered := s.Spec().UnorderedFields(resource.Type)
 	merged := s.Spec().MergedFields(resource.Type)
+	serverDefaults := s.Spec().ServerDefaultKeys(resource.Type)
 	for key, value := range want {
-		// For the measurement of the zero rule: which keys it hides.
-		serverOnlyZero := func(nested string) {
-			log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("field", key).Str("key", nested).Msg("compare: a zero value that only the server has is no difference")
-		}
 		// A field that the manifest does not have keeps its value in an update.
 		server := have[key]
 		// The server merges an update into a map that the registry names as
@@ -799,7 +840,7 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 				server = kept
 			}
 		}
-		if !sameValue(value, server, slices.Contains(unordered, key), serverOnlyZero) {
+		if !sameValue(value, server, slices.Contains(unordered, key), serverDefaults[key]) {
 			log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("name", s.resourceName(resource)).Str("field", key).Msg("update: the field differs from the server")
 			return false
 		}
@@ -808,12 +849,12 @@ func (s *service) alreadySatisfied(resource, existing Resource) bool {
 }
 
 // sameSet reports whether two lists of the same length have the same items in any order.
-func sameSet(wantList, haveList []interface{}, serverOnlyZero func(key string)) bool {
+func sameSet(wantList, haveList []interface{}, serverDefaults []string) bool {
 	paired := make([]bool, len(haveList))
 	for _, item := range wantList {
 		match := -1
 		for i := range haveList {
-			if !paired[i] && sameValue(item, haveList[i], true, serverOnlyZero) {
+			if !paired[i] && sameValue(item, haveList[i], true, serverDefaults) {
 				match = i
 				break
 			}
@@ -829,14 +870,13 @@ func sameSet(wantList, haveList []interface{}, serverOnlyZero func(key string)) 
 // sameValue reports whether an update with the value want changes nothing in
 // have. An update replaces a nested object or a list as a whole, so these must
 // be equal; a null and an empty collection are the same as an absent value.
-// A value that only the server has is not a difference when it is the zero
-// value (false, 0, "", or the text "false" or "0" of an attribute): the
-// server writes that default again. A value that only the manifest has is
-// always a difference: the user set it, so it is sent. serverOnlyZero, when
-// not nil, gets each key of a zero value that only the server has. With
-// unordered, each list in the value is a set: the order of its items is not
-// a difference.
-func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key string)) bool {
+// A value that only one side has is a difference. The one exception comes
+// from the registry: serverDefaults has the keys that the server adds by
+// itself with a default (verified of an organization domain); such a key
+// that only the server has, with the zero value (false, 0, "", "false",
+// "0"), is no difference. With unordered, each list in the value is a set:
+// the order of its items is not a difference.
+func sameValue(want, have interface{}, unordered bool, serverDefaults []string) bool {
 	if isBlank(want) || isBlank(have) {
 		return isBlank(want) && isBlank(have)
 	}
@@ -847,7 +887,7 @@ func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key s
 			return false
 		}
 		for key, value := range wantTyped {
-			if !sameValue(value, haveTyped[key], unordered, serverOnlyZero) {
+			if !sameValue(value, haveTyped[key], unordered, serverDefaults) {
 				return false
 			}
 		}
@@ -855,12 +895,8 @@ func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key s
 			if _, ok := wantTyped[key]; ok || isBlank(value) {
 				continue
 			}
-			// shortcut: wrong for a nested field whose server default is not zero; then compare against the schema default.
-			if !isZeroValue(value) {
+			if !slices.Contains(serverDefaults, key) || !isZeroValue(value) {
 				return false
-			}
-			if serverOnlyZero != nil {
-				serverOnlyZero(key)
 			}
 		}
 		return true
@@ -870,10 +906,10 @@ func sameValue(want, have interface{}, unordered bool, serverOnlyZero func(key s
 			return false
 		}
 		if unordered {
-			return sameSet(wantTyped, haveTyped, serverOnlyZero)
+			return sameSet(wantTyped, haveTyped, serverDefaults)
 		}
 		for i := range wantTyped {
-			if !sameValue(wantTyped[i], haveTyped[i], false, serverOnlyZero) {
+			if !sameValue(wantTyped[i], haveTyped[i], false, serverDefaults) {
 				return false
 			}
 		}

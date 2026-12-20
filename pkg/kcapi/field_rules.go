@@ -45,9 +45,13 @@ const (
 	// FieldRuleMerged: Field of Type is a map that the server merges with its
 	// own keys. A key that only the server has is not a difference.
 	FieldRuleMerged = "merged"
+	// FieldRuleServerDefault: the server adds Key, with its zero value, to
+	// each object in Field of Type. A Key that only the server has, with a
+	// zero value, is not a difference.
+	FieldRuleServerDefault = "server-default"
 )
 
-var fieldRuleRoles = []string{FieldRuleReference, FieldRuleDeferred, FieldRuleOwnedParent, FieldRuleOwner, FieldRuleParentAddress, FieldRuleIDAlias, FieldRuleUnordered, FieldRuleNotPortable, FieldRuleFullRepresentation, FieldRuleOmitOnCreate, FieldRuleMerged}
+var fieldRuleRoles = []string{FieldRuleReference, FieldRuleDeferred, FieldRuleOwnedParent, FieldRuleOwner, FieldRuleParentAddress, FieldRuleIDAlias, FieldRuleUnordered, FieldRuleNotPortable, FieldRuleFullRepresentation, FieldRuleOmitOnCreate, FieldRuleMerged, FieldRuleServerDefault}
 
 // The roles of a query parameter rule. A rule gives the name of the query
 // parameter that has the role in Keycloak; the spec does not say which
@@ -156,6 +160,8 @@ func defaultFieldRules() []FieldRule {
 		{Role: FieldRuleFullRepresentation, Type: "organization"},
 		// The server adds its own keys to the attributes of a realm.
 		{Role: FieldRuleMerged, Type: "realm", Field: "attributes"},
+		// The server adds verified=false to each domain of an organization.
+		{Role: FieldRuleServerDefault, Type: "organization", Field: "domains", Key: "verified"},
 		{Role: FieldRuleDeferred, Type: "realm", Field: "defaultRole", Target: "role"},
 		// The service account user of a client is not in the user list.
 		{Role: FieldRuleOwnedParent, Type: "client", When: "serviceAccountsEnabled", Target: "user", Path: "/clients/{client-uuid}/service-account-user"},
@@ -334,6 +340,18 @@ func (s *Spec) OmitOnCreateFields(resourceType string) []string {
 		}
 	}
 	return fields
+}
+
+// ServerDefaultKeys returns, for each field of resourceType, the keys that
+// the server adds with a zero value to the objects in the field.
+func (s *Spec) ServerDefaultKeys(resourceType string) map[string][]string {
+	keys := make(map[string][]string)
+	for _, rule := range s.fieldRules(FieldRuleServerDefault) {
+		if rule.Type == resourceType {
+			keys[rule.Field] = append(keys[rule.Field], rule.Key)
+		}
+	}
+	return keys
 }
 
 // MergedFields returns the map fields of resourceType that the server merges

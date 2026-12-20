@@ -333,7 +333,7 @@ func TestConformance_CanonicalExportKeepsIDOfAmbiguousName(t *testing.T) {
 		rel.Kind = "user-group-membership"
 		return rel
 	}
-	_, relationships := manifest.NormalizeForApply(resources, []manifest.RelationshipOperation{membership(child), membership(top), membership(ops)})
+	_, relationships := manifest.NormalizeForApply(bundledSpec(t), resources, []manifest.RelationshipOperation{membership(child), membership(top), membership(ops)})
 	var paths []string
 	for _, rel := range relationships {
 		paths = append(paths, rel.Path)

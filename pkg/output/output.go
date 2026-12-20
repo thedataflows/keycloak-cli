@@ -14,6 +14,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
@@ -104,12 +105,14 @@ func WriteApplyResults(writer io.Writer, results []manifest.ApplyResult, format 
 	}
 }
 
-func WriteComparisonReport(writer io.Writer, report manifest.ComparisonReport, format string) error {
+// WriteComparisonReport writes the report. spec gives the display name of
+// each resource in the table format.
+func WriteComparisonReport(writer io.Writer, spec *kcapi.Spec, report manifest.ComparisonReport, format string) error {
 	switch format {
 	case "json", "yaml", "toml":
 		return WritePayload(writer, report, format)
 	case "table", "":
-		return writeComparisonReportTable(writer, report)
+		return writeComparisonReportTable(writer, spec, report)
 	default:
 		return fmt.Errorf("unsupported format: %s", format)
 	}
@@ -140,18 +143,20 @@ func SanitizeResources(resources []manifest.Resource, excludeFields []string) []
 	return sanitized
 }
 
-func WriteResourceTable(writer io.Writer, resources []manifest.Resource, detailed bool) error {
+// WriteResourceTable writes the resources as a table. spec gives the display
+// name of each resource (the identity table of the spec of the resources).
+func WriteResourceTable(writer io.Writer, spec *kcapi.Spec, resources []manifest.Resource, detailed bool) error {
 	if detailed {
 		rows := make([][]string, len(resources))
 		for idx, resource := range resources {
-			rows[idx] = []string{tableDisplayName(resource), resource.Type, objectDetails(resource)}
+			rows[idx] = []string{tableDisplayName(spec, resource), resource.Type, objectDetails(resource)}
 		}
 		return writeTabTable(writer, "NAME\tTYPE\tDETAILS", rows)
 	}
 
 	rows := make([][]string, len(resources))
 	for idx, resource := range resources {
-		rows[idx] = []string{tableDisplayName(resource), resource.Type}
+		rows[idx] = []string{tableDisplayName(spec, resource), resource.Type}
 	}
 	return writeTabTable(writer, "NAME\tTYPE", rows)
 }
@@ -203,7 +208,7 @@ func stringSliceToAny(values []string) []any {
 	return result
 }
 
-func writeComparisonReportTable(writer io.Writer, report manifest.ComparisonReport) error {
+func writeComparisonReportTable(writer io.Writer, spec *kcapi.Spec, report manifest.ComparisonReport) error {
 	table := tabwriter.NewWriter(writer, 0, 0, 2, ' ', 0)
 	defer table.Flush()
 
@@ -218,13 +223,13 @@ func writeComparisonReportTable(writer io.Writer, report manifest.ComparisonRepo
 		return fmt.Errorf("write comparison row: %w", err)
 	}
 
-	if err := writeReportSection(writer, "Missing Resources", report.MissingResources, func(w io.Writer) error { return WriteResourceTable(w, report.MissingResources, true) }); err != nil {
+	if err := writeReportSection(writer, "Missing Resources", report.MissingResources, func(w io.Writer) error { return WriteResourceTable(w, spec, report.MissingResources, true) }); err != nil {
 		return err
 	}
-	if err := writeReportSection(writer, "Mismatched Resources", report.MismatchedResources, func(w io.Writer) error { return writeMismatchedResourceTable(w, report.MismatchedResources) }); err != nil {
+	if err := writeReportSection(writer, "Mismatched Resources", report.MismatchedResources, func(w io.Writer) error { return writeMismatchedResourceTable(w, spec, report.MismatchedResources) }); err != nil {
 		return err
 	}
-	if err := writeReportSection(writer, "Unexpected Resources", report.UnexpectedResources, func(w io.Writer) error { return WriteResourceTable(w, report.UnexpectedResources, true) }); err != nil {
+	if err := writeReportSection(writer, "Unexpected Resources", report.UnexpectedResources, func(w io.Writer) error { return WriteResourceTable(w, spec, report.UnexpectedResources, true) }); err != nil {
 		return err
 	}
 	if err := writeReportSection(writer, "Missing Relationships", report.MissingRelationships, func(w io.Writer) error { return WriteRelationshipTable(w, report.MissingRelationships) }); err != nil {
@@ -247,14 +252,14 @@ func writeReportSection[T any](writer io.Writer, title string, items []T, write 
 	return write(writer)
 }
 
-func writeMismatchedResourceTable(writer io.Writer, mismatches []manifest.ResourceMismatch) error {
+func writeMismatchedResourceTable(writer io.Writer, spec *kcapi.Spec, mismatches []manifest.ResourceMismatch) error {
 	mismatchTable := tabwriter.NewWriter(writer, 0, 0, 2, ' ', 0)
 	defer mismatchTable.Flush()
 	if _, err := fmt.Fprintln(mismatchTable, "RESOURCE\tEXPECTED\tACTUAL"); err != nil {
 		return fmt.Errorf("write mismatched resource header: %w", err)
 	}
 	for _, mismatch := range mismatches {
-		if _, err := fmt.Fprintf(mismatchTable, "%s\t%s\t%s\n", tableDisplayName(mismatch.Expected), objectDetails(mismatch.Expected), objectDetails(mismatch.Actual)); err != nil {
+		if _, err := fmt.Fprintf(mismatchTable, "%s\t%s\t%s\n", tableDisplayName(spec, mismatch.Expected), objectDetails(mismatch.Expected), objectDetails(mismatch.Actual)); err != nil {
 			return fmt.Errorf("write mismatched resource row: %w", err)
 		}
 	}
@@ -315,9 +320,9 @@ func objectDetails(resource manifest.Resource) string {
 	return string(encoded)
 }
 
-func tableDisplayName(resource manifest.Resource) string {
-	name := resource.DisplayName()
-	if resource.Type == "realm" {
+func tableDisplayName(spec *kcapi.Spec, resource manifest.Resource) string {
+	name := spec.DisplayNameOf(resource)
+	if resource.Type == spec.RootType() {
 		return name
 	}
 
@@ -333,8 +338,9 @@ func tableDisplayName(resource manifest.Resource) string {
 
 // WriteResourcesToDir writes one file per resource into dir, plus an optional
 // relationships file. Each resource is wrapped as a single-resource manifest so
-// it round-trips through apply.
-func WriteResourcesToDir(dir string, resources []manifest.Resource,
+// it round-trips through apply. spec gives the identifier of each resource
+// for its file name (the identity table of the spec of the resources).
+func WriteResourcesToDir(dir string, spec *kcapi.Spec, resources []manifest.Resource,
 	relationships []manifest.RelationshipOperation, format string, force bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create directory %s: %w", dir, err)
@@ -345,9 +351,9 @@ func WriteResourcesToDir(dir string, resources []manifest.Resource,
 	}
 	used := make(map[string]struct{})
 	for i, r := range resources {
-		name := safeFileName(r.Realm, r.Type, r.Identifier())
+		name := safeFileName(r.Realm, r.Type, spec.IdentifierOf(r))
 		if name == "" {
-			name = safeFileName(r.Realm, r.Type, r.DisplayName())
+			name = safeFileName(r.Realm, r.Type, spec.DisplayNameOf(r))
 		}
 		if name == "" {
 			name = fmt.Sprintf("resource-%d", i)

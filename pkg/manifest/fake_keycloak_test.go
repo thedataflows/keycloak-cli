@@ -63,6 +63,10 @@ type fakeKeycloak struct {
 	// reorderLists makes the fake show the fields of fakeSetFields in reverse
 	// order: Keycloak keeps them as a set and does not keep their order.
 	reorderLists bool
+	// dropZeroFields are top-level fields that the fake does not store when
+	// their value is the zero value ("" or false), as Keycloak does for some
+	// fields: a GET then does not show the field.
+	dropZeroFields []string
 }
 
 // fakeRequest is one entry of the request log.
@@ -107,9 +111,37 @@ func newFakeKeycloak(t testing.TB) *fakeKeycloak {
 	return newFakeKeycloakWithSpec(t, testutil.KeycloakSpecPath(t))
 }
 
+// fakeShapes holds the path templates of a spec file, read one time for the
+// test binary: the fakes of one spec share them and do not change them.
+var fakeShapes struct {
+	mu     sync.Mutex
+	byPath map[string]*fakeShape
+}
+
+type fakeShape struct {
+	templates []fakeTemplate
+	creatable map[string]bool
+}
+
 // newFakeKeycloakWithSpec starts the fake on the spec of the file.
 func newFakeKeycloakWithSpec(t testing.TB, specPath string) *fakeKeycloak {
 	t.Helper()
+	fk := &fakeKeycloak{
+		t:           t,
+		collections: map[string][]map[string]interface{}{},
+		links:       map[string][]string{},
+		byID:        map[string]map[string]interface{}{},
+		home:        map[string]string{},
+		idPrefix:    "00000000",
+	}
+	fakeShapes.mu.Lock()
+	defer fakeShapes.mu.Unlock()
+	if shape, ok := fakeShapes.byPath[specPath]; ok {
+		fk.templates, fk.creatable = shape.templates, shape.creatable
+		fk.server = httptest.NewServer(http.HandlerFunc(fk.serve))
+		t.Cleanup(fk.server.Close)
+		return fk
+	}
 	raw, err := os.ReadFile(specPath)
 	require.NoError(t, err)
 	var spec struct {
@@ -124,15 +156,7 @@ func newFakeKeycloakWithSpec(t testing.TB, specPath string) *fakeKeycloak {
 	}
 	require.NoError(t, json.Unmarshal(raw, &spec))
 
-	fk := &fakeKeycloak{
-		t:           t,
-		creatable:   map[string]bool{},
-		collections: map[string][]map[string]interface{}{},
-		links:       map[string][]string{},
-		byID:        map[string]map[string]interface{}{},
-		home:        map[string]string{},
-		idPrefix:    "00000000",
-	}
+	fk.creatable = map[string]bool{}
 	for path, item := range spec.Paths {
 		tmpl := fakeTemplate{path: path, segments: strings.Split(strings.Trim(path, "/"), "/"), methods: map[string]bool{}, bodyFields: map[string]map[string]bool{}}
 		for method, op := range item {
@@ -182,6 +206,10 @@ func newFakeKeycloakWithSpec(t testing.TB, specPath string) *fakeKeycloak {
 			fk.creatable[parent] = true
 		}
 	}
+	if fakeShapes.byPath == nil {
+		fakeShapes.byPath = map[string]*fakeShape{}
+	}
+	fakeShapes.byPath[specPath] = &fakeShape{templates: fk.templates, creatable: fk.creatable}
 	fk.server = httptest.NewServer(http.HandlerFunc(fk.serve))
 	t.Cleanup(fk.server.Close)
 	return fk
@@ -484,6 +512,7 @@ func (fk *fakeKeycloak) item(w http.ResponseWriter, method string, object map[st
 				object[key] = value
 			}
 		}
+		fk.dropZero(object)
 		// As Keycloak: a realm keeps the attributes that the server made.
 		if attributes, ok := object["attributes"].(map[string]interface{}); ok && fk.serverDefaults && object["realm"] != nil {
 			attributes["cibaBackchannelTokenDeliveryMode"] = "poll"
@@ -667,6 +696,7 @@ func (fk *fakeKeycloak) mappings(canon string) map[string]interface{} {
 
 // create stores a new object in the collection.
 func (fk *fakeKeycloak) create(w http.ResponseWriter, collection string, object map[string]interface{}) {
+	fk.dropZero(object)
 	name := collection[strings.LastIndex(collection, "/")+1:]
 	if field, ok := fakeUniqueNames[name]; ok {
 		for _, existing := range fk.collections[collection] {
@@ -732,6 +762,15 @@ func (fk *fakeKeycloak) create(w http.ResponseWriter, collection string, object 
 	}
 	w.Header().Set("Location", fk.server.URL+"/"+collection+"/"+fakeKey(collection, object))
 	w.WriteHeader(http.StatusCreated)
+}
+
+// dropZero removes the fields of dropZeroFields that have the zero value.
+func (fk *fakeKeycloak) dropZero(object map[string]interface{}) {
+	for _, field := range fk.dropZeroFields {
+		if value, ok := object[field]; ok && (value == "" || value == false) {
+			delete(object, field)
+		}
+	}
 }
 
 // fakeBuiltInClient is the client that the fake makes with each realm when serverDefaults is set.

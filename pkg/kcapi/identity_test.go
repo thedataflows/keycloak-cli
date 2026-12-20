@@ -35,59 +35,44 @@ overrides:
 }
 
 func TestApplyFieldOverrides(t *testing.T) {
-	origVolatile := cloneStringSliceMap(defaultVolatileFields)
-	origWriteOnly := cloneStringSliceMap(defaultWriteOnlyFields)
-	t.Cleanup(func() {
-		defaultVolatileFields = origVolatile
-		defaultWriteOnlyFields = origWriteOnly
-	})
-
-	err := ApplyFieldOverrides([]FieldOverride{
+	k := newKnowledge()
+	err := k.applyFieldOverrides([]FieldOverride{
 		{Type: "user", AddVolatile: []string{"customField"}, RemoveVolatile: []string{"origin"}, AddWriteOnly: []string{"totp"}},
 	})
 	require.NoError(t, err)
 
-	volatile := defaultVolatileFields["user"]
+	volatile := k.volatile["user"]
 	assert.Contains(t, volatile, "customField")
 	assert.NotContains(t, volatile, "origin")
 
-	writeOnly := defaultWriteOnlyFields["user"]
+	writeOnly := k.writeOnly["user"]
 	assert.Contains(t, writeOnly, "totp")
+	assert.Contains(t, defaultVolatileFields["user"], "origin", "the built-in table does not change")
 }
 
 func TestApplyFieldOverridesRequiresType(t *testing.T) {
-	err := ApplyFieldOverrides([]FieldOverride{{AddVolatile: []string{"x"}}})
+	err := newKnowledge().applyFieldOverrides([]FieldOverride{{AddVolatile: []string{"x"}}})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "type")
 }
 
-func TestInstallDefaultFieldOverridesMissingFileIsNoOp(t *testing.T) {
-	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(t.TempDir(), "spec.json")))
+func TestLoadKnowledge_MissingFilesGiveTheDefaults(t *testing.T) {
+	k, err := loadKnowledge(filepath.Join(t.TempDir(), "spec.json"))
+	require.NoError(t, err)
+	assert.Equal(t, newKnowledge().identifiers, k.identifiers)
 }
 
-func TestInstallDefaultFieldOverridesWiresManifest(t *testing.T) {
-	origVolatile := cloneStringSliceMap(defaultVolatileFields)
-	origWriteOnly := cloneStringSliceMap(defaultWriteOnlyFields)
-	t.Cleanup(func() {
-		defaultVolatileFields = origVolatile
-		defaultWriteOnlyFields = origWriteOnly
-	})
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, "field-overrides.yaml")
-	data := []byte(`
+func TestFieldOverridesFile_ChangesTheStripOfItsSpec(t *testing.T) {
+	spec := tablesSpec(t, map[string]string{"field-overrides.yaml": `
 overrides:
   - type: user
     addVolatile:
       - wiredField
     addWriteOnly:
       - wiredSecret
-`)
-	require.NoError(t, os.WriteFile(path, data, 0o644))
+`})
 
-	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(dir, "missing.spec.json")))
-
-	stripped := currentSpec.StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
+	stripped := spec.StripVolatileFields(Resource{Type: "user", Data: map[string]interface{}{
 		"username":    "alice",
 		"wiredField":  "x",
 		"wiredSecret": "y",
@@ -96,10 +81,8 @@ overrides:
 	assert.NotContains(t, stripped.Data, "wiredSecret")
 }
 
-func TestInstallDefaultFieldOverridesWiresDefaultsWhenFileMissing(t *testing.T) {
-	require.NoError(t, InstallDefaultFieldOverrides(filepath.Join(t.TempDir(), "missing.spec.json")))
-
-	stripped := currentSpec.StripVolatileFields(Resource{Type: "identityprovider", Data: map[string]interface{}{
+func TestStripVolatileFields_DefaultTables(t *testing.T) {
+	stripped := defaultsSpec().StripVolatileFields(Resource{Type: "identityprovider", Data: map[string]interface{}{
 		"alias": "idp-1",
 		"types": []string{"USER_AUTHENTICATION"},
 		"config": map[string]interface{}{

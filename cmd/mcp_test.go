@@ -24,6 +24,7 @@ import (
 var mcpBinary string
 
 func TestMain(m *testing.M) {
+	testutil.LimitMemory()
 	dir, err := os.MkdirTemp("", "kcc-mcp-smoke-*")
 	if err != nil {
 		panic(err)

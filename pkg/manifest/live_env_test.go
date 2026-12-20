@@ -40,6 +40,9 @@ const (
 	// liveStaleAfter is longer than one run of all live tests: an older
 	// throwaway realm is of a run that stopped.
 	liveStaleAfter = 2 * time.Hour
+	// liveCostBudget is the largest number of GET requests of one export
+	// fetch of a realm that the live tests read.
+	liveCostBudget = 8000
 )
 
 // liveTick limits all live tests together to 8 requests per second.
@@ -180,8 +183,22 @@ func newLiveEnv(t *testing.T) *liveEnv {
 			env.deleteRealm(t, realm)
 		}
 	}
-	t.Cleanup(func() { t.Logf("requests by method: %v", transport.snapshot()) })
+	t.Cleanup(func() {
+		t.Logf("requests by method: %v; peak resident memory of the test process: %s", transport.snapshot(), livePeakMemory())
+	})
 	return env
+}
+
+// livePeakMemory returns the peak resident memory of this process (VmHWM of
+// /proc/self/status), or "unknown" on a system without that file.
+func livePeakMemory() string {
+	status, _ := os.ReadFile("/proc/self/status")
+	for _, line := range strings.Split(string(status), "\n") {
+		if value, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return "unknown"
 }
 
 // serverRealms returns the names of all realms of the server.
@@ -192,7 +209,7 @@ func (e *liveEnv) serverRealms(t *testing.T) []string {
 	require.Empty(t, report.Failures)
 	var realms []string
 	for _, realm := range report.Resources {
-		realms = append(realms, realm.Name())
+		realms = append(realms, e.svc.Spec().NameOf(realm))
 	}
 	sort.Strings(realms)
 	return realms
@@ -317,9 +334,9 @@ func liveWriteJSON(t *testing.T, path string, payload interface{}) {
 	require.NoError(t, os.WriteFile(path, buffer.Bytes(), 0o600))
 }
 
-func liveLoad(t *testing.T, path string) manifest.LoadResult {
+func (e *liveEnv) load(t *testing.T, path string) manifest.LoadResult {
 	t.Helper()
-	loaded, err := manifest.LoadPaths([]string{path})
+	loaded, err := manifest.LoadPaths(e.svc.Spec(), []string{path})
 	require.NoError(t, err)
 	return loaded
 }
@@ -328,7 +345,7 @@ func liveLoad(t *testing.T, path string) manifest.LoadResult {
 // the test log. The second result is the number of write requests.
 func (e *liveEnv) apply(t *testing.T, path string, options manifest.ApplyOptions) (manifest.ApplyReport, int) {
 	t.Helper()
-	return e.applyLoaded(t, liveLoad(t, path), options)
+	return e.applyLoaded(t, e.load(t, path), options)
 }
 
 func (e *liveEnv) applyLoaded(t *testing.T, loaded manifest.LoadResult, options manifest.ApplyOptions) (manifest.ApplyReport, int) {
@@ -380,7 +397,7 @@ func (e *liveEnv) assertUpdatedHaveWriteOnlyValue(t *testing.T, loaded manifest.
 		fields, err := e.svc.Spec().WriteOnlyFields(result.Resource)
 		require.NoError(t, err)
 		index := slices.IndexFunc(loaded.Resources, func(resource manifest.Resource) bool {
-			return resource.Type == result.Resource && (resource.Name() == result.Name || resource.DisplayName() == result.Name)
+			return resource.Type == result.Resource && (e.svc.Spec().NameOf(resource) == result.Name || e.svc.Spec().DisplayNameOf(resource) == result.Name)
 		})
 		if index < 0 || !liveHasKey(loaded.Resources[index].Data, fields) {
 			t.Errorf("updated again with no write-only value (%v) in the manifest: %s %q", fields, result.Resource, result.Name)
@@ -388,9 +405,16 @@ func (e *liveEnv) assertUpdatedHaveWriteOnlyValue(t *testing.T, loaded manifest.
 	}
 }
 
-// export fetches the core types of the realm with relationships at depth 2
-// and writes the canonical export to a file, as fetch --canonicalize does.
+// export writes the canonical export of the realm to a JSON file.
 func (e *liveEnv) export(t *testing.T, realm string) string {
+	t.Helper()
+	return e.exportAs(t, realm, "json")
+}
+
+// exportAs fetches the core types of the realm with relationships at depth 2
+// and writes the canonical export to a file of the format (json or yaml), as
+// fetch --canonicalize does.
+func (e *liveEnv) exportAs(t *testing.T, realm, format string) string {
 	t.Helper()
 	before := e.transport.snapshot()[http.MethodGet]
 	report, err := e.svc.Fetch(context.Background(), manifest.FetchQuery{Realm: realm, Resources: liveCoreTypes, IncludeRelationships: true, Depth: 2})
@@ -403,14 +427,16 @@ func (e *liveEnv) export(t *testing.T, realm string) string {
 		}
 		t.Errorf("fetch failure in realm %s: %s", realm, failure)
 	}
-	resources, relationships := manifest.NormalizeForApply(report.Resources, report.Relationships, report.RealmIDs...)
+	resources, relationships := manifest.NormalizeForApply(e.svc.Spec(), report.Resources, report.Relationships, report.RealmIDs...)
 	resources = output.SanitizeResources(resources, []string{"containerId"})
 	var payload interface{} = map[string]interface{}{"resources": resources, "relationships": relationships}
 	if len(relationships) == 0 {
 		payload = map[string]interface{}{"resources": resources}
 	}
-	path := filepath.Join(t.TempDir(), "export.json")
-	liveWriteJSON(t, path, payload)
+	path := filepath.Join(t.TempDir(), "export."+format)
+	var buffer bytes.Buffer
+	require.NoError(t, output.WritePayload(&buffer, payload, format))
+	require.NoError(t, os.WriteFile(path, buffer.Bytes(), 0o600))
 	t.Logf("export of %s: %d resources, %d relationships, %d optional collections absent, %d GET requests", realm, len(resources), len(relationships), absent, e.transport.snapshot()[http.MethodGet]-before)
 	return path
 }
@@ -465,13 +491,13 @@ func liveDifferentFields(left, right map[string]interface{}) []string {
 
 // liveExportDiff returns the difference classes between two loaded exports,
 // in any order of their objects. An empty result means equal exports.
-func liveExportDiff(first, second manifest.LoadResult) []string {
+func liveExportDiff(spec *kcapi.Spec, first, second manifest.LoadResult) []string {
 	encode := func(value interface{}) string {
 		data, _ := json.Marshal(value)
 		return string(data)
 	}
 	name := func(resource manifest.Resource) string {
-		return resource.Type + "<" + resource.ParentType + " " + resource.DisplayName()
+		return resource.Type + "<" + resource.ParentType + " " + spec.DisplayNameOf(resource)
 	}
 	items := func(loaded manifest.LoadResult) (map[string]int, map[string]string, map[string]manifest.Resource) {
 		counts := make(map[string]int)
@@ -503,7 +529,7 @@ func liveExportDiff(first, second manifest.LoadResult) []string {
 			if resource, ok := byName[label]; ok {
 				label = resource.Type + "<" + resource.ParentType
 				if pair, paired := otherByName[class[key]]; paired {
-					label += fmt.Sprintf(" %q", resource.DisplayName())
+					label += fmt.Sprintf(" %q", spec.DisplayNameOf(resource))
 					for _, field := range liveDifferentFields(resource.Data, pair.Data) {
 						label += fmt.Sprintf(" field %s=%.300v", field, resource.Data[field])
 					}
@@ -544,9 +570,9 @@ func (e *liveEnv) logDifferences(t *testing.T, loaded manifest.LoadResult, realm
 			if id, _ := want.Data["id"].(string); id != "" {
 				return have.Type == want.Type && have.Data["id"] == id
 			}
-			return have.Type == want.Type && have.DisplayName() == want.DisplayName() && have.Data["providerId"] == want.Data["providerId"] && have.Data["subType"] == want.Data["subType"]
+			return have.Type == want.Type && e.svc.Spec().DisplayNameOf(have) == e.svc.Spec().DisplayNameOf(want) && have.Data["providerId"] == want.Data["providerId"] && have.Data["subType"] == want.Data["subType"]
 		})
-		label := fmt.Sprintf("%s %q providerType=%v providerId=%v", want.Type, want.DisplayName(), want.Data["providerType"], want.Data["providerId"])
+		label := fmt.Sprintf("%s %q providerType=%v providerId=%v", want.Type, e.svc.Spec().DisplayNameOf(want), want.Data["providerType"], want.Data["providerId"])
 		if index < 0 {
 			t.Logf("difference: %s is not in the fetch", label)
 			continue

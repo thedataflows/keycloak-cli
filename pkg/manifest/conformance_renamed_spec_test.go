@@ -101,7 +101,7 @@ func manifestScenarioRequests(t *testing.T, specPath string) []string {
 	// the parent client as the spec in use names it.
 	var writer map[string]interface{}
 	for _, resource := range fetched.Resources {
-		if resource.Type == "role" && resource.Name() == "reader" {
+		if resource.Type == "role" && service.Spec().NameOf(resource) == "reader" {
 			writer = maps.Clone(resource.Data)
 		}
 	}

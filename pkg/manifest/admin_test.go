@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
@@ -258,12 +260,43 @@ func newServiceForTest(t *testing.T, baseURL string) manifest.Service {
 	require.NoError(t, os.Setenv("KEYCLOAK_REFRESH_TOKEN", ""))
 
 	service, err := manifest.NewService(manifest.Config{
-		BaseURL:  baseURL,
-		SpecPath: testutil.KeycloakSpecPath(t),
-		Timeout:  time.Second,
+		BaseURL: baseURL,
+		Spec:    bundledSpec(t),
+		Timeout: time.Second,
 	})
 	require.NoError(t, err)
 	return service
+}
+
+var bundled struct {
+	once sync.Once
+	spec *kcapi.Spec
+	err  error
+}
+
+// bundledSpec returns the bundled spec with its registry. The test binary
+// loads it one time: a parsed spec is large, and it does not change after
+// the load, so all services on the bundled spec share it.
+func bundledSpec(t testing.TB) *kcapi.Spec {
+	t.Helper()
+	bundled.once.Do(func() {
+		var service manifest.Service
+		service, bundled.err = manifest.NewService(manifest.Config{BaseURL: "http://unused.invalid", SpecPath: testutil.KeycloakSpecPath(t)})
+		if bundled.err == nil {
+			bundled.spec = service.Spec()
+		}
+	})
+	require.NoError(t, bundled.err)
+	return bundled.spec
+}
+
+// TestNewService_UsesTheGivenSpec: a service with Config.Spec uses that
+// loaded spec and reads no spec file.
+func TestNewService_UsesTheGivenSpec(t *testing.T) {
+	spec := bundledSpec(t)
+	service, err := manifest.NewService(manifest.Config{BaseURL: "http://unused.invalid", Spec: spec, SpecPath: "/no/such/file.json"})
+	require.NoError(t, err)
+	assert.Same(t, spec, service.Spec())
 }
 
 func validAccessToken() string {

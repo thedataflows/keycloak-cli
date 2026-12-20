@@ -3,31 +3,71 @@
 package testutil
 
 import (
+	"fmt"
+	"os"
 	"runtime/debug"
-	"syscall"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 )
 
 const (
-	addressSpaceLimit = 10 << 30 // hard limit of the address space of a test process
-	heapLimit         = 8 << 30  // soft limit of the Go heap: the collector works harder before the hard limit
+	residentLimit = 2 << 30    // hard stop: resident memory of a test process
+	heapLimit     = 1500 << 20 // soft limit of the Go heap: the collector works harder before the hard stop
+	watchInterval = 100 * time.Millisecond
 )
+
+var watchOnce sync.Once
 
 // LimitMemory limits the memory of the test process, so that a test that
 // keeps too much memory fails and does not take the memory of the machine.
-// It sets the address space limit (RLIMIT_AS) to 10 GiB, or keeps a lower
-// limit that the process already has, and the Go memory limit to 8 GiB.
-// Call it first in TestMain of a package that loads the spec many times.
+// It sets the Go memory limit to 1500 MiB and starts a watchdog that reads
+// the resident memory of the process each 100 ms and stops the process with
+// a message when it is over 2 GiB. An address space limit (RLIMIT_AS) of
+// this size is not possible: the race detector needs more address space.
+// Call it first in TestMain of a package that loads the spec. The watchdog
+// runs until the test process ends.
 func LimitMemory() {
 	debug.SetMemoryLimit(heapLimit)
-	var limit syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_AS, &limit); err != nil {
-		return
+	watchOnce.Do(func() {
+		go watchMemory(residentLimit, watchInterval, make(chan struct{}), func(message string) {
+			fmt.Fprintln(os.Stderr, "FAIL: "+message)
+			os.Exit(2)
+		})
+	})
+}
+
+// watchMemory reads the resident memory at each interval. When it is over
+// limit, it calls stop one time with a message that names the limit and the
+// measured value, and returns. It also returns when done is closed.
+func watchMemory(limit uint64, interval time.Duration, done <-chan struct{}, stop func(message string)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if rss, ok := residentMemory(); ok && rss > limit {
+			stop(fmt.Sprintf("resident memory of the test process is %d MiB, over the limit of %d MiB: find what holds the memory, do not raise the limit", rss>>20, limit>>20))
+			return
+		}
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+		}
 	}
-	if limit.Max > addressSpaceLimit {
-		limit.Max = addressSpaceLimit
+}
+
+// residentMemory returns VmRSS of this process in bytes.
+func residentMemory() (uint64, bool) {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0, false
 	}
-	if limit.Cur > limit.Max {
-		limit.Cur = limit.Max
+	for _, line := range strings.Split(string(status), "\n") {
+		if value, found := strings.CutPrefix(line, "VmRSS:"); found {
+			kb, err := strconv.ParseUint(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "kB")), 10, 64)
+			return kb << 10, err == nil
+		}
 	}
-	_ = syscall.Setrlimit(syscall.RLIMIT_AS, &limit)
+	return 0, false
 }

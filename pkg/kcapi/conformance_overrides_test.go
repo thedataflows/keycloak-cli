@@ -2,10 +2,11 @@ package kcapi
 
 import (
 	"context"
-	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,37 +32,31 @@ const disableUserGroupMembership = "overrides:\n  - name: user-group-membership\
 // the spec. A client that New makes from a spec path obeys them, also after
 // a Reload.
 func TestNew_PathSourceReadsOverrideFiles(t *testing.T) {
-	restoreDefaultRegistry(t)
-	restoreFieldState(t)
-	restoreBuiltIns(t)
 	path := specDir(t, map[string]string{"relationship-overrides.yaml": disableUserGroupMembership})
 
 	client, err := New(Config{BaseURL: "http://keycloak.invalid", Spec: SpecSource{Path: path}, Auth: staticTokenProvider("x")})
 	require.NoError(t, err)
-	_, inUse := DefaultRegistry().ByName("user-group-membership")
+	_, inUse := client.Spec().Registry().ByName("user-group-membership")
 	assert.False(t, inUse, "the override file disables the kind")
 
-	defaultRelationshipRegistry = newDefaultRegistry()
+	before := client.Spec()
 	require.NoError(t, client.Reload(context.Background()))
-	_, inUse = DefaultRegistry().ByName("user-group-membership")
+	require.NotSame(t, before, client.Spec())
+	_, inUse = client.Spec().Registry().ByName("user-group-membership")
 	assert.False(t, inUse, "a reload reads the override file again")
 }
 
 // K4d: the user changes and disables the curated names of the edges with
 // the edgeNames map of relationship-overrides.yaml.
-func TestInstallDefaultRegistry_EdgeNamesFollowTheOverrideFile(t *testing.T) {
-	restoreDefaultRegistry(t)
-	path := specDir(t, map[string]string{"relationship-overrides.yaml": "edgeNames:\n  users->groups: membership\n  users->federated-identity: \"\"\n"})
-	spec, err := NewSpec(path)
-	require.NoError(t, err)
-	require.NoError(t, InstallDefaultRegistry(path, spec))
+func TestRelationshipOverridesFile_EdgeNames(t *testing.T) {
+	registry := tablesSpec(t, map[string]string{"relationship-overrides.yaml": "edgeNames:\n  users->groups: membership\n  users->federated-identity: \"\"\n"}).Registry()
 
-	name, ok := displayOverride(DefaultRegistry(), "users", "groups")
+	name, ok := displayOverride(registry, "users", "groups")
 	assert.True(t, ok)
 	assert.Equal(t, "membership", name)
-	_, ok = displayOverride(DefaultRegistry(), "users", "federated-identity")
+	_, ok = displayOverride(registry, "users", "federated-identity")
 	assert.False(t, ok, "an empty name disables the entry")
-	name, _ = displayOverride(DefaultRegistry(), "clients", "default-client-scopes")
+	name, _ = displayOverride(registry, "clients", "default-client-scopes")
 	assert.Equal(t, "client-default-scope", name, "the other entries stay")
 }
 
@@ -70,13 +65,6 @@ func TestInstallDefaultRegistry_EdgeNamesFollowTheOverrideFile(t *testing.T) {
 // files. A later client does not change them. The reads of one client are
 // safe while an other client is made (run with -race).
 func TestConformance_TwoClientsKeepTheirOwnOverrides(t *testing.T) {
-	restoreDefaultRegistry(t)
-	restoreFieldState(t)
-	restoreBuiltIns(t)
-	identifiers, display, names, sortKeys := maps.Clone(defaultIdentifierFields), maps.Clone(defaultDisplayFields), nameFields, listSortKeys
-	t.Cleanup(func() {
-		defaultIdentifierFields, defaultDisplayFields, nameFields, listSortKeys = identifiers, display, names, sortKeys
-	})
 	pathA := specDir(t, map[string]string{
 		"relationship-overrides.yaml": disableUserGroupMembership + "fieldRules:\n  - role: reference\n    type: user\n    field: serviceAccountClientId\n    disabled: true\nqueryParams:\n  search: \"\"\n",
 		"field-overrides.yaml":        "overrides:\n  - type: client\n    identifiers: [name]\n    display: name\n    addVolatile: [description]\n",
@@ -133,17 +121,10 @@ func TestConformance_TwoClientsKeepTheirOwnOverrides(t *testing.T) {
 	wg.Wait()
 }
 
-// A reload installs the override files again while other goroutines read
-// through the package-level forms (the MCP server reloads during a fetch).
-// The tables are built aside and published in one step: run with -race.
-func TestReload_WhilePackageLevelReadersRun(t *testing.T) {
-	restoreDefaultRegistry(t)
-	restoreFieldState(t)
-	restoreBuiltIns(t)
-	identifiers, display, names, sortKeys := maps.Clone(defaultIdentifierFields), maps.Clone(defaultDisplayFields), nameFields, listSortKeys
-	t.Cleanup(func() {
-		defaultIdentifierFields, defaultDisplayFields, nameFields, listSortKeys = identifiers, display, names, sortKeys
-	})
+// A reload reads the override files again while other goroutines read through
+// the spec of the client (the MCP server reloads during a fetch). A spec and
+// its tables do not change after they are made: run with -race.
+func TestReload_WhileReadersRun(t *testing.T) {
 	path := specDir(t, map[string]string{
 		"relationship-overrides.yaml": disableUserGroupMembership,
 		"field-overrides.yaml":        "sortKeys: [name]\nnameFields: [name, clientId]\noverrides:\n  - type: client\n    identifiers: [clientId]\n    display: clientId\n    addVolatile: [description]\n    addWriteOnly: [pin]\n",
@@ -171,56 +152,102 @@ func TestReload_WhilePackageLevelReadersRun(t *testing.T) {
 				running = false
 			default:
 			}
-			assert.Equal(t, "my-app", myApp.Name())
-			assert.Equal(t, "my-app", myApp.Identifier())
-			assert.Equal(t, "My App", myApp.DisplayName())
-			assert.NotContains(t, currentSpec.CloneResource(myApp, nil).Data, "description")
-			assert.NotNil(t, currentSpec.NormalizeValueForRoundTrip(myApp.Data, true))
-			assert.True(t, currentSpec.IsBuiltIn(myApp))
-			_, inUse := DefaultRegistry().ByName("user-group-membership")
+			spec := client.Spec()
+			assert.Equal(t, "my-app", spec.NameOf(myApp))
+			assert.Equal(t, "my-app", spec.IdentifierOf(myApp))
+			assert.Equal(t, "My App", spec.DisplayNameOf(myApp))
+			assert.NotContains(t, spec.CloneResource(myApp, nil).Data, "description")
+			assert.NotNil(t, spec.NormalizeValueForRoundTrip(myApp.Data, true))
+			assert.True(t, spec.IsBuiltIn(myApp))
+			_, inUse := spec.Registry().ByName("user-group-membership")
 			assert.False(t, inUse)
-			assert.Nil(t, currentSpec.RelationshipParamTypes("user-group-membership"))
-			assert.NotEmpty(t, NameOf(myApp, ResourceIdentity{}))
+			assert.Nil(t, spec.RelationshipParamTypes("user-group-membership"))
 		}
 	}()
 	wg.Wait()
 }
 
-// DefaultSpec is the spec of the last load from a path. Before a load it is
-// a spec with no path and with the built-in tables, so that the functions
-// with no Spec of pkg/manifest work.
-func TestDefaultSpec_LastLoadOrBuiltIn(t *testing.T) {
-	restoreDefaultRegistry(t)
-	restoreFieldState(t)
-	restoreBuiltIns(t)
-	last := lastSpec
-	t.Cleanup(func() { lastSpec = last })
-
-	lastSpec = nil
-	spec := DefaultSpec()
-	require.NotNil(t, spec)
-	assert.Equal(t, "", spec.RootType())
-	assert.Equal(t, "demo/users/u", spec.NormalizeRelationshipPath("/demo/users/u"))
-	assert.Equal(t, "app", spec.NameOf(Resource{Type: "client", Data: map[string]interface{}{"clientId": "app"}}))
-	_, ok := spec.Registry().ByName("user-group-membership")
-	assert.True(t, ok)
-
-	client, err := NewRuntimeClient(RuntimeConfig{BaseURL: "http://keycloak.invalid", SpecPath: specDir(t, nil)}, staticTokenProvider("x"))
+// K4b: the path preferences are a table of the registry. The pathPreferences
+// list of relationship-overrides.yaml replaces them.
+func TestRelationshipOverridesFile_PathPreferences(t *testing.T) {
+	mainPut := func(spec *Spec) string {
+		contracts, err := spec.ResourceContracts()
+		require.NoError(t, err)
+		return strings.TrimPrefix(contracts["role"].Operations[http.MethodPut].Path, spec.RealmPath())
+	}
+	spec, err := NewSpec(specDir(t, nil))
 	require.NoError(t, err)
-	assert.Same(t, client.Spec(), DefaultSpec())
-	assert.Equal(t, "demo/users/u", DefaultSpec().NormalizeRelationshipPath("/admin/realms/demo/users/u"))
+	assert.Equal(t, "/roles/{role-name}", mainPut(spec))
+
+	spec, err = NewSpec(specDir(t, map[string]string{"relationship-overrides.yaml": "pathPreferences:\n  - contains: [\"/roles-by-id/\"]\n    score: 40\n"}))
+	require.NoError(t, err)
+	assert.Equal(t, "/roles-by-id/{role-id}", mainPut(spec))
 }
 
-// Each install of the built-in names starts from the defaults: the names of
-// an earlier install (an other spec directory) do not stay.
-func TestInstallDefaultBuiltInResources_StartsFromDefaults(t *testing.T) {
-	restoreBuiltIns(t)
-	myApp := Resource{Type: "client", Data: map[string]interface{}{"clientId": "my-app"}}
-	withFile := specDir(t, map[string]string{"built-in-resources.yaml": "resources:\n  - type: client\n    names:\n      - my-app\n"})
-	require.NoError(t, InstallDefaultBuiltInResources(withFile))
-	require.True(t, currentSpec.IsBuiltIn(myApp))
+// A spec that is made from bytes (or from a URL) has no override directory.
+// It has the default tables of the registry, and the load of an other spec
+// with override files does not change it.
+func TestSpecFromBytes_HasItsOwnDefaultTables(t *testing.T) {
+	overridden := specDir(t, map[string]string{
+		"relationship-overrides.yaml": disableUserGroupMembership,
+		"field-overrides.yaml":        "overrides:\n  - type: client\n    identifiers: [name]\n    display: name\n",
+	})
+	myApp := Resource{Type: "client", Data: map[string]interface{}{"clientId": "my-app", "name": "My App"}}
+	check := func(spec *Spec) {
+		_, kind := spec.Registry().ByName("user-group-membership")
+		assert.True(t, kind, "default kind")
+		assert.Equal(t, "my-app", spec.NameOf(myApp))
+		assert.Equal(t, "realm", spec.Registry().RootType())
+		assert.Equal(t, "demo/users/u", spec.Registry().NormalizeRelationshipPath("/admin/realms/demo/users/u"))
+		assert.NotEmpty(t, spec.RelationshipParamTypes("user-group-membership"))
+		assert.True(t, spec.IsBuiltIn(Resource{Type: "client", Data: map[string]interface{}{"clientId": "account"}}))
+	}
 
-	require.NoError(t, InstallDefaultBuiltInResources(specDir(t, nil)))
-	assert.False(t, currentSpec.IsBuiltIn(myApp))
-	assert.True(t, currentSpec.IsBuiltIn(Resource{Type: "client", Data: map[string]interface{}{"clientId": "account"}}))
+	before, err := NewSpecFromBytes(realSpecBytes(t))
+	require.NoError(t, err)
+	_, err = NewRuntimeClient(RuntimeConfig{BaseURL: "http://keycloak.invalid", SpecPath: overridden}, staticTokenProvider("x"))
+	require.NoError(t, err)
+	after, err := NewSpecFromBytes(realSpecBytes(t))
+	require.NoError(t, err)
+	check(before)
+	check(after)
+}
+
+// The resolver fills the path of a resource with the identifier of the
+// identity table of ITS spec. Two specs with different field-overrides.yaml
+// build different paths for the same resource, in any order of load.
+func TestResolver_PathUsesTheIdentityTableOfItsSpec(t *testing.T) {
+	byClientID, err := NewSpec(specDir(t, map[string]string{"field-overrides.yaml": "overrides:\n  - type: client\n    identifiers: [clientId]\n"}))
+	require.NoError(t, err)
+	byID, err := NewSpec(specDir(t, nil))
+	require.NoError(t, err)
+	client := Resource{Type: "client", Realm: "demo", Data: map[string]interface{}{"id": "1111", "clientId": "app"}}
+	path := func(spec *Spec) string {
+		rendered, _, _, err := spec.Resolver().ResolveResourcePath(client, http.MethodPut, OperationSingle)
+		require.NoError(t, err)
+		return strings.TrimPrefix(rendered, spec.RealmCollectionPath())
+	}
+	assert.Equal(t, "/demo/clients/app", path(byClientID))
+	assert.Equal(t, "/demo/clients/1111", path(byID))
+}
+
+// A Spec that was not made by NewSpec or NewSpecFromBytes has no registry
+// and no tables. It must not use the tables of an other spec without a sign.
+func TestSpec_WithNoKnowledgeDoesNotFallBack(t *testing.T) {
+	client := Resource{Type: "client", Data: map[string]interface{}{"clientId": "app"}}
+	assert.PanicsWithValue(t, "kcapi: this Spec has no registry: make a Spec with NewSpec or NewSpecFromBytes", func() { (&Spec{}).NameOf(client) })
+	var none *Spec
+	assert.PanicsWithValue(t, "kcapi: this Spec has no registry: make a Spec with NewSpec or NewSpecFromBytes", func() { none.IdentifierOf(client) })
+}
+
+// Each load of the built-in names starts from the defaults: the names of an
+// other spec directory do not stay.
+func TestBuiltInResourcesFile_StartsFromDefaults(t *testing.T) {
+	myApp := Resource{Type: "client", Data: map[string]interface{}{"clientId": "my-app"}}
+	withFile := tablesSpec(t, map[string]string{"built-in-resources.yaml": "resources:\n  - type: client\n    names:\n      - my-app\n"})
+	require.True(t, withFile.IsBuiltIn(myApp))
+
+	later := tablesSpec(t, nil)
+	assert.False(t, later.IsBuiltIn(myApp))
+	assert.True(t, later.IsBuiltIn(Resource{Type: "client", Data: map[string]interface{}{"clientId": "account"}}))
 }

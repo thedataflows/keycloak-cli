@@ -21,12 +21,12 @@ func applyOwnExport(t *testing.T, fk *fakeKeycloak, service manifest.Service, ty
 	fetched, err := service.Fetch(ctx, manifest.FetchQuery{Realm: "demo", Resources: types, IncludeRelationships: true, Depth: 2})
 	require.NoError(t, err)
 	require.Empty(t, fetched.Failures)
-	resources, relationships := manifest.NormalizeForApply(fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
+	resources, relationships := manifest.NormalizeForApply(bundledSpec(t), fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
 	data, err := json.Marshal(map[string]interface{}{"resources": resources, "relationships": relationships})
 	require.NoError(t, err)
 	file := filepath.Join(t.TempDir(), "export.json")
 	require.NoError(t, os.WriteFile(file, data, 0o600))
-	loaded, err := manifest.LoadPaths([]string{file})
+	loaded, err := manifest.LoadPaths(bundledSpec(t), []string{file})
 	require.NoError(t, err)
 
 	fk.ResetRequests()
@@ -155,8 +155,8 @@ func TestConformance_ExportHasFixedOrderForSets(t *testing.T) {
 			{Type: "realm", Realm: "demo", Data: map[string]interface{}{"realm": "demo", "webAuthnPolicySignatureAlgorithms": []interface{}{"RS256", "ES256"}}},
 		}
 	}
-	first, _ := manifest.NormalizeForApply(state([]interface{}{"web-origins", "acr", "roles"}, []interface{}{"saml-role-list-mapper", "oidc-full-name-mapper"}), nil)
-	second, _ := manifest.NormalizeForApply(state([]interface{}{"roles", "web-origins", "acr"}, []interface{}{"oidc-full-name-mapper", "saml-role-list-mapper"}), nil)
+	first, _ := manifest.NormalizeForApply(bundledSpec(t), state([]interface{}{"web-origins", "acr", "roles"}, []interface{}{"saml-role-list-mapper", "oidc-full-name-mapper"}), nil)
+	second, _ := manifest.NormalizeForApply(bundledSpec(t), state([]interface{}{"roles", "web-origins", "acr"}, []interface{}{"oidc-full-name-mapper", "saml-role-list-mapper"}), nil)
 	assert.Equal(t, first, second)
 	for _, resource := range first {
 		if resource.Type == "realm" {
@@ -178,7 +178,7 @@ func TestConformance_ExportHasFixedOrderForSets(t *testing.T) {
 		fetched, err := service.Fetch(context.Background(), manifest.FetchQuery{Realm: "demo", Resources: "client,component"})
 		require.NoError(t, err)
 		require.Empty(t, fetched.Failures)
-		resources, _ := manifest.NormalizeForApply(fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
+		resources, _ := manifest.NormalizeForApply(service.Spec(), fetched.Resources, fetched.Relationships, fetched.RealmIDs...)
 		return resources
 	}
 	firstExport := export()

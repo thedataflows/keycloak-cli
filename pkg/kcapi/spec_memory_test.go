@@ -2,6 +2,7 @@ package kcapi
 
 import (
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,4 +40,43 @@ func TestNewSpec_DoesNotKeepEarlierDocuments(t *testing.T) {
 	identities, err := first.ResourceIdentities()
 	require.NoError(t, err)
 	assert.NotEmpty(t, identities)
+}
+
+// Each load clears the process caches of libopenapi. A load in one goroutine
+// must not break a load or a read in an other one (run with -race).
+func TestNewSpec_ConcurrentLoadsAndReadsAreSafe(t *testing.T) {
+	raw := realSpecBytes(t)
+	loaded, err := NewSpecFromBytes(raw)
+	require.NoError(t, err)
+	want, err := loaded.ResourceContracts()
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for worker := 0; worker < 3; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 3; i++ {
+				spec, err := NewSpecFromBytes(raw)
+				if !assert.NoError(t, err) {
+					return
+				}
+				contracts, err := spec.ResourceContracts()
+				assert.NoError(t, err)
+				assert.Len(t, contracts, len(want))
+				assert.NoError(t, spec.ValidateResource(Resource{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "u"}}, "POST"))
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			identities, err := loaded.ResourceIdentities()
+			assert.NoError(t, err)
+			assert.NotEmpty(t, identities)
+			assert.NoError(t, loaded.ValidateResource(Resource{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "c"}}, "POST"))
+		}
+	}()
+	wg.Wait()
 }

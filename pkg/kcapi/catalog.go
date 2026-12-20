@@ -39,20 +39,33 @@ type specCache struct {
 	identitiesErr  error
 }
 
+// NewSpec loads the spec of the file. The spec gets its own registry and
+// field tables, with the override files of the directory of the file
+// (relationship-overrides.yaml, field-overrides.yaml, built-in-resources.yaml).
 func NewSpec(path string) (*Spec, error) {
 	loaded, err := internal.NewSpec(path)
 	if err != nil {
 		return nil, err
 	}
-	return &Spec{internal: loaded}, nil
+	spec := &Spec{internal: loaded}
+	k, err := loadKnowledge(path)
+	if err != nil {
+		return nil, err
+	}
+	spec.bind(k)
+	return spec, nil
 }
 
+// NewSpecFromBytes loads a spec that has no file. The spec gets its own
+// registry and field tables with the built-in values.
 func NewSpecFromBytes(data []byte) (*Spec, error) {
 	loaded, err := internal.NewSpecFromBytes(data)
 	if err != nil {
 		return nil, err
 	}
-	return &Spec{internal: loaded}, nil
+	spec := &Spec{internal: loaded}
+	spec.bind(newKnowledge())
+	return spec, nil
 }
 
 func (s *Spec) GetSchemas() (map[string]*base.SchemaProxy, error) {
@@ -85,5 +98,7 @@ func (s *Spec) PathParameters(path, method string) ([]string, error) {
 
 // WrapSpec exposes an already-loaded internal spec for tests that embed a fixture.
 func WrapSpec(loaded *internal.Spec) *Spec {
-	return &Spec{internal: loaded}
+	spec := &Spec{internal: loaded}
+	spec.bind(newKnowledge())
+	return spec
 }

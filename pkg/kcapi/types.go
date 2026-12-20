@@ -34,24 +34,6 @@ func (r *RelationshipOperation) RebuildPath() {
 	r.Path = buildActualRelationshipPath(r.Template, r.PathParams)
 }
 
-// Identifier returns the value of the first identifier field of the type that
-// the resource has. The fields come from the identity table of the registry
-// (field-overrides.yaml changes them); a type with no entry has "id".
-func (r Resource) Identifier() string {
-	return currentKnowledge().identifierOf(r)
-}
-
-// Name returns the value of the display field of the type, from the identity
-// table of the registry, or the first name field that the resource has.
-func (r Resource) Name() string {
-	return currentKnowledge().nameOf(r)
-}
-
-// DisplayName returns the first name field that the resource has, or its id.
-func (r Resource) DisplayName() string {
-	return currentKnowledge().displayNameOf(r)
-}
-
 // rawStringField and rawFirstStringField are the untrimmed string helpers moved
 // from pkg/manifest alongside the Resource methods; package kcapi's existing
 // stringField/firstStringField trim whitespace and must not rebind these reads.

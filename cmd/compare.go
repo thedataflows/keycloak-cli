@@ -29,7 +29,7 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	loaded, err := manifest.LoadPaths(c.InputFiles)
+	loaded, err := manifest.LoadPaths(svc.Spec(), c.InputFiles)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 	if err != nil {
 		return err
 	}
-	if err := c.outputReport(report); err != nil {
+	if err := c.outputReport(svc.Spec(), report); err != nil {
 		return err
 	}
 	if !report.Match {
@@ -59,7 +59,7 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 	return nil
 }
 
-func (c *CompareCmd) outputReport(report manifest.ComparisonReport) error {
+func (c *CompareCmd) outputReport(spec *kcapi.Spec, report manifest.ComparisonReport) error {
 	dest, shouldClose, err := output.Destination(c.Output, c.Force)
 	if err != nil {
 		return err
@@ -67,7 +67,7 @@ func (c *CompareCmd) outputReport(report manifest.ComparisonReport) error {
 	if shouldClose {
 		defer dest.Close()
 	}
-	return output.WriteComparisonReport(dest, report, c.Format)
+	return output.WriteComparisonReport(dest, spec, report, c.Format)
 }
 
 func (c *CompareCmd) resolveRealm(spec *kcapi.Spec, loaded manifest.LoadResult) (string, error) {

@@ -1,6 +1,4 @@
-// The volatile and write-only field sets of the last load. The Spec methods
-// (StripVolatileFields, CloneResource, NormalizeValueForRoundTrip) use them
-// through the knowledge of the spec (knowledge.go).
+// Helpers for the volatile and write-only field sets of a spec (knowledge.go).
 
 package kcapi
 
@@ -8,18 +6,13 @@ import (
 	"strings"
 )
 
-// volatileRoundTripFields is the set of volatile field names in use: the
-// names of the volatile table of the registry (identity.go), in lower case.
-var volatileRoundTripFields = mergedVolatileFields(fieldSets(defaultVolatileFields))
-
 // baseVolatileFields are the volatile names that no per-type list supplies.
-// InstallVolatileFields adds the per-type names to this base, so a name that
-// an override removed from every type is no longer volatile.
+// The per-type names are added to this base, so a name that an override
+// removed from every type is no longer volatile.
 var baseVolatileFields = []string{"internalid"}
 
-// writeOnlyResourceFields is the write-only table of the registry in use.
-var writeOnlyResourceFields = fieldSets(defaultWriteOnlyFields)
-
+// mergedVolatileFields returns the set of the volatile field names of all
+// types, in lower case.
 func mergedVolatileFields(fields map[string]map[string]struct{}) map[string]struct{} {
 	merged := make(map[string]struct{})
 	for _, name := range baseVolatileFields {

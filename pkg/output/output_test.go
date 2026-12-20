@@ -10,9 +10,43 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 	"github.com/thedataflows/keycloak-cli/pkg/output"
 )
+
+// bundledSpec loads the bundled spec, with the built-in identity table.
+func bundledSpec(t *testing.T) *kcapi.Spec {
+	t.Helper()
+	spec, err := kcapi.NewSpec(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	return spec
+}
+
+// The file name of a resource comes from the identity table of the spec: an
+// override of field-overrides.yaml changes it.
+func TestWriteResourcesToDir_NameFollowsTheSpec(t *testing.T) {
+	raw, err := os.ReadFile(testutil.KeycloakSpecPath(t))
+	require.NoError(t, err)
+	specDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "spec.json"), raw, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "field-overrides.yaml"), []byte("overrides:\n  - type: client\n    identifiers: [clientId]\n"), 0o644))
+	spec, err := kcapi.NewSpec(filepath.Join(specDir, "spec.json"))
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	resources := []manifest.Resource{{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "myapp", "id": "cid-1"}}}
+	require.NoError(t, output.WriteResourcesToDir(dir, spec, resources, nil, "json", false))
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "demo__client__myapp.json", files[0].Name())
+
+	var table bytes.Buffer
+	require.NoError(t, output.WriteResourceTable(&table, spec, resources, false))
+	assert.Contains(t, table.String(), "demo/myapp")
+}
 
 func TestDestination(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "out.json")
@@ -70,13 +104,13 @@ func TestWriteResourceTable(t *testing.T) {
 	}
 
 	var compact bytes.Buffer
-	err := output.WriteResourceTable(&compact, resources, false)
+	err := output.WriteResourceTable(&compact, bundledSpec(t), resources, false)
 	require.NoError(t, err)
 	assert.Contains(t, compact.String(), "NAME")
 	assert.Contains(t, compact.String(), "demo/alice")
 
 	var detailed bytes.Buffer
-	err = output.WriteResourceTable(&detailed, resources, true)
+	err = output.WriteResourceTable(&detailed, bundledSpec(t), resources, true)
 	require.NoError(t, err)
 	assert.Contains(t, detailed.String(), "DETAILS")
 	assert.Contains(t, detailed.String(), "{\"username\":\"alice\"}")
@@ -133,7 +167,7 @@ func TestWriteResourcesToDir(t *testing.T) {
 			{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice", "id": "uid-1"}},
 			{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "myapp", "id": "cid-1"}},
 		}
-		err := output.WriteResourcesToDir(dir, resources, nil, "json", false)
+		err := output.WriteResourcesToDir(dir, bundledSpec(t), resources, nil, "json", false)
 		require.NoError(t, err)
 		files, err := os.ReadDir(dir)
 		require.NoError(t, err)
@@ -167,7 +201,7 @@ func TestWriteResourcesToDir(t *testing.T) {
 			Method: "POST",
 			Path:   "/admin/realms/demo/users/uid/groups",
 		}}
-		err := output.WriteResourcesToDir(dir, resources, relationships, "yaml", false)
+		err := output.WriteResourcesToDir(dir, bundledSpec(t), resources, relationships, "yaml", false)
 		require.NoError(t, err)
 		files, err := os.ReadDir(dir)
 		require.NoError(t, err)
@@ -181,7 +215,7 @@ func TestWriteResourcesToDir(t *testing.T) {
 			{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice", "id": "x"}},
 			{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice", "id": "x"}},
 		}
-		err := output.WriteResourcesToDir(dir, resources, nil, "json", false)
+		err := output.WriteResourcesToDir(dir, bundledSpec(t), resources, nil, "json", false)
 		require.NoError(t, err)
 		files, err := os.ReadDir(dir)
 		require.NoError(t, err)
@@ -198,14 +232,14 @@ func TestWriteResourcesToDir(t *testing.T) {
 		resources := []manifest.Resource{
 			{Type: "user", Realm: "demo", Data: map[string]interface{}{"username": "alice"}},
 		}
-		err := output.WriteResourcesToDir(dir, resources, nil, "json", false)
+		err := output.WriteResourcesToDir(dir, bundledSpec(t), resources, nil, "json", false)
 		require.NoError(t, err)
 		// second write without force should error
-		err = output.WriteResourcesToDir(dir, resources, nil, "json", false)
+		err = output.WriteResourcesToDir(dir, bundledSpec(t), resources, nil, "json", false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "already exists")
 		// with force should succeed
-		err = output.WriteResourcesToDir(dir, resources, nil, "json", true)
+		err = output.WriteResourcesToDir(dir, bundledSpec(t), resources, nil, "json", true)
 		require.NoError(t, err)
 	})
 }

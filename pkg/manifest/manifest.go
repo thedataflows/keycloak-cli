@@ -46,6 +46,19 @@ type LoadResult struct {
 	Relationships []RelationshipOperation
 }
 
+// errNilSpec is the error of a function that needs the registry of a spec
+// and got no spec.
+var errNilSpec = errors.New("manifest: spec is nil: pass the Spec of the service (Service.Spec)")
+
+// requireSpec stops a function that has no error result when it gets no
+// spec: this is a mistake of the caller, and a result with the wrong
+// registry would hide it.
+func requireSpec(spec *kcapi.Spec, function string) {
+	if spec == nil {
+		panic("manifest." + function + ": spec is nil: pass the Spec of the service (Service.Spec), or a report of Service.Fetch")
+	}
+}
+
 // ParseResources decodes a resource manifest from JSON or YAML.
 func ParseResources(data []byte) ([]Resource, bool, error) {
 	resources, ok, _, err := parseResourceList(data, json.Unmarshal)
@@ -67,7 +80,12 @@ func ParseResources(data []byte) ([]Resource, bool, error) {
 	return resources, ok, err
 }
 
-func ParseRelationshipManifest(data []byte) (*RelationshipManifest, bool, error) {
+// ParseRelationshipManifest decodes a relationship manifest. spec gives the
+// admin prefix that a relationship path can have.
+func ParseRelationshipManifest(spec *kcapi.Spec, data []byte) (*RelationshipManifest, bool, error) {
+	if spec == nil {
+		return nil, false, errNilSpec
+	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return nil, false, err
@@ -95,13 +113,18 @@ func ParseRelationshipManifest(data []byte) (*RelationshipManifest, bool, error)
 	}
 
 	for i := range manifest.Relationships {
-		manifest.Relationships[i].Path = normalizeRelationshipPath(kcapi.DefaultSpec(), manifest.Relationships[i].Path)
+		manifest.Relationships[i].Path = normalizeRelationshipPath(spec, manifest.Relationships[i].Path)
 	}
 
 	return &manifest, true, nil
 }
 
-func LoadPaths(paths []string) (LoadResult, error) {
+// LoadPaths reads the manifest files of paths. spec is the spec of the
+// service that uses the manifest (Service.Spec).
+func LoadPaths(spec *kcapi.Spec, paths []string) (LoadResult, error) {
+	if spec == nil {
+		return LoadResult{}, errNilSpec
+	}
 	files, err := collectManifestFiles(paths)
 	if err != nil {
 		return LoadResult{}, err
@@ -119,7 +142,7 @@ func LoadPaths(paths []string) (LoadResult, error) {
 			return LoadResult{}, fmt.Errorf("%s: multi-document YAML is not supported; use one file per document", path)
 		}
 
-		resources, relationships, err := parseManifestData(data)
+		resources, relationships, err := parseManifestData(spec, data)
 		if err != nil {
 			return LoadResult{}, fmt.Errorf("%s: %w", path, err)
 		}
@@ -184,12 +207,9 @@ func resolvePriority(resourceType string, priorityMap map[string]int) int {
 // NormalizeRoundTrip returns canonical resource and relationship slices for
 // round-trip comparisons. It removes volatile server-managed resource fields,
 // canonicalizes relationship payload JSON, and sorts both collections.
-// It has no service: it uses the registry of the spec of the last load.
-func NormalizeRoundTrip(resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
-	return normalizeRoundTrip(kcapi.DefaultSpec(), resources, relationships)
-}
-
-func normalizeRoundTrip(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
+// spec gives the registry: the spec of the service (Service.Spec).
+func NormalizeRoundTrip(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation) ([]Resource, []RelationshipOperation) {
+	requireSpec(spec, "NormalizeRoundTrip")
 	index := buildResourceIndex(spec, resources)
 	return normalizeResourcesForRoundTrip(spec, resources, nil), normalizeRelationshipsForRoundTrip(spec, relationships, index)
 }
@@ -201,22 +221,21 @@ func normalizeRoundTrip(spec *kcapi.Spec, resources []Resource, relationships []
 // the name to the id of its server. The id of a resource stays only when a
 // value in the manifest still holds it (a name that is not unique, a
 // reference that has no rule), so that apply can map it.
-// It has no service: it uses the registry of the spec of the last load.
-func NormalizeForApply(resources []Resource, relationships []RelationshipOperation, realmIDs ...string) ([]Resource, []RelationshipOperation) {
-	return normalizeForApply(kcapi.DefaultSpec(), resources, relationships, nil, realmIDs)
+// spec gives the registry: the spec of the service (Service.Spec).
+func NormalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation, realmIDs ...string) ([]Resource, []RelationshipOperation) {
+	requireSpec(spec, "NormalizeForApply")
+	return normalizeForApply(spec, resources, relationships, nil, realmIDs)
 }
 
 // NormalizeExport returns the canonical manifest of a fetch report. It is
 // NormalizeForApply, and a relationship that names an object that is not in
 // the report resources (a subset of the types) gets the name of that object
 // from the report references: an other server finds the object by its name.
-// It uses the registry of the spec of the service that made the report.
+// It uses the registry of the spec of the service that made the report: the
+// report must come from Service.Fetch.
 func NormalizeExport(report FetchReport) ([]Resource, []RelationshipOperation) {
-	spec := report.spec
-	if spec == nil {
-		spec = kcapi.DefaultSpec()
-	}
-	return normalizeForApply(spec, report.Resources, report.Relationships, report.References, report.RealmIDs)
+	requireSpec(report.spec, "NormalizeExport")
+	return normalizeForApply(report.spec, report.Resources, report.Relationships, report.References, report.RealmIDs)
 }
 
 func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []RelationshipOperation, references []Resource, realmIDs []string) ([]Resource, []RelationshipOperation) {
@@ -364,12 +383,9 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 // resource key, while relationship comparison is exact on normalized entries.
 // The two sides get the canonical form first (names in the reference fields),
 // so a canonical export and a raw export compare with a raw fetch.
-// It has no service: it uses the registry of the spec of the last load.
-func CompareRoundTrip(expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
-	return compareRoundTrip(kcapi.DefaultSpec(), expectedResources, expectedRelationships, actualResources, actualRelationships)
-}
-
-func compareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
+// spec gives the registry: the spec of the service (Service.Spec).
+func CompareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRelationships []RelationshipOperation, actualResources []Resource, actualRelationships []RelationshipOperation) ComparisonReport {
+	requireSpec(spec, "CompareRoundTrip")
 	canonicalResources, canonicalRelationships := normalizeForApply(spec, expectedResources, expectedRelationships, nil, nil)
 	// A manifest can hold the id of a server object that it has with no id
 	// (or does not have): the actual side gives the name of that id.
@@ -378,9 +394,9 @@ func compareRoundTrip(spec *kcapi.Spec, expectedResources []Resource, expectedRe
 		referencesToNames(spec, resource, actualByID, actualIndex)
 	}
 	canonicalRelationships = normalizeRelationshipsForRoundTrip(spec, canonicalRelationships, actualIndex)
-	normalizedExpectedResources, normalizedExpectedRelationships := normalizeRoundTrip(spec, canonicalResources, canonicalRelationships)
+	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(spec, canonicalResources, canonicalRelationships)
 	actualCanonicalResources, actualCanonicalRelationships := normalizeForApply(spec, actualResources, actualRelationships, nil, nil)
-	normalizedActualResources, normalizedActualRelationships := normalizeRoundTrip(spec, actualCanonicalResources, actualCanonicalRelationships)
+	normalizedActualResources, normalizedActualRelationships := NormalizeRoundTrip(spec, actualCanonicalResources, actualCanonicalRelationships)
 
 	report := ComparisonReport{
 		Match:                   true,
@@ -536,13 +552,6 @@ func normalizeResourcesForRoundTrip(spec *kcapi.Spec, resources []Resource, pres
 	return normalized
 }
 
-// StripVolatileFields returns a copy of the resource with server-managed and
-// write-only fields removed, suitable for validation before apply.
-// It has no service: it uses the tables of the spec of the last load.
-func StripVolatileFields(resource Resource) Resource {
-	return kcapi.DefaultSpec().StripVolatileFields(resource)
-}
-
 func normalizeRelationshipsForRoundTrip(spec *kcapi.Spec, relationships []RelationshipOperation, index resourceIndex) []RelationshipOperation {
 	if len(relationships) == 0 {
 		return nil
@@ -595,7 +604,10 @@ func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
 		}
 		realm := strings.TrimSpace(resource.Realm)
 		if realm == "" {
-			realm = stringID(resource.Data, "realm")
+			// The realm object names its realm in its own data.
+			for field := range spec.RootResource("").Data {
+				realm = stringID(resource.Data, field)
+			}
 		}
 		index.count[strings.Join([]string{resource.Type, realm, display}, "|")]++
 		for _, identifier := range resourceLookupKeys(spec, resource) {
@@ -949,7 +961,7 @@ type resourceParserAttempt struct {
 	parser resourceParser
 }
 
-func tryEnvelope(data []byte, unmarshal unmarshalFunc) ([]Resource, []RelationshipOperation, bool, string, error) {
+func tryEnvelope(spec *kcapi.Spec, data []byte, unmarshal unmarshalFunc) ([]Resource, []RelationshipOperation, bool, string, error) {
 	var envelope struct {
 		Resources     []Resource              `json:"resources"`
 		Relationships []RelationshipOperation `json:"relationships"`
@@ -961,17 +973,17 @@ func tryEnvelope(data []byte, unmarshal unmarshalFunc) ([]Resource, []Relationsh
 		return nil, nil, false, "missing 'resources' or 'relationships' key", nil
 	}
 	for i := range envelope.Relationships {
-		envelope.Relationships[i].Path = normalizeRelationshipPath(kcapi.DefaultSpec(), envelope.Relationships[i].Path)
+		envelope.Relationships[i].Path = normalizeRelationshipPath(spec, envelope.Relationships[i].Path)
 	}
 	return envelope.Resources, envelope.Relationships, true, "", nil
 }
 
-func parseManifestData(data []byte) ([]Resource, []RelationshipOperation, error) {
+func parseManifestData(spec *kcapi.Spec, data []byte) ([]Resource, []RelationshipOperation, error) {
 	trimmed := strings.TrimSpace(string(data))
 	var reasons []string
 
 	if strings.HasPrefix(trimmed, "{") {
-		resources, relationships, ok, reason, err := tryEnvelope(data, json.Unmarshal)
+		resources, relationships, ok, reason, err := tryEnvelope(spec, data, json.Unmarshal)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -982,7 +994,7 @@ func parseManifestData(data []byte) ([]Resource, []RelationshipOperation, error)
 			reasons = append(reasons, "JSON envelope: "+reason)
 		}
 
-		relationshipManifest, ok, err := ParseRelationshipManifest([]byte(trimmed))
+		relationshipManifest, ok, err := ParseRelationshipManifest(spec, []byte(trimmed))
 		if err != nil {
 			return nil, nil, fmt.Errorf("relationship manifest: %w", err)
 		}
@@ -993,7 +1005,7 @@ func parseManifestData(data []byte) ([]Resource, []RelationshipOperation, error)
 	}
 
 	if !strings.HasPrefix(trimmed, "{") {
-		resources, relationships, ok, reason, err := tryEnvelope(data, yaml.Unmarshal)
+		resources, relationships, ok, reason, err := tryEnvelope(spec, data, yaml.Unmarshal)
 		if err != nil {
 			return nil, nil, err
 		}

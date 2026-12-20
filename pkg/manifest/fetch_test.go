@@ -474,7 +474,7 @@ func assertNoDuplicateResources(t *testing.T, resources []manifest.Resource) {
 	t.Helper()
 	seen := make(map[string]struct{})
 	for _, r := range resources {
-		key := strings.Join([]string{r.Type, r.Realm, r.Identifier()}, "|")
+		key := strings.Join([]string{r.Type, r.Realm, bundledSpec(t).IdentifierOf(r)}, "|")
 		if _, ok := seen[key]; ok {
 			t.Errorf("duplicate resource: %s", key)
 			continue
@@ -486,15 +486,16 @@ func assertNoDuplicateResources(t *testing.T, resources []manifest.Resource) {
 func assertResourceSetsEqual(t *testing.T, a, b []manifest.Resource) {
 	t.Helper()
 	require.Len(t, b, len(a))
-	keysA := resourceKeys(a)
-	keysB := resourceKeys(b)
+	keysA := resourceKeys(t, a)
+	keysB := resourceKeys(t, b)
 	assert.ElementsMatch(t, keysA, keysB)
 }
 
-func resourceKeys(resources []manifest.Resource) []string {
+func resourceKeys(t *testing.T, resources []manifest.Resource) []string {
+	t.Helper()
 	keys := make([]string, len(resources))
 	for i, r := range resources {
-		keys[i] = strings.Join([]string{r.Type, r.Realm, r.Identifier()}, "|")
+		keys[i] = strings.Join([]string{r.Type, r.Realm, bundledSpec(t).IdentifierOf(r)}, "|")
 	}
 	return keys
 }

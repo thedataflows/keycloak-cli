@@ -32,7 +32,7 @@ func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	loaded, err := manifest.LoadPaths(c.InputFiles)
+	loaded, err := manifest.LoadPaths(specClient.Spec(), c.InputFiles)
 	if err != nil {
 		return err
 	}

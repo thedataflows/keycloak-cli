@@ -17,14 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// restoreDefaultRegistry puts the process-wide registry back after a test
-// that installs an other one.
-func restoreDefaultRegistry(t *testing.T) {
-	t.Helper()
-	registry, paramTypes := defaultRelationshipRegistry, relationshipParamTypes
-	t.Cleanup(func() { defaultRelationshipRegistry, relationshipParamTypes = registry, paramTypes })
-}
-
 // ADR 0001: the admin prefix of a request is the prefix of the spec paths. A
 // spec with an other prefix gets requests under that prefix.
 func TestConformance_AdminPrefixComesFromSpec(t *testing.T) {
@@ -57,7 +49,6 @@ func TestConformance_AdminPrefixComesFromSpec(t *testing.T) {
 // ADR 0001 and 0005: the names of the paging parameters are registry rules.
 // A spec with other names pages when the override file gives these names.
 func TestConformance_PagingParamsComeFromRegistry(t *testing.T) {
-	restoreDefaultRegistry(t)
 	var doc interface{}
 	require.NoError(t, json.Unmarshal(realSpecBytes(t), &doc))
 	renames := map[string]string{"first": "offset", "max": "limit"}
@@ -118,7 +109,6 @@ func TestConformance_PagingParamsComeFromRegistry(t *testing.T) {
 
 // A rule whose parameter no operation of the spec declares is not in use.
 func TestQueryParamName_OnlyWhenSpecDeclaresIt(t *testing.T) {
-	restoreDefaultRegistry(t)
 	bundled, err := NewSpecFromBytes(realSpecBytes(t))
 	require.NoError(t, err)
 	for role, want := range map[string]string{
@@ -128,15 +118,14 @@ func TestQueryParamName_OnlyWhenSpecDeclaresIt(t *testing.T) {
 		assert.Equal(t, want, bundled.QueryParamName(role), role)
 	}
 
-	require.NoError(t, ApplyQueryParamOverrides(defaultRelationshipRegistry, map[string]string{QueryParamSearch: "noSuchParam"}))
+	require.NoError(t, ApplyQueryParamOverrides(bundled.Registry(), map[string]string{QueryParamSearch: "noSuchParam"}))
 	assert.Empty(t, bundled.QueryParamName(QueryParamSearch))
 	require.ErrorContains(t, ApplyQueryParamOverrides(NewRegistry(), map[string]string{"bogus": "x"}), "bogus")
 }
 
-// ADR 0005: each install starts from the default rules, so an entry that an
-// override file disabled is in use again for a spec that has no such file.
-func TestInstallDefaultRegistry_StartsFromDefaults(t *testing.T) {
-	restoreDefaultRegistry(t)
+// ADR 0005: each load starts from the default rules, so an entry that an
+// override file disabled is in use for a spec that has no such file.
+func TestRelationshipOverridesFile_StartsFromDefaults(t *testing.T) {
 	withOverrides, plain := t.TempDir(), t.TempDir()
 	for _, dir := range []string{withOverrides, plain} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "spec.json"), realSpecBytes(t), 0o644))
@@ -156,18 +145,16 @@ func TestInstallDefaultRegistry_StartsFromDefaults(t *testing.T) {
 
 	first, err := NewSpec(filepath.Join(withOverrides, "spec.json"))
 	require.NoError(t, err)
-	require.NoError(t, InstallDefaultRegistry(filepath.Join(withOverrides, "spec.json"), first))
-	_, ok := DefaultRegistry().ByName("user-group-membership")
+	_, ok := first.Registry().ByName("user-group-membership")
 	require.False(t, ok, "the override file disables the kind")
 	require.NotContains(t, first.FieldReferences(), reference)
 
 	second, err := NewSpec(filepath.Join(plain, "spec.json"))
 	require.NoError(t, err)
-	require.NoError(t, InstallDefaultRegistry(filepath.Join(plain, "spec.json"), second))
-	_, ok = DefaultRegistry().ByName("user-group-membership")
-	assert.True(t, ok, "the kind is in use again")
+	_, ok = second.Registry().ByName("user-group-membership")
+	assert.True(t, ok, "the kind is in use")
 	assert.Contains(t, second.FieldReferences(), reference)
-	assert.NotEmpty(t, currentSpec.RelationshipParamTypes("user-group-membership"))
+	assert.NotEmpty(t, second.RelationshipParamTypes("user-group-membership"))
 }
 
 func TestApplyFieldRuleOverridesRejectsUnknownRole(t *testing.T) {

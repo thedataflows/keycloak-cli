@@ -30,7 +30,7 @@ func TestEveryRegistryReadPathResolvesAgainstSpec(t *testing.T) {
 		}
 	})
 
-	for _, kind := range DefaultRegistry().Kinds() {
+	for _, kind := range defaultsSpec().Registry().Kinds() {
 		normalized := readPathKey(kind.ReadPath)
 		if _, ok := specGetPaths[normalized]; !ok {
 			t.Errorf("relationship kind %q read path %q does not resolve to any GET path in the spec", kind.Name, kind.ReadPath)
@@ -51,7 +51,7 @@ func TestRegistryLookupByName(t *testing.T) {
 }
 
 func TestRegistryLookupByPath(t *testing.T) {
-	federated, _ := DefaultRegistry().ByName("user-federated-identity")
+	federated, _ := defaultsSpec().Registry().ByName("user-federated-identity")
 	assert.Equal(t, []string{"provider"}, federated.Pattern().ItemParamAliases)
 
 	r := NewRegistry()
@@ -84,7 +84,7 @@ func TestRegistryLookupByWriteTemplate(t *testing.T) {
 }
 
 func TestDefaultRegistryContainsKnownKinds(t *testing.T) {
-	r := DefaultRegistry()
+	r := defaultsSpec().Registry()
 
 	for _, name := range []string{
 		"user-group-membership",
@@ -105,7 +105,7 @@ func TestDefaultRegistryContainsKnownKinds(t *testing.T) {
 }
 
 func TestDefaultRegistryParamTypes(t *testing.T) {
-	r := DefaultRegistry()
+	r := defaultsSpec().Registry()
 
 	paramTypes := r.ParamTypes("client-default-scope")
 	require.NotNil(t, paramTypes)

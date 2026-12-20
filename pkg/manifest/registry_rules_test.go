@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
@@ -63,11 +64,11 @@ func TestApply_ClientTimeoutAttributesFollowTheRegistry(t *testing.T) {
 // kind. A kind that the override file adds, with the id of an object as its
 // payload, gets the name of that object in the canonical form.
 func TestRoundTrip_ScalarPayloadKindFromOverrideFile(t *testing.T) {
-	newServiceWithOverrides(t, "http://unused.invalid", "overrides:\n  - name: x-y\n    resourceA: organization\n    resourceB: user\n    readPath: /organizations/{org-id}/x\n    writeTemplate: \"{realm}/organizations/{org-id}/x\"\n    writeMethod: POST\n    payloadField: id\n")
+	spec := newServiceWithOverrides(t, "http://unused.invalid", "overrides:\n  - name: x-y\n    resourceA: organization\n    resourceB: user\n    readPath: /organizations/{org-id}/x\n    writeTemplate: \"{realm}/organizations/{org-id}/x\"\n    writeMethod: POST\n    payloadField: id\n").Spec()
 	const userID = "aaaaaaaa-0000-4000-8000-000000000001"
 	resources := []manifest.Resource{{Type: "user", Realm: "demo", Data: map[string]interface{}{"id": userID, "username": "alice"}}}
 	relationships := []manifest.RelationshipOperation{{Kind: "x-y", Method: "POST", Path: "demo/organizations/acme/x", Data: json.RawMessage(`"` + userID + `"`)}}
-	_, normalized := manifest.NormalizeRoundTrip(resources, relationships)
+	_, normalized := manifest.NormalizeRoundTrip(spec, resources, relationships)
 	require.Len(t, normalized, 1)
 	assert.JSONEq(t, `"alice"`, string(normalized[0].Data))
 }
@@ -101,4 +102,37 @@ func TestService_KeepsItsOwnRegistry(t *testing.T) {
 	assert.Zero(t, groupReads(first), "the first service has the kind disabled")
 	assert.Equal(t, 1, groupReads(second), "the second service has the kind of the bundled registry")
 	assert.Zero(t, groupReads(first), "the first service again")
+}
+
+// TestTwoServices_ExportAndCompareUseTheirOwnRegistry (ADR 0005): a function
+// with no service gets the spec as a parameter, and uses the registry of
+// that spec, not the registry of the last load. The first service has an
+// override directory: redirectUris of a client is not a set, and the kind
+// x-y has the id of a user as its payload. The second service is on the
+// bundled spec and is loaded last.
+func TestTwoServices_ExportAndCompareUseTheirOwnRegistry(t *testing.T) {
+	overrides := "overrides:\n  - name: x-y\n    resourceA: organization\n    resourceB: user\n    readPath: /organizations/{org-id}/x\n    writeTemplate: \"{realm}/organizations/{org-id}/x\"\n    writeMethod: POST\n    payloadField: id\n" +
+		"fieldRules:\n  - role: unordered\n    type: client\n    field: redirectUris\n    disabled: true\n"
+	first := newServiceWithOverrides(t, "http://unused.invalid", overrides).Spec()
+	second := newServiceForTest(t, "http://unused.invalid").Spec()
+
+	client := func() []manifest.Resource {
+		return []manifest.Resource{{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "app", "redirectUris": []interface{}{"https://b.test/*", "https://a.test/*"}}}}
+	}
+	export := func(spec *kcapi.Spec) interface{} {
+		resources, _ := manifest.NormalizeForApply(spec, client(), nil)
+		require.Len(t, resources, 1)
+		return resources[0].Data["redirectUris"]
+	}
+	assert.Equal(t, []interface{}{"https://b.test/*", "https://a.test/*"}, export(first), "the first spec keeps the order: its rule is disabled")
+	assert.Equal(t, []interface{}{"https://a.test/*", "https://b.test/*"}, export(second), "the second spec sorts the set")
+	assert.Equal(t, []interface{}{"https://b.test/*", "https://a.test/*"}, export(first), "the first spec again, after the load of the second")
+
+	const userID = "aaaaaaaa-0000-4000-8000-000000000001"
+	user := []manifest.Resource{{Type: "user", Realm: "demo", Data: map[string]interface{}{"id": userID, "username": "alice"}}}
+	relationship := func(payload string) []manifest.RelationshipOperation {
+		return []manifest.RelationshipOperation{{Kind: "x-y", Method: "POST", Path: "demo/organizations/acme/x", Data: json.RawMessage(`"` + payload + `"`)}}
+	}
+	assert.True(t, manifest.CompareRoundTrip(first, user, relationship("alice"), user, relationship(userID)).Match, "the first spec knows the payload of the kind x-y")
+	assert.False(t, manifest.CompareRoundTrip(second, user, relationship("alice"), user, relationship(userID)).Match, "the second spec does not have the kind")
 }

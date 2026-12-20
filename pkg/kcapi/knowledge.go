@@ -1,18 +1,18 @@
 package kcapi
 
 import (
+	"fmt"
 	"maps"
+	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 )
 
 // knowledge is the Keycloak knowledge of the registry for one spec: the
-// relationship kinds, the field rules and the field tables, with the
-// override files of the directory of the spec. A Spec that is loaded from a
-// path has its own knowledge, and no later load changes it. A Spec with no
-// path (bytes, URL) and the package-level functions use the knowledge of the
-// last load.
+// relationship kinds, the field rules and the field tables. A Spec that is
+// loaded from a path has the override files of its directory in it; a Spec
+// with no path (bytes, URL) has the built-in values. Each Spec has its own
+// knowledge. Nothing changes it after the Spec is made, so reads need no lock.
 type knowledge struct {
 	registry     *Registry
 	paramTypes   func(kind string) map[string]string
@@ -26,94 +26,68 @@ type knowledge struct {
 	writeOnlySet map[string]map[string]struct{}
 	builtIns     map[string][]string
 	doNotCreate  map[string][]string
-	// builtInsInstalled is false before the first install of the built-in table.
-	builtInsInstalled bool
 }
 
-// installMu makes a load of the override files and the copy for its Spec one step.
-var installMu sync.Mutex
+// noKnowledge is the panic value of a Spec that was not made by a constructor.
+const noKnowledge = "kcapi: this Spec has no registry: make a Spec with NewSpec or NewSpecFromBytes"
 
-// knowledgeMu guards the package variables of the knowledge of the last load.
-// An install builds its tables aside and publishes them under the lock; it
-// never changes a published table in place. A reader takes the tables with
-// currentKnowledge and reads them with no lock.
-var knowledgeMu sync.RWMutex
-
-// publish runs assign, which sets package variables of the knowledge, under the lock.
-func publish(assign func()) {
-	knowledgeMu.Lock()
-	defer knowledgeMu.Unlock()
-	assign()
-}
-
-// lastSpec is the spec of the last load from a path.
-var lastSpec *Spec
-
-// builtInSpec is a spec with no path: the DefaultSpec before a load.
-var builtInSpec = sync.OnceValue(func() *Spec {
-	spec, err := NewSpecFromBytes([]byte(`{"openapi":"3.0.3","info":{"title":"none","version":"0"},"paths":{}}`))
-	if err != nil {
-		panic(err) // the document is a constant
-	}
-	return spec
-})
-
-// DefaultSpec returns the spec of the last load from a path (NewRuntimeClient
-// with a spec path, New with SpecSource.Path). It is for a function that has
-// no Spec of its own. Before a load it returns a spec with no path, with the
-// built-in tables of the registry.
-func DefaultSpec() *Spec {
-	knowledgeMu.RLock()
-	defer knowledgeMu.RUnlock()
-	if lastSpec == nil {
-		return builtInSpec()
-	}
-	return lastSpec
-}
-
-// currentKnowledge returns the knowledge of the last load. It shares the
-// tables with the package variables.
-func currentKnowledge() *knowledge {
-	knowledgeMu.RLock()
-	defer knowledgeMu.RUnlock()
-	return &knowledge{
-		registry:     defaultRelationshipRegistry,
-		paramTypes:   relationshipParamTypes,
-		identifiers:  defaultIdentifierFields,
-		display:      defaultDisplayFields,
-		volatile:     defaultVolatileFields,
-		writeOnly:    defaultWriteOnlyFields,
-		nameFields:   nameFields,
-		sortKeys:     listSortKeys,
-		volatileSet:  volatileRoundTripFields,
-		writeOnlySet: writeOnlyResourceFields,
-		builtIns:     defaultBuiltInResourceNames,
-		doNotCreate:  defaultDoNotCreateNames,
-
-		builtInsInstalled: builtInsInstalled,
-	}
-}
-
-// ownCopy returns the knowledge with its own tables. An install makes a new
-// registry and new sets, so only the tables that an install can change in
-// place are copied.
-func (k *knowledge) ownCopy() *knowledge {
-	own := *k
-	own.identifiers = maps.Clone(k.identifiers)
-	own.display = maps.Clone(k.display)
-	own.volatile = maps.Clone(k.volatile)
-	own.writeOnly = maps.Clone(k.writeOnly)
-	own.builtIns = maps.Clone(k.builtIns)
-	own.doNotCreate = maps.Clone(k.doNotCreate)
-	return &own
-}
-
-// k returns the knowledge of the spec.
+// k returns the knowledge of the spec. A Spec with no knowledge is a
+// programming error: it must not use the tables of an other spec.
 func (s *Spec) k() *knowledge {
-	if s != nil && s.knowledge != nil {
-		return s.knowledge
+	if s == nil || s.knowledge == nil {
+		panic(noKnowledge)
 	}
-	return currentKnowledge()
+	return s.knowledge
+}
+
+// newKnowledge returns the built-in values of the registry and of the tables.
+func newKnowledge() *knowledge {
+	k := &knowledge{
+		registry:    newDefaultRegistry(),
+		identifiers: maps.Clone(defaultIdentifierFields),
+		display:     maps.Clone(defaultDisplayFields),
+		volatile:    maps.Clone(defaultVolatileFields),
+		writeOnly:   maps.Clone(defaultWriteOnlyFields),
+		nameFields:  defaultNameFields,
+		sortKeys:    defaultListSortKeys,
+		builtIns:    maps.Clone(defaultBuiltInResourceNames),
+		doNotCreate: maps.Clone(defaultDoNotCreateNames),
+	}
+	k.seal()
+	return k
+}
+
+// seal makes the field sets from the field tables.
+func (k *knowledge) seal() {
+	k.volatileSet, k.writeOnlySet = mergedVolatileFields(fieldSets(k.volatile)), fieldSets(k.writeOnly)
+}
+
+// loadKnowledge returns the built-in values with the override files of the
+// directory of the spec file. A file that is not there changes nothing.
+func loadKnowledge(specPath string) (*knowledge, error) {
+	dir := filepath.Dir(specPath)
+	k := newKnowledge()
+	if err := k.registry.loadOverrides(filepath.Join(dir, "relationship-overrides.yaml")); err != nil {
+		return nil, fmt.Errorf("load relationship overrides: %w", err)
+	}
+	if err := k.loadFieldOverrides(filepath.Join(dir, "field-overrides.yaml")); err != nil {
+		return nil, fmt.Errorf("load field overrides: %w", err)
+	}
+	if err := k.loadBuiltInResources(filepath.Join(dir, "built-in-resources.yaml")); err != nil {
+		return nil, fmt.Errorf("load built-in resources: %w", err)
+	}
+	k.seal()
+	return k, nil
+}
+
+// bind gives the spec its knowledge, and gives the registry the values that
+// come from the spec.
+func (s *Spec) bind(k *knowledge) {
+	s.knowledge = k
+	// The lines below read the spec with the registry that is now in place.
+	k.registry.pathPrefix = s.RealmCollectionPath() + "/"
+	k.registry.rootType = s.RootType()
+	k.paramTypes = k.registry.specParamTypes(s)
 }
 
 // Registry returns the relationship registry of the spec.
@@ -122,23 +96,14 @@ func (s *Spec) Registry() *Registry { return s.k().registry }
 // RelationshipParamTypes returns the resource type of each path parameter of
 // a relationship kind, under the parameter names of the spec.
 func (s *Spec) RelationshipParamTypes(kind string) map[string]string {
-	return s.k().paramTypesOf(kind)
-}
-
-// paramTypesOf gives the parameter types of a kind: under the parameter names
-// of the spec after an install, under the labels of the kind before it.
-func (k *knowledge) paramTypesOf(kind string) map[string]string {
-	if k.paramTypes == nil {
-		return k.registry.ParamTypes(kind)
-	}
-	return k.paramTypes(kind)
+	return s.k().paramTypes(kind)
 }
 
 // IsBuiltIn reports whether Keycloak makes the resource in each realm (the
-// built-in table of the registry). It is false before the first install.
+// built-in table of the registry).
 func (s *Spec) IsBuiltIn(resource Resource) bool {
 	k := s.k()
-	return k.builtInsInstalled && k.matchesName(k.builtIns[resource.Type], resource)
+	return k.matchesName(k.builtIns[resource.Type], resource)
 }
 
 // CloneResource returns a copy of the resource with no volatile and no
@@ -146,31 +111,38 @@ func (s *Spec) IsBuiltIn(resource Resource) bool {
 // attributes and config. Each list keeps its order. A resource whose id is in
 // preserveIDs keeps its id, so that apply can map the references to it.
 func (s *Spec) CloneResource(resource Resource, preserveIDs map[string]struct{}) Resource {
-	return s.k().cloneResource(resource, preserveIDs)
+	return s.k().cloneResource(resource, preserveIDs, s.rootNameField())
 }
 
 // StripVolatileFields is CloneResource with no id to keep.
 func (s *Spec) StripVolatileFields(resource Resource) Resource {
-	return s.k().cloneResource(resource, nil)
+	return s.k().cloneResource(resource, nil, s.rootNameField())
 }
 
-// NormalizeValueForRoundTrip is NormalizeValueForRoundTrip with the field tables of the spec.
+// NormalizeValueForRoundTrip returns a copy of a parsed JSON value for a
+// compare: each list of named objects is sorted by its sort key, and the
+// volatile fields are removed when stripVolatile is set.
 func (s *Spec) NormalizeValueForRoundTrip(value interface{}, stripVolatile bool) interface{} {
 	return s.k().normalizeValue(value, stripVolatile, true)
 }
 
-// WithoutVolatileFields is WithoutVolatileFields with the field tables of the spec.
+// WithoutVolatileFields returns a copy of a parsed JSON value with no
+// volatile field. Each list keeps its order: an update writes the order.
 func (s *Spec) WithoutVolatileFields(value interface{}) interface{} {
 	return s.k().normalizeValue(value, true, false)
 }
 
-// IdentifierOf is Resource.Identifier with the identity table of the spec.
+// IdentifierOf returns the value of the first identifier field of the type
+// that the resource has, by the identity table of the spec. A type with no
+// entry has "id".
 func (s *Spec) IdentifierOf(resource Resource) string { return s.k().identifierOf(resource) }
 
-// NameOf is Resource.Name with the identity table of the spec.
+// NameOf returns the value of the display field of the type, by the identity
+// table of the spec, or the first name field that the resource has.
 func (s *Spec) NameOf(resource Resource) string { return s.k().nameOf(resource) }
 
-// DisplayNameOf is Resource.DisplayName with the name fields of the spec.
+// DisplayNameOf returns the first name field of the spec that the resource
+// has, or its id.
 func (s *Spec) DisplayNameOf(resource Resource) string { return s.k().displayNameOf(resource) }
 
 func (k *knowledge) identifierOf(r Resource) string {
@@ -212,7 +184,9 @@ func (k *knowledge) isVolatile(name string) bool {
 	return ok
 }
 
-func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]struct{}) Resource {
+// cloneResource makes the clone. realmField is the data field that holds the
+// name of the realm of a resource (Spec.rootNameField).
+func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]struct{}, realmField string) Resource {
 	clone := Resource{
 		Type:       resource.Type,
 		Realm:      strings.TrimSpace(resource.Realm),
@@ -223,7 +197,7 @@ func (k *knowledge) cloneResource(resource Resource, preserveIDs map[string]stru
 		clone.Data = k.normalizeMap(resource.Data, true, false)
 	}
 	if clone.Realm == "" {
-		clone.Realm = rawStringField(clone.Data, "realm")
+		clone.Realm = rawStringField(clone.Data, realmField)
 	}
 	if clone.Data != nil {
 		if fields, ok := k.writeOnlySet[clone.Type]; ok {

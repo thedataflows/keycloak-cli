@@ -210,7 +210,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		Name: "kc_invoke",
 		Description: "Invoke one Keycloak admin API operation. Select it with resource+verb " +
 			"(e.g. resource=users, verb=GET), with path+verb (path is the exact template that kc_operations " +
-			"reports, e.g. /admin/realms/{realm}/groups/count; this reaches every operation), " +
+			"reports, with its placeholders in braces; this reaches every operation), " +
 			"or an explicit op (operationId; the bundled spec has none). " +
 			"params carries path placeholders (realm, id, ...) and query parameters as key/value strings; " +
 			"body is a JSON request body; contentType selects one of the request media types the operation " +

@@ -82,7 +82,7 @@ func TestConformance_AdminGuideRelationshipsHaveRegistryKinds(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			assert.True(t, strings.Contains(string(guide), ")"+tc.section+"\n"), "the guide must have the section %q for: %s", tc.section, tc.relationship)
 
-			kind, ok := DefaultRegistry().ByName(tc.kind)
+			kind, ok := defaultsSpec().Registry().ByName(tc.kind)
 			require.True(t, ok, "no registry kind for: %s", tc.relationship)
 			_, isDiscovered := discovered[tc.kind]
 			assert.True(t, isDiscovered, "the read path %s must be discovered on the bundled spec", kind.ReadPath)
@@ -122,7 +122,7 @@ func TestConformance_OrganizationGroupRoleMappingKinds(t *testing.T) {
 			assert.True(t, pattern.BulkPayload)
 
 			assert.Equal(t, tc.parents, pathParentTypes(t, spec, pattern.Path))
-			assert.NotEmpty(t, currentSpec.RelationshipParamTypes(tc.kind))
+			assert.NotEmpty(t, defaultsSpec().RelationshipParamTypes(tc.kind))
 		})
 	}
 
@@ -133,19 +133,16 @@ func TestConformance_OrganizationGroupRoleMappingKinds(t *testing.T) {
 // ADR 0001 gap 7: the parameter types of a relationship kind use the
 // parameter names of the supplied spec.
 func TestConformance_RelationshipParamTypesFollowRenamedSpec(t *testing.T) {
-	restoreDefaultRegistry(t)
-
 	specPath := filepath.Join(t.TempDir(), "renamed.spec.json")
 	require.NoError(t, os.WriteFile(specPath, renamedSpecBytes(t, renamedParam, nil), 0o644))
 	spec, err := NewSpec(specPath)
 	require.NoError(t, err)
-	require.NoError(t, InstallDefaultRegistry(specPath, spec))
 
-	for _, kind := range DefaultRegistry().Kinds() {
+	for _, kind := range spec.Registry().Kinds() {
 		want := make(map[string]string, len(kind.ParamTypes))
 		for label, resourceType := range kind.ParamTypes {
 			want[renamedParam(label)] = resourceType
 		}
-		assert.Equal(t, want, currentSpec.RelationshipParamTypes(kind.Name), "kind %s", kind.Name)
+		assert.Equal(t, want, spec.RelationshipParamTypes(kind.Name), "kind %s", kind.Name)
 	}
 }

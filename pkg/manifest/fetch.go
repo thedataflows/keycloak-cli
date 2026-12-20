@@ -328,9 +328,10 @@ func (s *service) FetchChildren(ctx context.Context, parent Resource, childType 
 		logFetchError(childType+" under "+parent.Type, fetchErr)
 		return FetchReport{
 			Failures: []FetchFailure{fetchFailure(childType, parent.Type+":"+s.Spec().IdentifierOf(parent), fetchErr)},
+			spec:     s.Spec(),
 		}, nil
 	}
-	return FetchReport{Resources: fetched}, nil
+	return FetchReport{Resources: fetched, spec: s.Spec()}, nil
 }
 
 // isScopedParent reports whether parent must descend through the scoped

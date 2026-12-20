@@ -31,12 +31,12 @@ func compareResources() []manifest.Resource {
 func TestConformance_CompareSameNameObjects(t *testing.T) {
 	actual := compareResources()
 	slices.Reverse(actual)
-	report := manifest.CompareRoundTrip(compareResources(), nil, actual, nil)
+	report := manifest.CompareRoundTrip(bundledSpec(t), compareResources(), nil, actual, nil)
 	assert.True(t, report.Match, "missing %v, mismatched %v, unexpected %v", report.MissingResources, report.MismatchedResources, report.UnexpectedResources)
 
 	// A real difference in one of the objects is one mismatch.
 	actual[0].Data["subType"] = "other"
-	report = manifest.CompareRoundTrip(compareResources(), nil, actual, nil)
+	report = manifest.CompareRoundTrip(bundledSpec(t), compareResources(), nil, actual, nil)
 	assert.False(t, report.Match)
 	assert.Len(t, report.MismatchedResources, 1)
 	assert.Empty(t, report.MissingResources)
@@ -51,10 +51,10 @@ func TestConformance_CompareNullIsEmpty(t *testing.T) {
 	actual := func(attributes interface{}) []manifest.Resource {
 		return []manifest.Resource{{Type: "organization", Realm: "demo", Data: map[string]interface{}{"name": "acme", "attributes": attributes, "domains": []interface{}{}}}}
 	}
-	report := manifest.CompareRoundTrip(expected(), nil, actual(map[string]interface{}{}), nil)
+	report := manifest.CompareRoundTrip(bundledSpec(t), expected(), nil, actual(map[string]interface{}{}), nil)
 	assert.True(t, report.Match, "mismatched %v", report.MismatchedResources)
 
-	report = manifest.CompareRoundTrip(expected(), nil, actual(map[string]interface{}{"tier": []interface{}{"gold"}}), nil)
+	report = manifest.CompareRoundTrip(bundledSpec(t), expected(), nil, actual(map[string]interface{}{"tier": []interface{}{"gold"}}), nil)
 	assert.False(t, report.Match, "the server has a value that the manifest says is empty")
 }
 
@@ -78,7 +78,7 @@ func TestConformance_CompareRoleListInAnyOrder(t *testing.T) {
 	actual := composites("manage-organizations", "view-clients", "view-realm", "create-client", "query-realms", "view-authorization", "view-identity-providers",
 		"manage-users", "view-organizations", "impersonation", "manage-authorization", "view-events", "manage-clients", "manage-events",
 		"query-users", "manage-realm", "query-clients", "query-groups", "query-organizations", "manage-identity-providers", "view-users")
-	report := manifest.CompareRoundTrip(nil, expected, nil, actual)
+	report := manifest.CompareRoundTrip(bundledSpec(t), nil, expected, nil, actual)
 	payload := func(relationships []manifest.RelationshipOperation) string {
 		data, _ := json.Marshal(relationships)
 		return string(data)

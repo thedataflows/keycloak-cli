@@ -204,7 +204,7 @@ Each result has an action:
 - A field that the manifest does not have keeps its server value.
 - A list is compared in its order. The fields that Keycloak keeps as a set (for example `redirectUris` of a client) are compared in any order. The `unordered` field rules give these fields (see [Override files](#override-files)).
 - A value that the manifest has and the server does not have is always sent.
-- A value that only the server has in a nested object is not a difference when it is `false`, `0`, `""`, `"false"` or `"0"`.
+- A key that only the server has in a nested object is a difference, unless a field rule excuses it: `merged`, or `server-default` for a key that the server adds with its zero value.
 - A map field with the `merged` field rule (`attributes` of a realm) is merged by the server. A key that only the server has is not a difference. If you remove a key from the manifest, `upload` does not remove the key on the server.
 - A manifest that holds write-only values (`credentials`, `config.clientSecret`) gives `updated` with a warning on each apply. The server does not return these values, so `upload` cannot compare them. This is a rule, not a defect.
 
@@ -549,7 +549,13 @@ The CLI matches a relationship kind against the spec paths on the literal path s
 
 The CLI reads three optional YAML files from the directory that contains the spec. They change the table of Keycloak knowledge that the spec does not model. Each load of a spec begins from the built-in values and then applies the files.
 
-The library reads the same files. `kcapi.New` with `SpecSource.Path` and `Client.Reload` read the override files of the spec directory. A spec that is loaded from bytes or from a URL has no override directory.
+The library reads the same files. Each `kcapi.Spec` builds its own tables when it is made. `kcapi.NewSpec` (and thus `kcapi.New` with `SpecSource.Path` and `Client.Reload`) reads the override files of the spec directory. `kcapi.NewSpecFromBytes` uses the built-in values: a spec from bytes or from a URL has no override directory.
+
+Library functions that need the tables take a `*kcapi.Spec`:
+
+- Use `spec.IdentifierOf`, `spec.NameOf` and `spec.DisplayNameOf` for the identifier and the names of a resource.
+- `output.WriteResourceTable`, `output.WriteResourcesToDir` and `output.WriteComparisonReport` take a `*kcapi.Spec`.
+- With a nil `Spec`, `manifest.LoadPaths` and `manifest.ParseRelationshipManifest` return an error. `manifest.NormalizeForApply`, `manifest.NormalizeRoundTrip`, `manifest.CompareRoundTrip` and `manifest.NormalizeExport` panic with a clear message.
 
 ### `relationship-overrides.yaml`
 
@@ -558,6 +564,7 @@ The library reads the same files. `kcapi.New` with `SpecSource.Path` and `Client
 | `overrides`   | List of relationship kinds to add, change or disable. Fields: `name`, `resourceA`, `resourceB`, `direction`, `readPath`, `writeTemplate`, `writeMethod`, `deleteTemplate`, `deleteMethod`, `itemParamName`, `itemParamAliases`, `payloadField`, `bulkPayload`, `paramTypes`, `disabled`. `name` is necessary. `readPath` and `writeTemplate` are necessary unless `disabled` is `true`. |
 | `fieldRules`  | List of field rules to add, change or disable. Fields: `role`, `type`, `field`, `key`, `target`, `byId`, `mapValues`, `when`, `nameField`, `path`, `disabled`. |
 | `queryParams` | Map from a role to the name of the query parameter that has this role. An empty name disables the rule. |
+| `pathPreferences` | List that replaces the default path preferences. A path preference says which of several operations of the spec is the main operation of a resource type. Fields: `contains` (list of path parts, with `{}` for each placeholder) and `score`. An operation whose path holds one of the parts gets `score` added. The operation with the highest score is the main one. |
 | `edgeNames`   | Map from a structural edge, written as `parent->child` (for example `users->groups`), to the name of the edge in `graph edges`. |
 
 A field rule is in use only when the spec agrees with it: the schema of `type` has `field` and `when`, and the spec has the type `target` and the path `path`.
@@ -574,6 +581,7 @@ Roles of a field rule:
 | `id-alias`       | `type` writes its id in `field`. |
 | `unordered`      | `field` of `type` is a set. Keycloak does not keep the order of its items, so the order is not a difference in an apply. The export sorts these lists. |
 | `merged`         | `field` of `type` is a map that the server merges with its own keys. A key that only the server has is not a difference. |
+| `server-default` | The server adds `key`, with its zero value, to each object in `field` of `type`. A `key` that only the server has, with a zero value, is not a difference. Default entry: `key` `verified` in `domains` of an organization. |
 | `not-portable`   | The value under `key` in the map `field` of `type` is correct only in the realm that it came from. An apply does not send it. |
 | `full-representation` | The list of `type` leaves out data in its brief form. A fetch always asks for the full form. |
 | `omit-on-create` | The server gives `field` of `type`. A create request does not send it. |
@@ -846,9 +854,11 @@ Safety rules of the live tests:
 - All live tests together send a maximum of 8 requests per second.
 - The existing realms are read-only. A large realm needs many requests: select the realms with `KEYCLOAK_LIVE_REALMS`.
 
-Memory limit of the tests: the tests of `pkg/manifest` and `pkg/kcapi` set a hard memory limit for the test process (`testutil.LimitMemory`). On Linux, the address space limit (`RLIMIT_AS`) is 10 GiB and the Go memory limit is 8 GiB. On other systems, only the Go memory limit is set. A test that keeps too much memory fails, and does not use all the memory of the machine.
+Memory limit of the tests: `TestMain` of the 6 packages that load the spec calls `testutil.LimitMemory`. It sets the Go memory limit to 1500 MiB. On Linux, it also starts a watchdog that reads the resident memory of the test process each 100 ms and stops the process with a message when the memory is more than 2 GiB. A test that keeps too much memory fails, and does not use all the memory of the machine.
 
-Run the tests of `pkg/manifest` with the race detector. This needs about 440 s, with a memory peak of 1.47 GB:
+Measured peak of `go test ./pkg/manifest/`: 189 MB in 16 s.
+
+Run the tests of `pkg/manifest` with the race detector. This needs about 259 s, with a memory peak of 678 MB:
 
 ```bash
 go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/

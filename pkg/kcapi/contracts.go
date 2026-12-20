@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,7 +138,7 @@ func (s *Spec) ResourceContracts() (map[string]ResourceContract, error) {
 		contract.AllOperations[method] = append(contract.AllOperations[method], candidate)
 		// Store highest-priority in Operations
 		current, exists := contract.Operations[method]
-		if !exists || operationPriority(candidate, resourceType, s.RealmPath()) > operationPriority(current, resourceType, s.RealmPath()) {
+		if !exists || s.operationPriority(candidate, resourceType) > s.operationPriority(current, resourceType) {
 			contract.Operations[method] = candidate
 		}
 		contracts[resourceType] = contract
@@ -464,34 +465,23 @@ func schemaNameFromProxy(proxy *base.SchemaProxy) string {
 	return ""
 }
 
-var priorityRules = []struct {
-	check func(contract OperationContract, resourceType, realmPath string) bool
-	score int
-}{
-	{func(c OperationContract, _, _ string) bool {
-		return c.Method == http.MethodGet && isCollectionEndpoint(c.Path)
-	}, 100},
-	{func(c OperationContract, r, realmPath string) bool {
-		return strings.Contains(wildcardPath(c.Path), wildcardPath(realmPath)+"/"+r+"s")
-	}, 50},
-	{func(c OperationContract, _, _ string) bool {
-		return strings.Contains(c.Path, "/clients/") || strings.Contains(c.Path, "/roles/") || strings.Contains(c.Path, "/scope-mappings/")
-	}, -30},
-	{func(c OperationContract, _, _ string) bool {
-		return strings.Contains(wildcardPath(c.Path), "/roles/{}")
-	}, 40},
-	{func(c OperationContract, _, _ string) bool { return strings.Contains(c.Path, "/roles-by-id/") }, -20},
-	{func(c OperationContract, _, _ string) bool { return strings.Contains(c.Path, "/composites") }, -10},
-}
-
 // operationPriority gives the score of an operation as the main operation of
-// resourceType. realmPath is Spec.RealmPath.
-func operationPriority(contract OperationContract, resourceType, realmPath string) int {
+// resourceType. The general rules come from the spec: a shorter path, a GET
+// of a collection, and a collection below the realm with the name of the
+// type. The path preferences of the registry add the Keycloak knowledge.
+func (s *Spec) operationPriority(contract OperationContract, resourceType string) int {
 	pathSegments := len(strings.Split(contract.Path, "/"))
 	score := (20 - pathSegments) * 5
-	for _, rule := range priorityRules {
-		if rule.check(contract, resourceType, realmPath) {
-			score += rule.score
+	path := wildcardPath(contract.Path)
+	if contract.Method == http.MethodGet && isCollectionEndpoint(contract.Path) {
+		score += 100
+	}
+	if strings.Contains(path, wildcardPath(s.RealmPath())+"/"+resourceType+"s") {
+		score += 50
+	}
+	for _, preference := range s.k().registry.pathPreferences {
+		if slices.ContainsFunc(preference.Contains, func(part string) bool { return strings.Contains(path, part) }) {
+			score += preference.Score
 		}
 	}
 	return score

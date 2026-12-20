@@ -166,10 +166,11 @@ func (nativeGenerator) GenerateBundle(specPath string, options Options) (generat
 		}
 	})...)
 
-	bundle.Relationships = append(bundle.Relationships, generateUserGroupRelationships(options.Realm, users, groups)...)
-	bundle.Relationships = append(bundle.Relationships, generateUserRoleRelationships(options.Realm, users, roles)...)
-	bundle.Relationships = append(bundle.Relationships, generateGroupRoleRelationships(options.Realm, groups, roles)...)
-	bundle.Relationships = append(bundle.Relationships, generateOrganizationRelationships(options.Realm, users, bundle.Resources)...)
+	registry := spec.Registry()
+	bundle.Relationships = append(bundle.Relationships, generateUserGroupRelationships(registry, options.Realm, users, groups)...)
+	bundle.Relationships = append(bundle.Relationships, generateUserRoleRelationships(registry, options.Realm, users, roles)...)
+	bundle.Relationships = append(bundle.Relationships, generateGroupRoleRelationships(registry, options.Realm, groups, roles)...)
+	bundle.Relationships = append(bundle.Relationships, generateOrganizationRelationships(registry, options.Realm, users, bundle.Resources)...)
 
 	applySpecDefaults(spec, bundle.Resources)
 	if err := kcapi.ValidateResources(spec, bundle.Resources, false); err != nil {
@@ -311,27 +312,27 @@ func generateNamedResources(realm, resourceType string, count int, build func(in
 	return resources
 }
 
-func generateUserGroupRelationships(realm string, users, groups []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, "user-group-membership", users, groups,
+func generateUserGroupRelationships(registry *kcapi.Registry, realm string, users, groups []manifest.Resource) []manifest.RelationshipOperation {
+	return generatePairRelationships(registry, realm, "user-group-membership", users, groups,
 		func(_, _ manifest.Resource) interface{} { return nil })
 }
 
-func generateUserRoleRelationships(realm string, users, roles []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, "user-realm-role-mapping", users, roles, rolePayload)
+func generateUserRoleRelationships(registry *kcapi.Registry, realm string, users, roles []manifest.Resource) []manifest.RelationshipOperation {
+	return generatePairRelationships(registry, realm, "user-realm-role-mapping", users, roles, rolePayload)
 }
 
-func generateGroupRoleRelationships(realm string, groups, roles []manifest.Resource) []manifest.RelationshipOperation {
-	return generatePairRelationships(realm, "group-realm-role-mapping", groups, roles, rolePayload)
+func generateGroupRoleRelationships(registry *kcapi.Registry, realm string, groups, roles []manifest.Resource) []manifest.RelationshipOperation {
+	return generatePairRelationships(registry, realm, "group-realm-role-mapping", groups, roles, rolePayload)
 }
 
-func generateOrganizationRelationships(realm string, users []manifest.Resource, resources []manifest.Resource) []manifest.RelationshipOperation {
+func generateOrganizationRelationships(registry *kcapi.Registry, realm string, users []manifest.Resource, resources []manifest.Resource) []manifest.RelationshipOperation {
 	organizations := make([]manifest.Resource, 0)
 	for _, resource := range resources {
 		if resource.Type == "organization" {
 			organizations = append(organizations, resource)
 		}
 	}
-	return generatePairRelationships(realm, "organization-member", organizations, users,
+	return generatePairRelationships(registry, realm, "organization-member", organizations, users,
 		func(_, user manifest.Resource) interface{} { return user.Data["id"] })
 }
 
@@ -340,14 +341,16 @@ var templatePlaceholder = regexp.MustCompile(`\{([^/{}]*)\}`)
 // generatePairRelationships makes one relationship of the registry kind for
 // each source. The write template and the method come from the registry: the
 // placeholders of the template get the realm, the id of the source, and the
-// id of the target, in this order. A kind that the registry does not have
-// (disabled by an override) gives no relationship.
+// id of the target, in this order. registry is the registry of the spec. A
+// kind that the registry does not have (disabled by an override) gives no
+// relationship.
 func generatePairRelationships(
+	registry *kcapi.Registry,
 	realm, kindName string,
 	sources, targets []manifest.Resource,
 	payload func(source, target manifest.Resource) interface{},
 ) []manifest.RelationshipOperation {
-	kind, ok := kcapi.DefaultRegistry().ByName(kindName)
+	kind, ok := registry.ByName(kindName)
 	if !ok || len(sources) == 0 || len(targets) == 0 {
 		return nil
 	}

@@ -26,7 +26,7 @@ func conformanceExport(t *testing.T) (resources []manifest.Resource, relationshi
 	seen := map[string]struct{}{}
 	for _, resource := range seedResources {
 		seen[resource.Type] = struct{}{}
-		switch resource.Name() {
+		switch bundledSpec(t).NameOf(resource) {
 		case "app":
 			resource.Data["redirectUris"] = []interface{}{"https://b.test/*", "https://a.test/*"}
 			resource.Data["webOrigins"] = []interface{}{"https://b.test", "https://a.test"}
@@ -49,13 +49,13 @@ func conformanceExport(t *testing.T) (resources []manifest.Resource, relationshi
 		fetched, err := service.Fetch(ctx, query)
 		require.NoError(t, err)
 		require.Empty(t, fetched.Failures)
-		return manifest.NormalizeForApply(fetched.Resources, fetched.Relationships)
+		return manifest.NormalizeForApply(serviceA.Spec(), fetched.Resources, fetched.Relationships)
 	}
 	resources, relationships = export(serviceA)
 	for _, seed := range seedResources {
 		require.True(t, slices.ContainsFunc(resources, func(r manifest.Resource) bool {
-			return r.Type == seed.Type && r.ParentType == seed.ParentType && r.Name() == seed.Name()
-		}), "the export has no %s %s (parent type %q)", seed.Type, seed.Name(), seed.ParentType)
+			return r.Type == seed.Type && r.ParentType == seed.ParentType && bundledSpec(t).NameOf(r) == bundledSpec(t).NameOf(seed)
+		}), "the export has no %s %s (parent type %q)", seed.Type, bundledSpec(t).NameOf(seed), seed.ParentType)
 	}
 	require.NotEmpty(t, relationships)
 	return resources, relationships, export
@@ -120,7 +120,7 @@ func TestConformance_ExportAppliesToEmptyServer(t *testing.T) {
 	// subset rule of compare: B can add values by itself).
 	copyResources, copyRelationships := export(serviceB)
 	assert.Len(t, copyResources, len(resources))
-	comparison := manifest.CompareRoundTrip(resources, relationships, copyResources, copyRelationships)
+	comparison := manifest.CompareRoundTrip(serviceB.Spec(), resources, relationships, copyResources, copyRelationships)
 	assert.True(t, comparison.Match, "missing %v, mismatched %v, unexpected %v, missing relationships %v, unexpected relationships %v",
 		comparison.MissingResources, comparison.MismatchedResources, comparison.UnexpectedResources, comparison.MissingRelationships, comparison.UnexpectedRelationships)
 }

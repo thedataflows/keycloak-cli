@@ -21,12 +21,14 @@ and one known rule gives a result that looks like a difference).
 | ADR | Verdict |
 | --- | --- |
 | [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps |
-| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps |
-| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps, not confirmed live on this code |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps, not confirmed live on this code |
 | [0004](0004-full-spec-object-coverage.md) | Met with gaps |
 | [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps |
 
-This table gives the verdicts after the [Gap closure](#gap-closure) work. The
+This table gives the verdicts after the [Remaining items, 2026-12-20](#remaining-items-2026-12-20)
+section. No live run was made on the code of that section.
+The earlier state is in the [Gap closure](#gap-closure) work. The
 sections before `Gap closure` describe the code of the first live run, and
 their numbers are not the current numbers.
 
@@ -175,7 +177,7 @@ and measured again after the last review fixes with the same numbers.
 - 486 top-level tests: 478 pass, 0 fail, 8 are skipped.
 - The 8 skipped tests are the 8 `TestLive_*` tests (`KEYCLOAK_LIVE_BASE_URL` is not set). The Docker integration test is deleted.
 - 95 tests have the name `TestConformance_*`: 24 in `pkg/kcapi`, 70 in `pkg/manifest`, 1 in `pkg/mcpserver`. All 95 pass.
-- `go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/` needs about 440 s, with a memory peak of 1.47 GB. `go test ./pkg/manifest/` has a memory peak of 445 MB in 27 s. These numbers are from the lead of the work, not from this measurement.
+- `go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/` needed about 440 s, with a memory peak of 1.47 GB. `go test ./pkg/manifest/` had a memory peak of 445 MB in 27 s. These numbers are from the lead of the work, not from this measurement. The section [Remaining items, 2026-12-20](#remaining-items-2026-12-20) has the newer numbers.
 
 ### Memory leak found and fixed
 
@@ -275,8 +277,54 @@ server (`authenticationexecution`, `authenticatorconfig`, `certificate`,
 | [0004](0004-full-spec-object-coverage.md) | Met with gaps | 10 vocabulary literals outside the registry. 17 types absent on the test server. |
 | [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps | 10 vocabulary literals outside the registry. Functions with no service use the spec of the last load. |
 
+## Remaining items, 2026-12-20
+
+This section was added on 2026-12-20. It records the work on the open and
+partly closed gaps of the `Gap closure` section.
+
+**No live run was made on this code.** The live server was down on
+2026-12-20. All live results in this report are from the code before this
+section. The offline test counts were not measured again for this section.
+
+| Item | State | Evidence |
+| --- | --- | --- |
+| Keycloak vocabulary outside the registry | Closed | The vocabulary baseline is empty: 0 literals. The path preferences moved to the registry (`pathPreferences`). `TestConformance_OperationSelectionSnapshot` holds the selected operation of each type in a snapshot of 852 lines (golden file `operation_selection.26.7.4.golden`). |
+| Functions that use the spec of the last load | Closed | No function uses the spec of the last load. `kcapi.DefaultSpec` and `kcapi.DefaultRegistry` are deleted. Tests: `TestTwoServices_ExportAndCompareUseTheirOwnRegistry`, `TestSpecFromBytes_HasItsOwnDefaultTables`. |
+| The broad rule for a zero value that only the server has | Closed, with a new risk | The rule is deleted. Only registry rules excuse a key that only the server has: `merged` and `server-default`. |
+| Round trip for each object type | Closed as a strict test | `TestConformance_RoundTripEachType` is strict: 76 types, 14 pass, 62 have a reason that the test computes from the spec, 0 are in neither group. The golden file `roundtrip-types-26.7.4.txt` lists the 14 types. |
+| A manifest zero value that the server does not store | Open, by design | No stateless fix exists. The result is `updated` with a warning that names the field. |
+| Second spec version | Open | Not done. The machine has no other spec file. |
+| Concurrent spec loads | Closed | The loads are guarded (`TestNewSpec_ConcurrentLoadsAndReadsAreSafe`). |
+| Realm `demo` and YAML export files tested live | Open | The live tests `TestLive_FetchCostOfLargeRealm` and `TestLive_YAMLExportRoundTrip` are written. They are not proven: they did not run. |
+
+Open risk of the deleted zero rule: a hand-written manifest that omits a nested
+key that the server adds with `false` or `0` can get a PUT request on each
+apply. `TestConformance_PartialProtocolMapperOfAClientScope` pins this risk on
+the fake server: a protocol mapper with no `consentRequired` key, against a
+server that has `consentRequired: false`, gives `updated` and one PUT request
+on each run. No rule was added for it. It needs a check on a live server.
+
+Memory of the tests (numbers from the lead of the work, not from this
+measurement): the tests set the Go memory limit to 1500 MiB, and a watchdog
+reads the resident memory each 100 ms and stops the test process when it is
+more than 2 GiB (`testutil.LimitMemory`). All 6 packages that load the spec
+call it. `go test ./pkg/manifest/` has a peak of 189 MB in
+16 s. `go test -race -p 1 -parallel 2 -timeout 30m ./pkg/manifest/` has a peak
+of 678 MB in 259 s.
+
+### Verdicts on 2026-12-20
+
+| ADR | Verdict | What changed | Open |
+| --- | --- | --- | --- |
+| [0001](0001-spec-driven-dynamic-api-access.md) | Met with gaps | No change. | One spec version tested. |
+| [0002](0002-idempotent-apply-explicit-delete.md) | Met with gaps, not confirmed live on this code | The comparison of an apply changed: the broad zero rule is deleted. | The risk of a PUT on each apply for an omitted nested key. A manifest zero value that the server does not store gives `updated` with a warning. Write-only values give `updated` with a warning. |
+| [0003](0003-idempotent-export-import-round-trip.md) | Met with gaps, not confirmed live on this code | The same comparison change. The round trip test for each type is strict. | Realm `demo` and YAML export files not tested live. |
+| [0004](0004-full-spec-object-coverage.md) | Met with gaps | The vocabulary gap is closed offline. | 17 types absent on the test server. |
+| [0005](0005-deduced-relationships-from-admin-guide.md) | Met with gaps | The vocabulary gap and the last-load gap are closed offline. | No live run on this code. |
+
 ## Not checked
 
+- No live run was made on the code of the section `Remaining items, 2026-12-20`.
 - The realm `demo` was not read.
 - Export files in YAML were not tested live.
 - Only one real spec version and one server version were used.

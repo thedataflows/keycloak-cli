@@ -97,7 +97,7 @@ func TestConformance_NestedTypeIsFetchedThroughItsParents(t *testing.T) {
 		require.Empty(t, report.Failures)
 		byName := map[string]manifest.Resource{}
 		for _, r := range report.Resources {
-			byName[r.Name()] = r
+			byName[bundledSpec(t).NameOf(r)] = r
 		}
 		return byName
 	}

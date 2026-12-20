@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -85,6 +84,33 @@ type Registry struct {
 	rootType string
 	// edgeNames are the curated names of the structural edges.
 	edgeNames map[string]string
+	// pathPreferences change the score of an operation as the main operation
+	// of its type.
+	pathPreferences []PathPreference
+}
+
+// PathPreference is Keycloak knowledge about which of several operations of
+// the spec is the main operation of a resource type (ADR 0005). An operation
+// whose path holds one of the Contains parts gets Score added: the operation
+// with the highest score is the main one. The parts are in the form of a spec
+// path with "{}" for each placeholder. The pathPreferences list of
+// relationship-overrides.yaml replaces the default list.
+type PathPreference struct {
+	Contains []string `yaml:"contains"`
+	Score    int      `yaml:"score"`
+}
+
+func defaultPathPreferences() []PathPreference {
+	return []PathPreference{
+		// An operation below a client, a role or a scope mapping is not the main
+		// operation of an other type.
+		{Contains: []string{"/clients/", "/roles/", "/scope-mappings/"}, Score: -30},
+		// A role is addressed by its name, and not by its id.
+		{Contains: []string{"/roles/{}"}, Score: 40},
+		{Contains: []string{"/roles-by-id/"}, Score: -20},
+		// The composites of a role are not the role.
+		{Contains: []string{"/composites"}, Score: -10},
+	}
 }
 
 // NewRegistry creates an empty relationship registry.
@@ -173,8 +199,6 @@ func (r *Registry) ParamTypes(kindName string) map[string]string {
 	return kind.ParamTypes
 }
 
-var defaultRelationshipRegistry = newDefaultRegistry()
-
 func newDefaultRegistry() *Registry {
 	r := NewRegistry()
 	for _, kind := range defaultRelationshipKinds() {
@@ -183,30 +207,17 @@ func newDefaultRegistry() *Registry {
 	r.fieldRules = defaultFieldRules()
 	r.queryParams = defaultQueryParams()
 	r.edgeNames = maps.Clone(displayOverrides)
+	r.pathPreferences = defaultPathPreferences()
 	return r
 }
 
-// DefaultRegistry returns the built-in relationship registry bundled with the
-// CLI. It is safe for read-only use; callers that need overrides should build a
-// registry with NewRegistry and merge overrides on top.
-func DefaultRegistry() *Registry {
-	return currentKnowledge().registry
-}
-
-// InstallDefaultRegistry builds the registry from the default rules, merges
-// the relationship overrides of the directory that contains the spec, and
-// makes the result the registry that DefaultRegistry returns. Each call
-// starts from the default rules. spec is the loaded spec of specPath. It is
-// safe to call when no override file exists.
-func InstallDefaultRegistry(specPath string, spec *Spec) error {
-	specDir := filepath.Dir(specPath)
-	overridePath := filepath.Join(specDir, "relationship-overrides.yaml")
-
-	file, err := loadRelationshipOverridesFile(overridePath)
+// loadOverrides merges the relationship override file into the registry. A
+// file that is not there changes nothing.
+func (registry *Registry) loadOverrides(path string) error {
+	file, err := loadRelationshipOverridesFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	registry := newDefaultRegistry()
 	if err := ApplyRelationshipOverrides(registry, file.Overrides); err != nil {
 		return err
 	}
@@ -219,17 +230,15 @@ func InstallDefaultRegistry(specPath string, spec *Spec) error {
 	for edge, name := range file.EdgeNames {
 		registry.edgeNames[edge] = name
 	}
-
-	registry.pathPrefix = spec.RealmCollectionPath() + "/"
-	registry.rootType = spec.RootType()
-	paramTypes := registry.specParamTypes(spec)
-	publish(func() { defaultRelationshipRegistry, relationshipParamTypes = registry, paramTypes })
+	if len(file.PathPreferences) > 0 {
+		registry.pathPreferences = file.PathPreferences
+	}
 	return nil
 }
 
 // NormalizeRelationshipPath returns a relationship path in the form of a
 // manifest: no admin prefix and no leading slash. The admin prefix is the
-// prefix of the spec that the registry was installed for.
+// prefix of the spec of the registry.
 func (r *Registry) NormalizeRelationshipPath(path string) string {
 	trimmed := strings.TrimSpace(path)
 	if r.pathPrefix != "" {
@@ -238,8 +247,7 @@ func (r *Registry) NormalizeRelationshipPath(path string) string {
 	return normalizeRelationshipPath(trimmed)
 }
 
-// RootType returns Spec.RootType of the spec that the registry was installed
-// for. It is empty before an install.
+// RootType returns Spec.RootType of the spec of the registry.
 func (r *Registry) RootType() string {
 	return r.rootType
 }
@@ -275,10 +283,6 @@ func (r *Registry) specParamTypes(spec *Spec) func(string) map[string]string {
 		return byKind[kindName]
 	}
 }
-
-// relationshipParamTypes gives the parameter types under the parameter names
-// of the spec of the last install. It is nil before an install.
-var relationshipParamTypes func(kind string) map[string]string
 
 // displayOverrides carries the registry's curated relationship names onto the
 // structural edges inferred by Edges(), keyed "parent->child" in the plural
@@ -360,6 +364,8 @@ type RelationshipOverridesFile struct {
 	QueryParams map[string]string `yaml:"queryParams,omitempty"`
 	// EdgeNames gives the name of a structural edge by "parent->child".
 	EdgeNames map[string]string `yaml:"edgeNames,omitempty"`
+	// PathPreferences replaces the path preferences of the registry.
+	PathPreferences []PathPreference `yaml:"pathPreferences,omitempty"`
 }
 
 // LoadRelationshipOverrides reads relationship overrides from a YAML file.

@@ -28,13 +28,13 @@ func TestConformance_CompareReportsChangedBuiltIn(t *testing.T) {
 		{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "account", "enabled": true}},
 		{Type: "client", Realm: "demo", Data: map[string]interface{}{"clientId": "broker", "enabled": true}},
 	}
-	report := manifest.CompareRoundTrip(expected, nil, actual, nil)
+	report := manifest.CompareRoundTrip(bundledSpec(t), expected, nil, actual, nil)
 	assert.False(t, report.Match)
 	require.Len(t, report.MismatchedResources, 1)
 	assert.Empty(t, report.UnexpectedResources)
 
 	expected[0].Data["enabled"] = true
-	assert.True(t, manifest.CompareRoundTrip(expected, nil, actual, nil).Match)
+	assert.True(t, manifest.CompareRoundTrip(bundledSpec(t), expected, nil, actual, nil).Match)
 }
 
 // TestConformance_ExplicitClearIsSentWhenFoundByName (ISSUE 0011): the list of

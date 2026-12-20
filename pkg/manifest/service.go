@@ -14,6 +14,11 @@ type Config struct {
 	SpecPath string
 	Timeout  time.Duration
 
+	// Spec optionally gives a spec that is already loaded (the Spec of an
+	// other service). SpecPath is then not read. A loaded spec does not
+	// change, so services can share it.
+	Spec *kcapi.Spec
+
 	// Auth optionally injects a custom auth.Service. When nil, NewService
 	// falls back to auth.New() (the password-grant default), preserving
 	// backward compatibility. The syncengine migration injects a
@@ -57,6 +62,7 @@ func NewService(config Config) (Service, error) {
 	impl, err := kcapi.NewRuntimeClient(kcapi.RuntimeConfig{
 		BaseURL:  config.BaseURL,
 		SpecPath: config.SpecPath,
+		Spec:     config.Spec,
 		Timeout:  config.Timeout,
 		HTTP:     config.HTTP,
 	}, authSvc)

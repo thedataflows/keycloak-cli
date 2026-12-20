@@ -174,11 +174,7 @@ func loadSpec(ctx context.Context, src SpecSource, httpClient *http.Client) (*Sp
 	case len(src.Raw) > 0:
 		return NewSpecFromBytes(src.Raw)
 	case src.Path != "":
-		spec, err := NewSpec(src.Path)
-		if err != nil {
-			return nil, err
-		}
-		return spec, installOverrides(src.Path, spec)
+		return NewSpec(src.Path)
 	case src.URL != "":
 		return fetchSpec(ctx, src.URL, httpClient)
 	default:

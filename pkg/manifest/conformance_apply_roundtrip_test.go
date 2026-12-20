@@ -31,7 +31,7 @@ func TestConformance_CanonicalExportAppliesOnItsServer(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Empty(t, fetched.Failures)
-	resources, relationships = manifest.NormalizeForApply(fetched.Resources, fetched.Relationships)
+	resources, relationships = manifest.NormalizeForApply(service.Spec(), fetched.Resources, fetched.Relationships)
 	paths := make([]string, 0, len(relationships))
 	for _, relationship := range relationships {
 		paths = append(paths, relationship.Path)
@@ -95,13 +95,14 @@ func TestConformance_CompareIgnoresBuiltInsOnBothSides(t *testing.T) {
 	}
 
 	// The export is the normalized state, as fetch writes it.
-	exportedResources, exportedRelationships := manifest.NormalizeRoundTrip(state())
+	stateResources, stateRelationships := state()
+	exportedResources, exportedRelationships := manifest.NormalizeRoundTrip(bundledSpec(t), stateResources, stateRelationships)
 	actualResources, actualRelationships := state()
-	report := manifest.CompareRoundTrip(exportedResources, exportedRelationships, actualResources, actualRelationships)
+	report := manifest.CompareRoundTrip(bundledSpec(t), exportedResources, exportedRelationships, actualResources, actualRelationships)
 	assert.True(t, report.Match, "missing %v, unexpected %v, missing relationships %v, unexpected relationships %v",
 		report.MissingResources, report.UnexpectedResources, report.MissingRelationships, report.UnexpectedRelationships)
 
-	againResources, againRelationships := manifest.NormalizeRoundTrip(exportedResources, exportedRelationships)
+	againResources, againRelationships := manifest.NormalizeRoundTrip(bundledSpec(t), exportedResources, exportedRelationships)
 	assert.Equal(t, exportedResources, againResources)
 	require.Len(t, againRelationships, 1)
 	assert.JSONEq(t, string(exportedRelationships[0].Data), string(againRelationships[0].Data), "the second normalization must keep the client of the role")
