@@ -14,10 +14,10 @@ import (
 )
 
 // TestConformance_RoundTripSubsets is the compliance check of ADR 0003 for
-// mixed subsets of object types: each type of the conformance manifest alone
-// and each pair of its types, with relationships. The canonical export of
+// mixed subsets of object types: all singles, pairs and triples from the
+// conformance manifest, with relationships. The canonical export of
 // the subset is applied on its server (no create, no failure, no write) and
-// on an other server that has the same objects with other ids (no failure,
+// on another server that has the same objects with other ids (no failure,
 // no warning, and a second apply sends no write): the export has names, so
 // the other server finds the objects that are not in the subset.
 func TestConformance_RoundTripSubsets(t *testing.T) {
@@ -32,20 +32,7 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 		"organization-member":      {"organization", "POST"},
 	}
 	require.Len(t, seedLinks, len(linkSources))
-	seen := map[string]struct{}{}
-	for _, resource := range seedResources {
-		seen[resource.Type] = struct{}{}
-	}
-	delete(seen, "realm")
-	types := slices.Sorted(maps.Keys(seen))
-	var subsets []string
-	for i, first := range types {
-		subsets = append(subsets, first)
-		for _, second := range types[i+1:] {
-			subsets = append(subsets, first+","+second)
-		}
-	}
-	require.Len(t, subsets, 66, "each single type and pair of the fixture must run")
+	subsets := replaySelections(t, seedResources)
 
 	// The subsets are in groups that run in parallel. Each group has its own
 	// two servers: server A with the objects, and server B with the same
@@ -145,5 +132,54 @@ func TestConformance_RoundTripSubsets(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("%d subsets: %s", len(subsets), strings.Join(subsets, " "))
+	t.Logf("%d selections (11 singles, 55 pairs, 165 triples)", len(subsets))
+}
+
+func replaySelections(t *testing.T, resources []manifest.Resource) []string {
+	t.Helper()
+	seen := map[string]struct{}{}
+	for _, resource := range resources {
+		seen[resource.Type] = struct{}{}
+	}
+	delete(seen, "realm")
+	types := slices.Sorted(maps.Keys(seen))
+	var subsets []string
+	for i, first := range types {
+		subsets = append(subsets, first)
+		for _, second := range types[i+1:] {
+			subsets = append(subsets, first+","+second)
+		}
+	}
+	// Append triples so earlier selections keep their parallel group and test name.
+	for i, first := range types {
+		for j := i + 1; j < len(types); j++ {
+			for _, third := range types[j+1:] {
+				subsets = append(subsets, first+","+types[j]+","+third)
+			}
+		}
+	}
+	requireReplaySelections(t, types, subsets)
+	return subsets
+}
+
+func requireReplaySelections(t *testing.T, types, subsets []string) {
+	t.Helper()
+	require.Len(t, types, 11)
+	require.Equal(t, 231, len(subsets), "all singles, pairs and triples before adding prerequisites")
+	seen := make(map[string]bool)
+	var counts [4]int
+	for _, subset := range subsets {
+		kinds := strings.Split(subset, ",")
+		require.LessOrEqual(t, len(kinds), 3)
+		for i, kind := range kinds {
+			require.Contains(t, types, kind)
+			if i > 0 {
+				require.Less(t, kinds[i-1], kind, "types must be distinct and sorted: %s", subset)
+			}
+		}
+		require.False(t, seen[subset], "duplicate selection: %s", subset)
+		seen[subset] = true
+		counts[len(kinds)]++
+	}
+	require.Equal(t, [4]int{0, 11, 55, 165}, counts, "selections by size")
 }

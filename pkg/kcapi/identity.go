@@ -60,7 +60,7 @@ var defaultDisplayFields = map[string]string{
 
 var defaultVolatileFields = map[string][]string{
 	"realm":                   {"id"},
-	"user":                    {"id", "createdTimestamp", "access", "origin"},
+	"user":                    {"id", "createdTimestamp", "access", "origin", "userProfileMetadata"},
 	"client":                  {"id", "containerId", "access"},
 	"role":                    {"id", "containerId"},
 	"group":                   {"id", "access"},
@@ -70,6 +70,11 @@ var defaultVolatileFields = map[string][]string{
 	"authenticationflow":      {"id"},
 	"authenticationexecution": {"id"},
 	"protocolmapper":          {"id"},
+}
+
+// These maps use caller-supplied keys, including client IDs, not field names.
+func isUserDataMap(field string) bool {
+	return field == "attributes" || field == "config" || field == "clientRoles" || field == "applicationRoles"
 }
 
 var defaultWriteOnlyFields = map[string][]string{

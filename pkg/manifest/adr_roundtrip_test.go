@@ -120,8 +120,9 @@ func TestADR3MixedSubsetsOnEmptyServer(t *testing.T) {
 	fixed := len(cases)
 	// Count requested subsets separately: adding parents can produce the same export types.
 	expanded := make(map[string]bool)
-	add := func(requested ...string) {
-		types := append([]string{"realm"}, requested...)
+	fixture, _ := conformanceManifest(false)
+	for _, requested := range replaySelections(t, fixture) {
+		types := append([]string{"realm"}, strings.Split(requested, ",")...)
 		if slices.Contains(types, "protocolmapper") || slices.Contains(types, "role") {
 			types = append(types, "client")
 		}
@@ -133,7 +134,7 @@ func TestADR3MixedSubsetsOnEmptyServer(t *testing.T) {
 		}
 		slices.Sort(types)
 		types = slices.Compact(types)
-		tc := selection{name: "subset/" + strings.Join(requested, ","), types: strings.Join(types, ",")}
+		tc := selection{name: "subset/" + requested, types: strings.Join(types, ",")}
 		if slices.Contains(types, "user") {
 			if slices.Contains(types, "group") {
 				tc.links = append(tc.links, "user-group-membership")
@@ -148,25 +149,17 @@ func TestADR3MixedSubsetsOnEmptyServer(t *testing.T) {
 		expanded[tc.types] = true
 		cases = append(cases, tc)
 	}
-	fixture, _ := conformanceManifest(false)
-	types := slices.DeleteFunc(resourceTypes(fixture), func(kind string) bool { return kind == "realm" })
-	slices.Sort(types)
-	types = slices.Compact(types)
-	for i, first := range types {
-		add(first)
-		for _, second := range types[i+1:] {
-			add(first, second)
-		}
-	}
-	require.Equal(t, 66, len(cases)-fixed, "all single types and pairs of the fixture")
+	require.Len(t, cases, 237)
 	selectedSets := len(expanded)
+	require.Equal(t, 184, selectedSets, "distinct selections after adding prerequisites")
 	for _, tc := range cases[:fixed] {
 		kinds := strings.Split(tc.types, ",")
 		slices.Sort(kinds)
 		expanded[strings.Join(kinds, ",")] = true
 	}
-	t.Logf("%d selections (%d singles, %d pairs) give %d distinct type sets with prerequisites; including %d fixed cases: %d cases, %d distinct type sets",
-		len(cases)-fixed, len(types), len(cases)-fixed-len(types), selectedSets, fixed, len(cases), len(expanded))
+	require.Len(t, expanded, 185, "distinct type sets including fixed cases")
+	t.Logf("%d selections (11 singles, 55 pairs, 165 triples) give %d distinct type sets with prerequisites; including %d fixed cases: %d cases, %d distinct type sets",
+		len(cases)-fixed, selectedSets, fixed, len(cases), len(expanded))
 	for _, tc := range cases {
 		if tc.name == "" {
 			tc.name = tc.types

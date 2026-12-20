@@ -247,9 +247,8 @@ func (k *knowledge) normalizeMap(values map[string]interface{}, fields volatileF
 		if fields != nil && fields.isVolatile(key) {
 			continue
 		}
-		// attributes and config hold user data: a volatile name in them stays.
 		nested := fields
-		if key == "attributes" || key == "config" {
+		if isUserDataMap(key) {
 			nested = nil
 		} else if _, object := value.(map[string]interface{}); object && resourceType != "" {
 			// An embedded deferred object has its own server-managed fields.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run contained tests: mise run ci:test [unit] [race] [e2e] | down [--volumes]. CI_RUN selects live tests."
+#MISE description="Run contained tests: mise run ci:test [unit] [adr] [race] [e2e] [e2e-2662] | down [--volumes]. CI_RUN selects live tests."
 # A user slice limits the runner, the Podman engine and its children together.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."

@@ -146,6 +146,7 @@ func (a *liveAuth) SetEnvToken(_, _, _ string) error { return nil }
 type liveEnv struct {
 	svc       manifest.Service
 	client    *kcapi.Client
+	auth      *liveAuth
 	transport *liveTransport
 	specPath  string
 }
@@ -176,7 +177,7 @@ func newLiveEnv(t *testing.T) *liveEnv {
 	require.NoError(t, err)
 	transport.realmCollection = svc.Spec().RealmCollectionPath()
 
-	env := &liveEnv{svc: svc, client: client, transport: transport, specPath: specPath}
+	env := &liveEnv{svc: svc, client: client, auth: authSvc, transport: transport, specPath: specPath}
 	for _, realm := range env.serverRealms(t) {
 		if liveRealmIsStale(realm, time.Now()) {
 			t.Logf("delete throwaway realm %s that an earlier run left", realm)

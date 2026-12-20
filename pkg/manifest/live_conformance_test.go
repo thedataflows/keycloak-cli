@@ -413,6 +413,7 @@ func liveReadFailure(status int) string {
 // collection.
 func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 	env := newLiveEnv(t)
+	probes := env.collectionProbes(t)
 	contracts, err := env.svc.Spec().ResourceContracts()
 	require.NoError(t, err)
 
@@ -428,6 +429,17 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 			failures[liveReadFailure(liveStatus(err))]++
 			t.Errorf("fetch %s: %v", resourceType, err)
 			continue
+		}
+		if probe, ok := probes[resourceType]; ok {
+			probe.checkFetch(t, resourceType, report)
+			delete(probes, resourceType)
+		} else {
+			for _, failure := range report.Failures {
+				switch liveStatus(failure.Err) {
+				case http.StatusBadRequest, http.StatusForbidden:
+					t.Errorf("unexpected fetch failure: %s", failure)
+				}
+			}
 		}
 		notListable := false
 		var statuses []int
@@ -463,6 +475,7 @@ func TestLive_EveryCollectionTypeIsFetchable(t *testing.T) {
 			}
 		}
 	}
+	assert.Empty(t, probes, "missing collection probes")
 	t.Logf("collection types: %d without reported failures, %d partial, %d total (%d in spec); read errors: %d unavailable, %d forbidden, %d failed",
 		read, partial, total, len(contracts), failures["unavailable"], failures["forbidden"], failures["failed"])
 }

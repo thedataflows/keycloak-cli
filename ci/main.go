@@ -1,8 +1,8 @@
 // Command ci runs the tests of the repository in Dagger containers.
 // The task places both this client and the engine in one memory-limited slice.
 //
-// Usage from the repository root: mise run ci:test [unit] [adr] [race] [e2e]
-// CI_RUN is the go test -run pattern of e2e (default TestLive_).
+// Usage from the repository root: mise run ci:test [unit] [adr] [race] [e2e] [e2e-2662]
+// CI_RUN is the go test -run pattern for both live suites (default TestLive_).
 package main
 
 import (
@@ -20,12 +20,10 @@ import (
 
 const (
 	goImage = "golang:1.27"
-	// The live tests ran on a 26.7.1 server (docs/adr/conformance-2026-12-19.md).
-	keycloakImage = "quay.io/keycloak/keycloak:26.7.1@sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6"
 
 	unitTests = "go vet -p 1 ./... && go test -p 1 -count=1 ./..."
 	adrTests  = `go test -p 1 -count=1 -v -run '^Test(Conformance_|ADR|FieldRules_|EdgesInferredFromSpec$|AuditFederatedIdentityExportAndReplay$)' ./pkg/kcapi ./pkg/manifest`
-	raceTests = `go test -p 1 -race -count=1 -run '^Test(Audit|ADR)' -v ./pkg/auth/... ./pkg/kcapi ./pkg/manifest ./pkg/mcpserver`
+	raceTests = `go test -p 1 -race -count=1 -run '^Test(Audit|ADR)' -v -timeout 60m ./pkg/auth/... ./pkg/kcapi ./pkg/manifest ./pkg/mcpserver`
 	liveTests = `go test -p 1 -count=1 -run "$CI_RUN" -v -timeout 60m ./pkg/manifest/`
 )
 
@@ -41,8 +39,10 @@ func run(ctx context.Context, suites []string) error {
 		suites = []string{"unit"}
 	}
 	for _, suite := range suites {
-		if suite != "unit" && suite != "adr" && suite != "e2e" && suite != "race" {
-			return fmt.Errorf("unknown suite %q (use unit, adr, race or e2e)", suite)
+		switch suite {
+		case "unit", "adr", "race", "e2e", "e2e-2662":
+		default:
+			return fmt.Errorf("unknown suite %q (use unit, adr, race, e2e or e2e-2662)", suite)
 		}
 	}
 	want := os.Getenv("CI_ENGINE_HOST")
@@ -107,13 +107,29 @@ func run(ctx context.Context, suites []string) error {
 				return failures
 			}
 			continue
-		case "e2e":
-			ctr, script = withKeycloak(c, tests).WithEnvVariable("CI_RUN", pattern), liveTests
+		case "e2e", "e2e-2662":
+			server, spec := "26.7.1", "26.7.4"
+			digest := "sha256:f1f1f01e472c8a78df40d8f2a49a925274eda4d3d80d5f6edbb5c880ee3c01c6"
+			if suite == "e2e-2662" {
+				server, spec = "26.6.2", "26.6.2"
+				digest = "sha256:f9ba7b2af90db8dc749a57ca9aedca51e840cb9224441ab546a968da941da900"
+			}
+			image := "quay.io/keycloak/keycloak:" + server + "@" + digest
+			fmt.Printf("%s: server=%s KEYCLOAK_VERSION=%s\n", suite, image, spec)
+			ctr = withKeycloak(c, tests, image).
+				WithEnvVariable("KEYCLOAK_LIVE_VERSION", server).
+				WithEnvVariable("KEYCLOAK_VERSION", spec).
+				WithEnvVariable("CI_RUN", pattern)
+			script = liveTests
 		case "race":
 			script = raceTests
 		}
-		if _, err := sh(ctx, ctr, script); err != nil {
+		out, err := sh(ctx, ctr, script)
+		if err != nil {
 			return fmt.Errorf("%s: %w", suite, err)
+		}
+		if script == liveTests && (strings.Contains(out, "--- SKIP:") || !strings.Contains(out, "--- PASS: TestLive_")) {
+			return fmt.Errorf("%s: skipped or missing live tests", suite)
 		}
 	}
 	return nil
@@ -121,8 +137,8 @@ func run(ctx context.Context, suites []string) error {
 
 // withKeycloak binds a new Keycloak server with an empty database as host "keycloak". Dagger starts it
 // before the command of ctr, waits for port 8080, and stops it when the session ends.
-func withKeycloak(c *core.Query, ctr *core.Container) *core.Container {
-	keycloak := c.Container().From(keycloakImage).
+func withKeycloak(c *core.Query, ctr *core.Container, image string) *core.Container {
+	keycloak := c.Container().From(image).
 		WithEnvVariable("KC_BOOTSTRAP_ADMIN_USERNAME", "admin").
 		WithEnvVariable("KC_BOOTSTRAP_ADMIN_PASSWORD", "admin").
 		WithEnvVariable("JAVA_OPTS_KC_HEAP", "-Xmx512m -XX:ActiveProcessorCount=2").
