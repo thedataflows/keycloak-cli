@@ -3,19 +3,16 @@ type: Design
 title: MCP server
 description: Design of the keycloak-cli mcp command, an MCP server that gives the kcapi and manifest libraries to LLM agents as nine tools.
 tags: [design, mcp, kcapi]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-21T00:00:00Z
 ---
 
 # Spec: MCP server (`keycloak-cli mcp`)
 
 Status: implemented. The command is `cmd/mcp.go`. The server is `pkg/mcpserver`.
-The statements below were checked against the code on 2026-12-19.
 
 ## Goal
 
-Expose the kcapi library to LLM agents as an MCP (Model Context Protocol)
-server speaking JSON-RPC over stdio or streamable HTTP. The server is a thin
-adapter: every tool is one kcapi call; no business logic lives here.
+Expose `kcapi` and `manifest` operations as MCP tools over stdio or streamable HTTP.
 
 ## Entry point and configuration
 
@@ -30,13 +27,11 @@ adapter: every tool is one kcapi call; no business logic lives here.
   all logging goes to stderr.
 - Config reuses the existing globals: `--keycloak-base-url` (`-u`, env
   `KEYCLOAK_BASE_URL`, default `http://localhost:8080`), `--spec-path`
-  (required, no default), `--timeout` (applies to each request, not to the
-  full tool call). Credentials resolve from the
+  (required, no default), `--timeout` (default `5s` per HTTP request,
+  not per tool call). Credentials resolve from the
   environment at request time (kcapi's as-built flow); the server never takes
   a secret on its command line.
-- One `kcapi.Client` is constructed at startup and shared by all tools; the
-  manifest tools run on a `manifest.Service` built from the same flags and
-  rebuilt by `kc_reload`. The server is built once and shared.
+- The server shares a `kcapi.Client` and a `manifest.Service` built from the same spec.
 - The HTTP transport runs the MCP **2026-07-28 stateless core**: no
   `initialize` handshake and no sessions on the wire — every POST declares its
   protocol version (header + per-request `_meta`) and any request can be
@@ -54,7 +49,7 @@ adapter: every tool is one kcapi call; no business logic lives here.
 | Tool | Arguments | Maps to | Annotation hints |
 |---|---|---|---|
 | `kc_operations` | `resource?`, `method?`, `tag?`, `search?` | `Operations(OpFilter)` | read-only |
-| `kc_invoke` | one of `resource`, `path`, `op`; `verb`, `realm?`, `params?` (k=v map), `body?` (JSON), `contentType?`, `confirm?` (bool) | `InvokeResponse(Call)` | read-only=false, destructive |
+| `kc_invoke` | one of `resource`, `path`, `op`; `verb`, `realm?`, `params?` (k=v map), `body?` (JSON text), `contentType?`, `confirm?` (bool) | `InvokeResponse(Call)` | read-only=false, destructive |
 | `kc_list` | one of `resource`, `path`, `op`; `verb` (GET only), `realm?`, `params?` | `ListAll(Call)` | read-only |
 | `kc_resolve` | `type`, `name`, `realm?` (or `id`) | `Resolve(Ref)` | read-only |
 | `kc_neighbors` | `type`, `name`, `realm?` (or `id`), `child?`, `parent?` | `Resolve(Ref)` + `Neighbors(node, EdgeFilter)` | read-only |
@@ -68,25 +63,31 @@ adapter: every tool is one kcapi call; no business logic lives here.
 `kc_operations` reports (for example `/admin/realms/{realm}/groups/count`). It
 reaches every operation of the spec. `contentType` selects one of the request
 media types that the operation declares, when it declares more than one. For a
-text media type, `body` is a JSON string with the text.
+text media type, put a JSON string containing the text in `body`.
 
-`kc_invoke` returns the response body: JSON, or the text as received when the
-response is not JSON. An empty response is `null`. If a JSON response does not
-agree with the response schema of the spec, the tool returns the body and then
-the validation error, with `isError: true`.
+`kc_invoke` returns valid JSON as JSON when the media type is JSON or absent.
+It returns other bodies as text, including whitespace, and an empty body as
+`null`. Use `InvokeResponse` for binary data. If a body labelled JSON is
+malformed or fails schema validation, the tool returns the body first and
+then the error and HTTP status, with `isError: true`.
 
 `kc_neighbors` walks the edge's **collection prefix**: for a parent it lists
 child collections (e.g. an organization yields its `groups` collection), it
 does not instantiate single-child item paths. Tool descriptions say so.
 
 `kc_list` pages only when the operation declares both `first` and `max`;
-otherwise it sends one request. A body that is not a JSON array is an error.
+otherwise it sends one request. A nonempty body must be a JSON array.
 
-`kc_fetch` includes relationship fetch errors in `failures`.
+`kc_fetch` returns `resources`, `relationships` and `failures`. Check the
+failures before using the data. Pass only the resource and relationship
+arrays to `kc_apply`, not the complete response. Add `confirm: true` and
+any `options`. Relationship `data` can be any JSON value at the tool
+boundary. The manifest service validates it against the spec.
 
-`kc_apply` without `reconcile` never removes relationships. With `reconcile`,
-it removes relationships that the input does not list, only for the same kind
-under a parent that the input names. It applies additions before removals.
+An explicit `delete: true` can remove a relationship without `reconcile`.
+With `reconcile`, the service also removes unlisted relationships for the
+same parent and kind in the desired set. It adds replacements first and
+skips removals for that parent and kind if an addition fails.
 
 ## Safety model (as chosen)
 
@@ -95,23 +96,39 @@ Two rules:
 - **`kc_list` is read-only by construction**: it refuses any operation whose
   verb is not a known GET, before anything is sent.
 - **State-changing work requires an explicit `confirm: true` tool argument.**
-  For `kc_invoke`, GET/HEAD pass freely; POST/PUT/PATCH/DELETE without
-  `confirm: true` are rejected before any request is sent, with an error
-  telling the caller to retry with `confirm`. `kc_apply` requires
+  Only known GET and HEAD operations bypass confirmation in `kc_invoke`.
+  All other verbs, including unknown verbs, require confirmation. `kc_apply` requires
   `confirm: true` on every call, dry-run included (locating existing resources
   already sends requests). No server-level read-only mode, no flags.
 
-Concurrent manifest tool calls are serialized inside the server
-(`manifestDeps`): `manifest.Service` caches identity maps lazily without
-locking. The kcapi tools run fully parallel.
+## Cancellation and reload
+
+`kc_fetch` and `kc_apply` run one at a time, even across a reload. A queued
+apply checks its context after it gets the lock. If the context has ended,
+it starts no writes. Explicit caller cancellation during apply stops further
+writes even with `continueOnError`. It does not undo requests already accepted by
+Keycloak.
+
+`kc_reload` builds a new client and manifest service before it replaces
+the current pair. Custom builders must use an equivalent loaded spec.
+`Spec.SameVersion` checks the OpenAPI bytes and effective override settings.
+The specs can have different pointers or source paths. A failed reload
+leaves both unchanged. Calls that already captured the old pair keep it,
+including manifest calls waiting for the lock.
 
 ## Error mapping
 
-`*kcapi.Error` becomes an MCP tool error result (`isError: true`) carrying the
-kind, operation label, HTTP status, and body — never a protocol-level error —
-so the calling agent can read "unknown resource type" or a 404 and self-correct
-on its next turn. Missing/invalid tool arguments are rejected by the SDK's
-schema validation with the same tool-error shape.
+Tool failures set `isError: true`. HTTP errors can include the operation,
+status and a limited response body. Local validation errors have no HTTP
+response.
+
+- If `kc_list` returns items and a schema error, the items precede the error.
+- `kc_fetch` keeps the partial report and sets `isError` for any failure
+  other than `notFound`, including a relationship read failure.
+- `kc_apply` keeps available `Results` and the `Failed` count. An apply
+  error or a nonzero failure count sets `isError`, even with
+  `continueOnError`. If apply returns both a report and an error, the
+  error follows the report. An error before results exist can stand alone.
 
 ## Dependencies
 

@@ -3,15 +3,12 @@ type: Design
 title: kcapi library
 description: Design of pkg/kcapi, the spec-driven Keycloak client library, with the differences between the design and the code.
 tags: [design, kcapi, openapi]
-timestamp: 2026-12-19T00:00:00Z
+timestamp: 2026-12-21T00:00:00Z
 ---
 
 # Design: `pkg/kcapi` — spec-driven Keycloak client library, generic CLI, MCP server
 
-Status: **shipped.** The design below was implemented on `feat/kcapi-library` (plan:
-`docs/superpowers/plans/2026-09-22-kcapi-library.md`); the body remains as originally written for
-historical context. Deviations from the design as actually built (checked against the code on
-2026-12-19):
+## Current API
 
 - The vendored `keycloak-oapi/${KEYCLOAK_VERSION}.spec.json` defines **no operationIds**, so resource+verb is
   the primary resolution mode everywhere (`Call{Resource, Verb}`, `invoke --resource --verb`,
@@ -19,14 +16,16 @@ historical context. Deviations from the design as actually built (checked agains
 - `Call` has a third resolution mode: `Path` with `Verb` (`invoke --path --verb`). `Path` is the
   exact spec path template. It reaches every operation of the spec. Resource+verb selects the most
   specific path that the parameters can fill, so it cannot address some operations.
-- `Invoke` rejects a parameter that is not a path placeholder or a declared query parameter of the
-  operation. A query parameter with an array schema takes a comma-separated value.
-- `Call.ContentType` selects the request media type when the operation declares more than one.
-  A text media type takes a string body. The `Accept` header lists the response media types that
-  the operation declares.
-- `Invoke` returns JSON only. `InvokeResponse` returns `Response{Status, ContentType, Body}` for an
-  operation that returns text, YAML or a download. A JSON response that does not agree with the
-  response schema of the spec is returned together with an `ErrValidation` error.
+- `ValidateCall` checks a known path and method offline. It shares request validation and
+  encoding with `Invoke`. Use declared path and query parameters only. Comma-separated
+  array parameters become repeated keys. Empty values must match the declared type.
+  JSON `null` differs from an omitted body. The schema controls nulls and `uniqueItems`.
+- `Call.ContentType` selects a declared request media type. For text, supply a string;
+  for a form, supply an object. `Accept` lists the declared response media types.
+- `InvokeResponse` preserves successful response bytes, status and content type. Use it
+  for text or downloads. `Invoke` expects JSON and returns nil for an empty body. Both
+  can return data and an error: malformed JSON labelled as JSON gives `KindServer`;
+  a schema mismatch gives `ErrValidation`. Check the error before decoding.
 - `Neighbors` traversal instantiates each edge's **collection prefix** — the spec path ending
   directly before the child's placeholder (e.g. `/admin/realms/{realm}/users/{user-id}/groups`) —
   rather than the edge's own path, so the walk lists collections instead of having to guess child
@@ -66,16 +65,10 @@ historical context. Deviations from the design as actually built (checked agains
   registry removes this prefix from relationship paths. Outside the registry files, `pkg/kcapi`
   and `pkg/manifest` have no literal `/admin/realms`
   (`TestConformance_NoAdminPrefixOrPagingLiteralOutsideRegistry`).
-- `Config.Credentials` **validates the intended grant shape only** (password pair vs client
-  secret, mutual exclusivity); the actual token values are resolved from the environment
-  (`KEYCLOAK_ACCESS_TOKEN`/`KEYCLOAK_REFRESH_TOKEN`) exactly as the CLI's `.env` flow does.
-  Programmatic token sourcing goes through `Config.Auth` (`auth.Service`;
-  kcapi only calls its `AccessToken` method).
-- `ListAll` pages only when the operation declares both `first` and `max`. Otherwise it sends
-  one request. A body that is not a JSON array is an error.
-- A response larger than 10 MiB is an error.
-- Path values are URL-escaped. A path value that is empty, `.` or `..` is an error, and no
-  request is sent.
+- Path values are URL-escaped. An empty value, `.` or `..` fails before dispatch.
+- `ListAll` uses one spec snapshot for all pages. It pages only if the operation declares
+  both paging parameters (default `first` and `max`). An empty body ends the walk. A
+  nonempty body must be an array, not `null`. Items can accompany a schema error.
 - Relationship kinds match spec paths on the literal segments, so a spec that gives the path
   parameters different names still works. `client-role-composite` is discovered.
   `{name: X, disabled: true}` in `relationship-overrides.yaml` fully disables a kind.
@@ -89,8 +82,8 @@ historical context. Deviations from the design as actually built (checked agains
   `addVolatile` and `removeVolatile` in `field-overrides.yaml` change the set of volatile
   fields per type. The keys `identifiers`, `display`, `sortKeys` and `nameFields` of
   that file replace the identifier fields, the display field and the list sort fields.
-- Token refresh uses `KEYCLOAK_REALM` (default `master`). `.env` is written with mode `0600`.
-  Tokens and passwords are not written to the debug log.
+- Write-only field rules preserve caller-defined keys in `attributes`, `clientRoles`
+  and `applicationRoles`. They still remove secrets such as `config.clientSecret`.
 - The MCP server is **implemented** (`cmd/mcp.go`, `pkg/mcpserver`). See
   [mcp-server.md](mcp-server.md). It has nine tools, also `kc_fetch` and `kc_apply`: the non-goal
   "No manifest apply exposed over MCP in v1" below does not hold. It has no server-level
@@ -98,7 +91,37 @@ historical context. Deviations from the design as actually built (checked agains
 - The commands are in `cmd/` and the entry point is `main.go`. `internal/cli` and
   `cmd/keycloak-cli` in the architecture below do not exist.
 - `compare` is a library function: `manifest.Service.Compare`. The `compare` command calls it.
-- `Config.HTTP` (kcapi and manifest) replaces the HTTP client for the Keycloak requests.
+
+## Requests and errors
+
+- `New` and `Reload` fetch `SpecSource.URL` through the configured HTTP client. A download
+  must return HTTP 200 and fit in 32 MiB. The default client uses `Config.Timeout`
+  (30 seconds if unset). Set a timeout on a custom `Config.HTTP` client. Failed reloads
+  leave the previous spec and runtime in use. `Client.Snapshot` pins a pair across calls.
+- Admin API requests other than GET and HEAD do not follow redirects. Invoke and resource
+  reads reject bodies over 10 MiB instead of parsing a truncated result. Resource and
+  collection reads reject JSON `null`, trailing text and multiple JSON values.
+- Inspect `*kcapi.Error` with `errors.As`. Non-2xx Admin API errors include the HTTP
+  status and up to 4 KiB of body. For a 2xx response that fails validation, read the
+  status from `InvokeResponse`’s returned `Response`. A token endpoint HTTP 400 is an
+  authentication failure, not an Admin API validation error. Grant errors display the
+  status without the response body.
+- Without `Config.Auth`, `Config.Credentials` only validates the grant shape. The default
+  service reads process tokens. The CLI loads environment files; `kcapi.New` does not.
+  With `Config.Auth`, the client calls the supplied service’s `AccessToken` method.
+- Each Admin API request, page, automatic refresh and password fallback has its own
+  timeout. A positive `Config.Timeout` caps each request even with a custom HTTP client.
+  A shorter client timeout still applies. Caller cancellation stops a renewal lock wait
+  or exchange. See [Token lifetime](../../README.md#token-lifetime) for scope and reuse.
+- With a positive `manifest.Config.Timeout`, `Fetch` and `Apply` ignore a caller deadline
+  that already expired on entry. A live caller deadline can still cut requests short.
+  Explicit caller cancellation stops further writes even with `ContinueOnError`.
+  Check the returned error and `ApplyReport.Failed`. Earlier writes are not rolled back.
+
+## Original design (historical)
+
+The remaining sections describe the original proposal, not the current API. For working
+examples, see [Library usage](../../README.md#library-usage-pkgkcapi).
 
 ## Context
 
