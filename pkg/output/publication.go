@@ -65,9 +65,8 @@ func publishFilesWithMode(dir string, files []dirFile, force bool, mode os.FileM
 	return publishChecked(dir, files, force, mode, nil)
 }
 
-// publishChecked runs check, when set, after staging and before publication,
-// under publishMu. A competing export that published while this one staged
-// then makes check fail before this export changes dir.
+// Where supported, directory exports hold an advisory lock from the final
+// check through publication or rollback.
 func publishChecked(dir string, files []dirFile, force bool, mode os.FileMode, check func() error) (err error) {
 	if len(files) == 0 {
 		return nil
@@ -100,6 +99,11 @@ func publishChecked(dir string, files []dirFile, force bool, mode os.FileMode, c
 	publishMu.Lock()
 	defer publishMu.Unlock()
 	if check != nil {
+		unlock, lockErr := lockExportDir(dir)
+		if lockErr != nil {
+			return fmt.Errorf("lock export directory %s: %w", dir, lockErr)
+		}
+		defer func() { err = errors.Join(err, unlock()) }()
 		if err := check(); err != nil {
 			return err
 		}
