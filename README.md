@@ -816,6 +816,8 @@ mise run ci:test down           # remove the engine container; the cache stays
 mise run ci:test down --volumes # remove the engine container and the cache volume
 ```
 
+The `unit` suite runs `go vet`, tests the live runner with captured Go test output, then runs the project unit tests. All three steps run in the same memory-limited container without a Keycloak server.
+
 The `adr` suite runs `TestConformance_*`, `TestADR*`, `TestFieldRules_*`, `TestEdgesInferredFromSpec` and `TestAuditFederatedIdentityExportAndReplay` in `pkg/kcapi` and `pkg/manifest` against [26.6.2](keycloak-oapi/26.6.2.spec.json) and [26.7.4](keycloak-oapi/26.7.4.spec.json). It checks both specs even if one fails. A test failure, a skip or a package with no matching tests fails the suite.
 
 For each spec, the offline round-trip tests request all 11 single types, 55 pairs and 165 triples from the test fixture. They check these 231 selections on populated and fresh destinations. Fresh destinations also have six fixed cases. Adding prerequisites can produce the same set of types for different selections.
@@ -846,10 +848,12 @@ Live suites (`e2e` and `e2e-2662`):
 
 - Run the two commands separately. Each suite selects a fixed server image by digest and the spec shown above. The `adr` suite does not start a live server.
 - Each run starts with an empty database. Read-only checks use `master`; writes use disposable realms. Both suites set the variables below.
-- Unset `CI_RUN` to run all `TestLive_*` tests. To select a subset, set `CI_RUN` to a `go test -run` pattern. The runner rejects a run if any test is skipped or no `TestLive_*` test passes. A subset does not verify the full suite.
+- Unset `CI_RUN` to run all `TestLive_*` tests. To select a subset, set `CI_RUN` to a `go test -run` pattern. A subset does not verify the full suite.
+- Both live suites fail if any test is skipped, no `TestLive_*` test passes or Go reports `[no tests to run]`. If the realm name does not match, Go can report `PASS` for the parent test without comparing any realm.
 
 ```bash
 CI_RUN=TestLive_PartialManifestConverges mise run ci:test e2e
+CI_RUN='^TestLive_ExportMatchesItsRealm$/^master$' mise run ci:test e2e-2662
 ```
 
 | Variable                 | Default | Value in both live suites | Description |

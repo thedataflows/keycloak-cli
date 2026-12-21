@@ -21,7 +21,7 @@ import (
 const (
 	goImage = "golang:1.27"
 
-	unitTests = "go vet -p 1 ./... && go test -p 1 -count=1 ./..."
+	unitTests = "go vet -p 1 ./... && go test -p 1 -count=1 -v ci/live_result.go ci/live_result_test.go && go test -p 1 -count=1 ./..."
 	adrTests  = `go test -p 1 -count=1 -v -run '^Test(Conformance_|ADR|FieldRules_|EdgesInferredFromSpec$|AuditFederatedIdentityExportAndReplay$)' ./pkg/kcapi ./pkg/manifest`
 	raceTests = `go test -p 1 -race -count=1 -run '^Test(Audit|ADR)' -v -timeout 60m ./pkg/auth/... ./pkg/kcapi ./pkg/manifest ./pkg/mcpserver`
 	liveTests = `go test -p 1 -count=1 -run "$CI_RUN" -v -timeout 60m ./pkg/manifest/`
@@ -128,7 +128,7 @@ func run(ctx context.Context, suites []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", suite, err)
 		}
-		if script == liveTests && (strings.Contains(out, "--- SKIP:") || !strings.Contains(out, "--- PASS: TestLive_")) {
+		if script == liveTests && liveResultsFailed(out) {
 			return fmt.Errorf("%s: skipped or missing live tests", suite)
 		}
 	}
