@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"time"
@@ -95,14 +97,42 @@ func (cli *CLI) Kcapi() (*kcapi.Client, error) {
 	})
 }
 
+// loadEnvFiles loads each optional file in order. A missing file is skipped.
+// Variables already set win over the files, and earlier files win over later
+// ones. The godotenv error can quote file content, so it is not returned.
+func loadEnvFiles(files ...string) error {
+	for _, file := range files {
+		if err := godotenv.Load(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("load environment file %q: file cannot be read or parsed", file)
+		}
+	}
+	return nil
+}
+
+// Adjust the root flag before Kong prints help or checks required flags.
+func omitVersionSpecPath(ctx *kong.Context, path *kong.Path) error {
+	if path.App == nil || ctx.Command() != "version" {
+		return nil
+	}
+	for _, flag := range path.Flags {
+		if flag.Name == "spec-path" {
+			flag.Required = false
+			flag.Hidden = true
+			break
+		}
+	}
+	return nil
+}
+
 // Run executes the CLI with the given version
 func Run(version string, args []string) error {
-	// Load .env files. Variables already set in the environment win over the files.
-	_ = godotenv.Load(
+	if err := loadEnvFiles(
 		".env",             // Current directory
 		".local.env",       // Local overrides (common in web development)
 		".development.env", // Development environment
-	)
+	); err != nil {
+		return err
+	}
 
 	var cli CLI
 
@@ -111,6 +141,7 @@ func Run(version string, args []string) error {
 		kong.Description("A CLI client for Keycloak"),
 		kong.UsageOnError(),
 		kong.DefaultEnvars(""),
+		kong.WithBeforeReset(omitVersionSpecPath),
 	)
 	if err != nil {
 		return fmt.Errorf("create CLI parser: %w", err)
