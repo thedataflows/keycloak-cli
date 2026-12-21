@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0051: Filter relationship owners without filtering their targets
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, export]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch_relationships.go:25–59`](../../pkg/manifest/fetch_relationships.go#L25-L59), [`pkg/manifest/fetch.go:634–650`](../../pkg/manifest/fetch.go#L634-L650), [`pkg/manifest/fetch.go:704–725`](../../pkg/manifest/fetch.go#L704-L725), [`pkg/kcapi/relationship_registry.go:531–536`](../../pkg/kcapi/relationship_registry.go#L531-L536)
 - **Closing commits**: none

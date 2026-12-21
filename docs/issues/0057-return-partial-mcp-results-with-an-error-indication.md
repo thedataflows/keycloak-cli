@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0057: Return partial MCP results with an error indication
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, mcp]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [MCP tool contracts](../design/mcp-server.md)
 - **Related code**: [`pkg/mcpserver/server.go:307–314`](../../pkg/mcpserver/server.go#L307-L314), [`pkg/mcpserver/server.go:353–374`](../../pkg/mcpserver/server.go#L353-L374), [`pkg/mcpserver/server.go:393–405`](../../pkg/mcpserver/server.go#L393-L405), [`pkg/manifest/apply.go:269–281`](../../pkg/manifest/apply.go#L269-L281), [`pkg/kcapi/paging.go:44–49`](../../pkg/kcapi/paging.go#L44-L49)
 - **Closing commits**: none

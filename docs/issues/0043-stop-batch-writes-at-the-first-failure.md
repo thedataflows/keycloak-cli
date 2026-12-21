@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0043: Stop batch writes at the first failure
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#upload), [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go:227–247`](../../pkg/manifest/apply.go#L227-L247), [`pkg/manifest/apply.go:302–311`](../../pkg/manifest/apply.go#L302-L311), [`pkg/manifest/apply.go:577–642`](../../pkg/manifest/apply.go#L577-L642), [`pkg/manifest/apply.go:154–160`](../../pkg/manifest/apply.go#L154-L160)
 - **Closing commits**: none

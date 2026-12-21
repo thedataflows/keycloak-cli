@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0054: Prevent unintended file replacement and report close errors
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, output]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/output/output.go:39–52`](../../pkg/output/output.go#L39-L52), [`pkg/output/output.go:378–386`](../../pkg/output/output.go#L378-L386), [`cmd/compare.go:62–70`](../../cmd/compare.go#L62-L70), [`cmd/fetch.go:105–116`](../../cmd/fetch.go#L105-L116), [`cmd/upload.go:77–87`](../../cmd/upload.go#L77-L87), [`cmd/generate.go:127–145`](../../cmd/generate.go#L127-L145)
 - **Closing commits**: none

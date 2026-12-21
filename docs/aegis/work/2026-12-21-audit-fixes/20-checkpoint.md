@@ -12,20 +12,35 @@ Baseline: clean `main` at `1595d20`. See the [intent](10-intent.md) for groups, 
 
 ## State
 
-- Ledger: issues 0041, 0042, 0046, 0047, 0048, 0049, 0050, 0053, 0056, 0058, 0060 and 0067 are `in-progress` with assignee `lead`. All other issues, including 0039, are `open`.
-- Batch 1: six acceptance tests are in preparation. Shared tasks: task-162 (0041), task-163 (0046), task-164 (0047), task-165 (0048), task-166 (0056), task-167 (0058).
-- Source is unchanged, except issue 0067 (in progress).
-- Issue 0067 RED, guarded live 26.6.2 run: `CI_RUN=^TestLive_ExportMatchesItsRealm$/^missing$` finds no matching child. The parent test passes, the output says "no tests to run" and the exit code is 0 (wrong). Evidence: `tmp/audit49-red-0067.log:1-12,87`. No OOM.
-- Issue 0067 GREEN: After the one-line fix, the guard rejected the missing child on 26.6.2 and 26.7.1. Both jobs exited with status 1. Neither recorded an OOM event or an OOM kill. Evidence: `tmp/audit49-green-0067-2662-child.log:8-13,96` and `tmp/audit49-green-0067-2671-child.log:8-13,100`. Full live checks are pending.
-- Batch 2 (0042, 0049, 0050, 0053, 0060, 0067) tests can start independently before the first batch 1 GREEN, after the RED snapshot. They must not test a moving file or change the same production file. Batches can overlap in read-only work and in independent test-only files.
-- Architecture: use the existing ADRs. Changes that the issues need are approved within their scope, including the 0056 schema correction. No migration. No ADR change.
-- No issue is closed. No work is complete.
+- At `5dd6261` on `main`, the 0067 guard is committed. Batches 1–3 are `in-progress` with assignee `lead`. All other issues, including 0039, remain `open`. No issue is closed.
+- Batch 1: production fixes are underway (tasks 182–187). Batch 2: the lead started the guarded unit baseline with all eleven tests. The result in `tmp/audit49-red-b2.log` is unchecked.
+- Batch 3: prepare tests only for 0043, 0051, 0054, 0057, 0074 and 0079.
+- Keep the existing ADRs. The 0056 schema correction is in scope. No migration or ADR change.
+
+## 0067 live guard
+
+- Before the change, `CI_RUN=^TestLive_ExportMatchesItsRealm$/^missing$` matched no child on Keycloak 26.6.2. The parent passed and the runner incorrectly exited 0 (`tmp/audit49-red-0067.log:8–12,87`).
+- With the inline guard, a missing child and a missing top-level test each gave exit 1 on 26.6.2 and 26.7.1 (`tmp/audit49-green-0067-{2662,2671}-{child,top}.log`). The `master` child passed with exit 0 on both (`tmp/audit49-green-0067-2662-pass.log:576–577,654`, `tmp/audit49-green-0067-2671-pass.log:595–596,678`).
+- After extraction to `ci/live_result.go`, the guarded unit run compiled the guard and passed all five `TestAudit0067LiveResults` cases, including `SKIP` (`tmp/audit49-red-b1.log:18–25`). Two reviewers checked each stage (tasks 176/177 and 180/181). Both full live suites are still required.
+
+## Batch 1 RED baseline
+
+The guarded unit run exited 1 with exactly six new failures, as expected. These reproduce defects, not verified fixes. `tmp/audit49-red-b1.log` records the engine identity at lines 1–2 and the shared peak of 1759326208 bytes, `oom=0`, `oom_kill=0` and exit status at line 82423.
+
+| Issue | Line | Failure |
+| --- | --- | --- |
+| 0047 | 41 | Saving tokens erased `KEEP`. |
+| 0058 | 289 | Response checks failed for `null`, trailing data, size limits and read errors. |
+| 0041 | 48089 | Writes continued after a failed lookup. |
+| 0048 | 48991 | Roles with the same name lost their parent distinction. |
+| 0056 | 82143 | MCP arguments rejected a fetched relationship body. |
+| 0046 | 82232 | Directory exports were partial or retained stale files. |
 
 ## Next
 
-1. The lead integrates the batch 1 tests and runs the guarded suites serially. The lead records each result in a new `90-evidence.md`.
-2. Start the production fixes for batch 1 after the lead accepts the failing tests. Run each suite with the runner call in the [intent](10-intent.md#gates).
-3. Start batch 2 to 9 in order, as the [intent](10-intent.md#batches) lists. The lead can change the batches after the RED results. Update this file after each batch.
+1. Before automatic resume, recheck outstanding tasks, jobs, branch, HEAD, working tree and logs. Inspect the batch 2 baseline before starting those fixes.
+2. Use `git --no-pager`. Only the lead runs checks, one at a time with the [guarded runner](10-intent.md#gates). Record final results in `90-evidence.md`.
+3. Follow the [batch order](10-intent.md#batches). Keep each issue, including 0067, in progress until final evidence covers every acceptance criterion.
 
 ## Risks
 

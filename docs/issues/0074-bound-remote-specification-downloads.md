@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0074: Bound remote specification downloads
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, kcapi]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/kcapi.go:76–106`](../../pkg/kcapi/kcapi.go#L76-L106), [`pkg/kcapi/kcapi.go:195–215`](../../pkg/kcapi/kcapi.go#L195-L215)
 - **Closing commits**: none
