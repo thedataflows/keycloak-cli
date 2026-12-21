@@ -4,7 +4,9 @@
 package internal
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -34,15 +36,19 @@ func tokenEndpointURL(baseURL, realm string) string {
 }
 
 func (s *Service) PasswordToken(ctx context.Context, baseURL, realm, username, password string) (oauth2.Token, error) {
+	return passwordToken(ctx, baseURL, realm, username, password, oauth2.AuthStyleAutoDetect)
+}
+
+func passwordToken(ctx context.Context, baseURL, realm, username, password string, style oauth2.AuthStyle) (oauth2.Token, error) {
 	config := &oauth2.Config{
 		ClientID: "admin-cli",
-		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, realm)},
+		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, realm), AuthStyle: style},
 		Scopes:   []string{"openid", "offline_access"},
 	}
 
 	token, err := config.PasswordCredentialsToken(ctx, username, password)
 	if err != nil {
-		return oauth2.Token{}, fmt.Errorf("password credentials token: %w", err)
+		return oauth2.Token{}, fmt.Errorf("password credentials token: %w", safeGrantError(err))
 	}
 
 	if token.AccessToken == "" {
@@ -53,6 +59,24 @@ func (s *Service) PasswordToken(ctx context.Context, baseURL, realm, username, p
 	}
 
 	return *token, nil
+}
+
+// OAuth error descriptions and response bodies can echo credentials. Keep the
+// cause for errors.Is/As, but only print the status from the token endpoint.
+type grantError struct {
+	status int
+	err    error
+}
+
+func (e *grantError) Error() string            { return fmt.Sprintf("token endpoint returned HTTP %d", e.status) }
+func (e *grantError) Unwrap() error            { return e.err }
+func (e *grantError) TokenEndpointStatus() int { return e.status }
+
+func safeGrantError(err error) error {
+	if failure, ok := errors.AsType[*oauth2.RetrieveError](err); ok && failure.Response != nil {
+		return &grantError{status: failure.Response.StatusCode, err: err}
+	}
+	return err
 }
 
 // ClientCredentialsToken exchanges client credentials for an access token via
@@ -101,6 +125,10 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, baseURL, realm, cl
 	if token.AccessToken == "" {
 		return oauth2.Token{}, fmt.Errorf("no access token returned")
 	}
+	// oauth2.Token.Valid checks Expiry, not ExpiresIn.
+	if token.ExpiresIn > 0 {
+		token.Expiry = time.Now().Add(time.Duration(token.ExpiresIn) * time.Second)
+	}
 
 	return token, nil
 }
@@ -128,8 +156,8 @@ func setEnvTokens(envFile string, changes ...setting) error {
 		envFile = ".env"
 	}
 
-	renewal.Lock()
-	defer renewal.Unlock()
+	renewalLock <- struct{}{}
+	defer func() { <-renewalLock }()
 	lock, err := lockEnv(envFile)
 	if err != nil {
 		return err
@@ -138,71 +166,184 @@ func setEnvTokens(envFile string, changes ...setting) error {
 	return saveEnv(envFile, changes...)
 }
 
-// Separate service instances share process credentials. Only reuse a renewal
-// for the same server, realm and expired credentials.
-var renewal struct {
-	sync.Mutex
-	baseURL, realm, access, refresh, result string
+const (
+	accessKey  = "KEYCLOAK_ACCESS_TOKEN"
+	refreshKey = "KEYCLOAK_REFRESH_TOKEN"
+)
+
+// Separate service instances share process credentials.
+var renewalLock = make(chan struct{}, 1)
+var lastRenewal string
+var processBinding atomic.Pointer[tokenBinding]
+
+type tokenBinding struct {
+	pair, scope string
+}
+
+type tokenPair struct {
+	access, refresh string
+}
+
+type renewalRequest struct {
+	baseURL, realm string
+	before         tokenPair
+}
+
+// Bind both pairs to the endpoint without storing a second copy of any token.
+func (r renewalRequest) fingerprint(after tokenPair) string {
+	return tokenDigest(r.baseURL, r.realm, r.before.access, r.before.refresh, after.access, after.refresh)
+}
+
+func tokenDigest(fields ...string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", fields))
+	return fmt.Sprintf("%x", sum)
+}
+
+// A later process can recognize the replacement pair without knowing its predecessor.
+func (r renewalRequest) rotationProof() (string, error) {
+	data, err := readRotation()
+	if err != nil {
+		return "", fmt.Errorf("read token rotation: %w", err)
+	}
+	proof, binding, _ := strings.Cut(data, "\n")
+	pair, scope, _ := strings.Cut(binding, "\n")
+	digest := tokenDigest(r.before.access, r.before.refresh)
+	if local := processBinding.Load(); pair != digest && local != nil {
+		pair, scope = local.pair, local.scope
+	}
+	if pair == digest && scope != tokenDigest(r.baseURL, r.realm, pair) {
+		return "", errors.New("renewed tokens belong to another server or realm")
+	}
+	return proof, nil
 }
 
 func (s *Service) AccessToken(ctx context.Context, baseURL, accessToken, refreshToken string) (string, error) {
+	request := renewalRequest{baseURL, adminRealm(), tokenPair{accessToken, refreshToken}}
 	if err := TokenValid(accessToken); err == nil {
+		if _, err := request.rotationProof(); err != nil {
+			return "", err
+		}
 		return accessToken, nil
 	} else {
 		log.Logger.Warn().Err(err).Str("pkg", pkgAuth).Msg("access token validation failure")
 	}
 
-	renewal.Lock()
-	defer renewal.Unlock()
-	realm := adminRealm()
-	if renewal.baseURL == baseURL && renewal.realm == realm && renewal.access == accessToken && renewal.refresh == refreshToken &&
-		renewal.result == os.Getenv("KEYCLOAK_ACCESS_TOKEN") && TokenValid(renewal.result) == nil {
-		return renewal.result, nil
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case renewalLock <- struct{}{}:
+		defer func() { <-renewalLock }()
 	}
-	lock, err := lockEnv(".env")
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	lock, err := lockEnvContext(ctx, ".env")
 	if err != nil {
 		return "", err
 	}
 	defer lock.Close()
 
-	var token oauth2.Token
-	if refreshToken != "" {
-		token, err = s.refreshAccessToken(ctx, baseURL, refreshToken)
-		if err != nil {
-			log.Logger.Warn().Err(err).Str("pkg", pkgAuth).Msg("refresh token exchange failed; falling back to password grant")
-		}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	if token.AccessToken == "" {
-		token, err = s.PasswordToken(ctx, baseURL, realm, adminUsername(), adminPassword())
-		if err != nil {
-			return "", fmt.Errorf("auto-fetch admin token: %w (obtain one manually with `keycloak-cli admin-token`)", err)
+	process := tokenPair{os.Getenv(accessKey), os.Getenv(refreshKey)}
+	if lastRenewal == request.fingerprint(process) {
+		if TokenValid(process.access) == nil {
+			return process.access, nil
 		}
+		request.before = process
 	}
-	if err := saveEnv(".env", setting{"KEYCLOAK_ACCESS_TOKEN", token.AccessToken}, setting{"KEYCLOAK_REFRESH_TOKEN", token.RefreshToken}); err != nil {
+	proof, err := request.rotationProof()
+	if err != nil {
+		return "", err
+	}
+	stored, sameScope, err := storedTokens(baseURL, request.realm)
+	if err != nil {
+		return "", err
+	}
+	canShare := sameScope && process == request.before && request.before.refresh != "" && stored.refresh != ""
+	if canShare && proof == request.fingerprint(stored) {
+		if TokenValid(stored.access) == nil {
+			if err := setProcessEnv(setting{accessKey, stored.access}, setting{refreshKey, stored.refresh}); err != nil {
+				return "", err
+			}
+			lastRenewal = proof
+			return stored.access, nil
+		}
+		// The access token expired, but its predecessor refresh token was spent.
+		request.before = stored
+	}
+
+	result, refreshed, err := request.exchange(ctx)
+	if err != nil {
+		return "", err
+	}
+	proof = request.fingerprint(result)
+	access, refresh := setting{accessKey, result.access}, setting{refreshKey, result.refresh}
+	pair := tokenDigest(result.access, result.refresh)
+	scope := tokenDigest(baseURL, request.realm, pair)
+	if !sameScope || (stored != (tokenPair{}) && stored != request.before) {
+		// An explicit override must not replace another grant in .env.
+		previous := processBinding.Swap(&tokenBinding{pair, scope})
+		err = setProcessEnv(access, refresh)
+		if err != nil {
+			processBinding.Store(previous)
+		}
+	} else {
+		// Publish the scope before the pair becomes visible to lock-free readers.
+		transition := ""
+		if refreshed && canShare {
+			transition = proof
+		}
+		if err := replaceEnvFile(rotationFile, transition+"\n"+pair+"\n"+scope); err != nil {
+			return "", fmt.Errorf("record token rotation: %w", err)
+		}
+		err = saveEnv(".env", access, refresh)
+	}
+	if err != nil {
 		return "", fmt.Errorf("save renewed tokens: %w", err)
 	}
-	renewal.baseURL, renewal.realm = baseURL, realm
-	renewal.access, renewal.refresh, renewal.result = accessToken, refreshToken, token.AccessToken
-	return token.AccessToken, nil
+	lastRenewal = proof
+	return result.access, nil
 }
 
-func (s *Service) refreshAccessToken(ctx context.Context, baseURL, refreshToken string) (oauth2.Token, error) {
+// Send the public admin-cli ID in the form for both grants. Otherwise
+// OAuth retries even a timed-out grant to probe a second auth style.
+func (r renewalRequest) exchange(ctx context.Context) (pair tokenPair, refreshed bool, err error) {
+	if r.before.refresh != "" {
+		token, err := r.refreshAccessToken(ctx)
+		if err == nil {
+			return tokenPair{token.AccessToken, token.RefreshToken}, true, nil
+		}
+		if ctx.Err() != nil {
+			return tokenPair{}, false, err
+		}
+		log.Logger.Warn().Err(err).Str("pkg", pkgAuth).Msg("refresh token exchange failed; falling back to password grant")
+	}
+	token, err := passwordToken(ctx, r.baseURL, r.realm, adminUsername(), adminPassword(), oauth2.AuthStyleInParams)
+	if err != nil {
+		return tokenPair{}, false, fmt.Errorf("auto-fetch admin token: %w (obtain one manually with `keycloak-cli admin-token`)", err)
+	}
+	return tokenPair{token.AccessToken, token.RefreshToken}, false, nil
+}
+
+func (r renewalRequest) refreshAccessToken(ctx context.Context) (oauth2.Token, error) {
 	config := &oauth2.Config{
 		ClientID: "admin-cli",
-		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(baseURL, adminRealm())},
+		Endpoint: oauth2.Endpoint{TokenURL: tokenEndpointURL(r.baseURL, r.realm), AuthStyle: oauth2.AuthStyleInParams},
 		Scopes:   []string{"openid", "offline_access"},
 	}
 
-	tokenSource := config.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken})
+	tokenSource := config.TokenSource(ctx, &oauth2.Token{RefreshToken: r.before.refresh})
 	refreshedToken, err := tokenSource.Token()
 	if err != nil {
-		return oauth2.Token{}, fmt.Errorf("refresh token exchange: %w", err)
+		return oauth2.Token{}, fmt.Errorf("refresh token exchange: %w", safeGrantError(err))
 	}
 	if refreshedToken == nil || refreshedToken.AccessToken == "" {
 		return oauth2.Token{}, fmt.Errorf("no access_token returned from token endpoint")
 	}
 	if refreshedToken.RefreshToken == "" {
-		refreshedToken.RefreshToken = refreshToken
+		refreshedToken.RefreshToken = r.before.refresh
 	}
 	return *refreshedToken, nil
 }
@@ -228,10 +369,7 @@ func adminUsername() string {
 
 // adminPassword mirrors AdminTokenCmd.Password: env override, then default.
 func adminPassword() string {
-	if value := envFirst("KEYCLOAK_PASSWORD", "KC_BOOTSTRAP_ADMIN_PASSWORD"); value != "" {
-		return value
-	}
-	return "admin"
+	return cmp.Or(os.Getenv("KEYCLOAK_PASSWORD"), os.Getenv("KC_BOOTSTRAP_ADMIN_PASSWORD"), "admin")
 }
 
 // adminRealm mirrors AdminTokenCmd.Realm: env override, then default.
