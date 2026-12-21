@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0065: Keep generated realm and relationship files together
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, generate]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#generate)
 - **Related code**: [`cmd/generate.go:68–87`](../../cmd/generate.go#L68-L87), [`cmd/generate.go:127–145`](../../cmd/generate.go#L127-L145)
-- **Closing commits**: none
+- **Closing commits**: `6c4947c`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Generate into a directory containing a valid pair with overwrite enabled. Let th
 
 ## Acceptance Criteria
 
-- [ ] Force a second-file preparation failure and a second-file replacement failure. The original pair remains usable in each case.
-- [ ] A fresh destination does not retain one half of a failed generation. Successful output reloads as one complete selection.
+- [x] Force a second-file preparation failure and a second-file replacement failure. The original pair remains usable in each case.
+- [x] A fresh destination does not retain one half of a failed generation. Successful output reloads as one complete selection.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0059: Propagate parent lookup failures during fetch
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, fetch]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch.go:634–655`](../../pkg/manifest/fetch.go#L634-L655), [`pkg/manifest/fetch.go:704–708`](../../pkg/manifest/fetch.go#L704-L708), [`pkg/manifest/fetch.go:765–783`](../../pkg/manifest/fetch.go#L765-L783), [`cmd/fetch.go:62–87`](../../cmd/fetch.go#L62-L87)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,9 +27,9 @@ Fetch protocol mappers with `--parent app`. A 403 on the client list becomes a r
 
 ## Acceptance Criteria
 
-- [ ] A 403, 500 or malformed parent response is visible with and without a filter. Do not retry an unresolved name as an ID.
-- [ ] An available raw path still works for a type without a listing operation.
-- [ ] A failed client listing while expanding service-account users appears in the fetch failures. Optional missing accounts remain optional.
+- [x] A 403, 500 or malformed parent response is visible with and without a filter. Do not retry an unresolved name as an ID.
+- [x] An available raw path still works for a type without a listing operation.
+- [x] A failed client listing while expanding service-account users appears in the fetch failures. Optional missing accounts remain optional.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0071: Match overlapping duplicate resources without order bias
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, compare]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#compare)
 - **Related code**: [`pkg/manifest/manifest.go:426–460`](../../pkg/manifest/manifest.go#L426-L460), [`pkg/manifest/manifest.go:796–807`](../../pkg/manifest/manifest.go#L796-L807)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Use two components named `directory`. One expected object requires `providerId: 
 
 ## Acceptance Criteria
 
-- [ ] Both orders of the expected and returned items match when a one-to-one pairing exists.
-- [ ] An extra copy, a missing copy or an impossible pairing still fails. Ordered fields keep their order.
+- [x] Both orders of the expected and returned items match when a one-to-one pairing exists.
+- [x] An extra copy, a missing copy or an impossible pairing still fails. Ordered fields keep their order.
 
 ## Out of Scope
 

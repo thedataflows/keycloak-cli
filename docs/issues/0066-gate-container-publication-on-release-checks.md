@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0066: Gate container publication on release checks
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, release]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#development)
 - **Related code**: [`.github/workflows/release.yml:12–39`](../../.github/workflows/release.yml#L12-L39), [`.github/workflows/release.yml:68–79`](../../.github/workflows/release.yml#L68-L79)
-- **Closing commits**: none
+- **Closing commits**: `85b4ccf`
 
 ## Summary
 
@@ -27,8 +27,8 @@ The tag workflow tests the binary release job, but the image job has no dependen
 
 ## Acceptance Criteria
 
-- [ ] For a failed check the container push is skipped. Demonstrate the dependency without publishing a real tag.
-- [ ] A successful check permits both release outputs for the same commit and retains the existing image tags.
+- [x] For a failed check the container push is skipped. Demonstrate the dependency without publishing a real tag.
+- [x] A successful check permits both release outputs for the same commit and retains the existing image tags.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0068: Exclude lookup objects from relationship-only comparisons
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, compare]
 - **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#three-findings-from-the-original-reviewer-reports), [Command reference](../../README.md#compare)
 - **Related code**: [`pkg/manifest/compare.go:39–67`](../../pkg/manifest/compare.go#L39-L67), [`pkg/manifest/compare.go:74–92`](../../pkg/manifest/compare.go#L74-L92), [`cmd/compare.go:49–59`](../../cmd/compare.go#L49-L59)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,9 +27,9 @@ The earlier offline test applied group `devs` and its default-group link. Both t
 
 ## Acceptance Criteria
 
-- [ ] On both bundled specs the link-only case matches, and the same request with the group included still matches.
-- [ ] Removing or changing that link fails the comparison. Extra copies of an explicitly requested resource remain visible.
-- [ ] A failed required read remains an error.
+- [x] On both bundled specs the link-only case matches, and the same request with the group included still matches.
+- [x] Removing or changing that link fails the comparison. Extra copies of an explicitly requested resource remain visible.
+- [x] A failed required read remains an error.
 
 ## Out of Scope
 

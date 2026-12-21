@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0082: Preserve password bytes and identify rejected logins
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, auth]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/service.go:168–179`](../../pkg/auth/internal/service.go#L168-L179), [`pkg/auth/internal/service.go:212–235`](../../pkg/auth/internal/service.go#L212-L235), [`pkg/kcapi/invoke.go:152–154`](../../pkg/kcapi/invoke.go#L152-L154), [`pkg/kcapi/errors.go:114–159`](../../pkg/kcapi/errors.go#L114-L159)
-- **Closing commits**: none
+- **Closing commits**: `daa6270`, `e5d25c1`
 
 ## Summary
 
@@ -27,8 +27,8 @@ A configured password ending with a space is trimmed by the helper for names and
 
 ## Acceptance Criteria
 
-- [ ] A local test endpoint receives leading and trailing spaces unchanged for both supported password variables. Keep the existing precedence.
-- [ ] A rejected grant matches `ErrAuth` with its HTTP status. A connection failure stays a network error. Neither error includes credentials.
+- [x] A local test endpoint receives leading and trailing spaces unchanged for both supported password variables. Keep the existing precedence.
+- [x] A rejected grant matches `ErrAuth` with its HTTP status. A connection failure stays a network error. Neither error includes credentials.
 
 ## Out of Scope
 

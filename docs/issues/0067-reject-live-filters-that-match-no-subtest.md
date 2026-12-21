@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0067: Reject live filters that match no subtest
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, ci]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#development)
 - **Related code**: [`ci/main.go:97–102`](../../ci/main.go#L97-L102), [`ci/main.go:127–133`](../../ci/main.go#L127-L133), [`pkg/manifest/live_conformance_test.go:28–55`](../../pkg/manifest/live_conformance_test.go#L28-L55), [`pkg/manifest/live_env_test.go:221–227`](../../pkg/manifest/live_env_test.go#L221-L227), [`ci/main.go:147–152`](../../ci/main.go#L147-L152)
-- **Closing commits**: none
+- **Closing commits**: `5dd6261`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Set `CI_RUN=^TestLive_ExportMatchesItsRealm$/^missing$`. Both live suites supply
 
 ## Acceptance Criteria
 
-- [ ] Both live suites reject a nonmatching child selector and a nonmatching top-level selector. Test a captured parent PASS plus the empty-run diagnostic.
-- [ ] A filter selecting the existing `master` child succeeds when it passes. A skipped test still fails the suite.
+- [x] Both live suites reject a nonmatching child selector and a nonmatching top-level selector. Test a captured parent PASS plus the empty-run diagnostic.
+- [x] A filter selecting the existing `master` child succeeds when it passes. A skipped test still fails the suite.
 
 ## Out of Scope
 

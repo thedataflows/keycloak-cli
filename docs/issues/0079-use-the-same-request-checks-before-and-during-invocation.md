@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0079: Use the same request checks before and during invocation
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, kcapi]
 - **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/contracts.go:196–223`](../../pkg/kcapi/contracts.go#L196-L223), [`pkg/kcapi/invoke.go:115–137`](../../pkg/kcapi/invoke.go#L115-L137), [`pkg/kcapi/invoke.go:408–421`](../../pkg/kcapi/invoke.go#L408-L421), [`pkg/kcapi/invoke.go:574–614`](../../pkg/kcapi/invoke.go#L574-L614), [`pkg/kcapi/runtime.go:733–746`](../../pkg/kcapi/runtime.go#L733-L746)
-- **Closing commits**: none
+- **Closing commits**: `e5d25c1`
 
 ## Summary
 
@@ -27,8 +27,8 @@ A GET body on a route with no request body passes schema checks but fails encodi
 
 ## Acceptance Criteria
 
-- [ ] Check a forbidden GET body, a dot segment, an invalid form and non-string text. Preflight and invocation reject each, with zero requests.
-- [ ] The same valid calls pass both paths without changing caller data.
+- [x] Check a forbidden GET body, a dot segment, an invalid form and non-string text. Preflight and invocation reject each, with zero requests.
+- [x] The same valid calls pass both paths without changing caller data.
 
 ## Out of Scope
 

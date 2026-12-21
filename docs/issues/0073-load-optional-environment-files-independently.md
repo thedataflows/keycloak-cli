@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0073: Load optional environment files independently
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, cli]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`cmd/root.go:99–107`](../../cmd/root.go#L99-L107), [`vendor/github.com/joho/godotenv/godotenv.go:51–60`](../../vendor/github.com/joho/godotenv/godotenv.go#L51-L60)
-- **Closing commits**: none
+- **Closing commits**: `c22ea2d`
 
 ## Summary
 
@@ -27,9 +27,9 @@ Set the base URL only in `.local.env` and omit `.env`. The loader returns on the
 
 ## Acceptance Criteria
 
-- [ ] With no process override, each supported file works alone, including a development file with no local file.
-- [ ] Process variables retain precedence and earlier files win for duplicate keys.
-- [ ] An invalid existing file produces a clear error without revealing its contents.
+- [x] With no process override, each supported file works alone, including a development file with no local file.
+- [x] Process variables retain precedence and earlier files win for duplicate keys.
+- [x] An invalid existing file produces a clear error without revealing its contents.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0047: Preserve unrelated settings when saving tokens
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, auth]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/envfile.go:28–69`](../../pkg/auth/internal/envfile.go#L28-L69), [`pkg/auth/internal/service.go:181–185`](../../pkg/auth/internal/service.go#L181-L185)
-- **Closing commits**: none
+- **Closing commits**: `8429f73`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Use a token assignment ending in LF followed by `KEEP=yes` ending in CRLF. One C
 
 ## Acceptance Criteria
 
-- [ ] Renew both token values in mixed LF and CRLF files. Unrelated settings before, between and after them remain byte-for-byte unchanged.
-- [ ] Test a missing final newline and uniform LF and CRLF files. Keep the existing protected file replacement and pair update.
+- [x] Renew both token values in mixed LF and CRLF files. Unrelated settings before, between and after them remain byte-for-byte unchanged.
+- [x] Test a missing final newline and uniform LF and CRLF files. Keep the existing protected file replacement and pair update.
 
 ## Out of Scope
 

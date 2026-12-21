@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0053: Validate upload report output before writing to Keycloak
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, upload]
 - **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#three-findings-from-the-original-reviewer-reports), [Command reference](../../README.md#upload)
 - **Related code**: [`cmd/upload.go:40–61`](../../cmd/upload.go#L40-L61), [`pkg/output/output.go:24–52`](../../pkg/output/output.go#L24-L52)
-- **Closing commits**: none
+- **Closing commits**: `6c4947c`
 
 ## Summary
 
@@ -27,9 +27,9 @@ Earlier diagnostics recorded two GETs and a user POST before a missing output pa
 
 ## Acceptance Criteria
 
-- [ ] A missing parent and a directory passed with `--force` fail before any Keycloak request.
-- [ ] A late report error and an HTTP 500 both appear in the command error. A late report failure alone also fails the command.
-- [ ] A valid report still contains failed apply results. Existing files are not changed without `--force`.
+- [x] A missing parent and a directory passed with `--force` fail before any Keycloak request.
+- [x] A late report error and an HTTP 500 both appear in the command error. A late report failure alone also fails the command.
+- [x] A valid report still contains failed apply results. Existing files are not changed without `--force`.
 
 ## Out of Scope
 

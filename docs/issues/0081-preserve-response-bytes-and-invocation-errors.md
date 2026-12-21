@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0081: Preserve response bytes and invocation errors
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, invoke]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#invoke)
 - **Related code**: [`cmd/invoke.go:68–87`](../../cmd/invoke.go#L68-L87), [`pkg/mcpserver/server.go:233–249`](../../pkg/mcpserver/server.go#L233-L249), [`pkg/mcpserver/server.go:517–523`](../../pkg/mcpserver/server.go#L517-L523), [`pkg/mcpserver/server.go:591–598`](../../pkg/mcpserver/server.go#L591-L598), [`pkg/kcapi/invoke.go:173–181`](../../pkg/kcapi/invoke.go#L173-L181), [`pkg/output/output.go:55–61`](../../pkg/output/output.go#L55-L61)
-- **Closing commits**: none
+- **Closing commits**: `e5d25c1`, `1720da7`
 
 ## Summary
 
@@ -27,9 +27,9 @@ A `text/plain` reply of `123` gains a newline on stdout. JSON-shaped text loses 
 
 ## Acceptance Criteria
 
-- [ ] CLI output preserves numeric text, spaced JSON-shaped text and a non-JSON download byte for byte. MCP preserves the text.
-- [ ] A malformed JSON reply returns the original text and original error. MCP marks it as an error with the normal kind and status when available.
-- [ ] Valid JSON still formats correctly. Empty successful responses still produce `null`.
+- [x] CLI output preserves numeric text, spaced JSON-shaped text and a non-JSON download byte for byte. MCP preserves the text.
+- [x] A malformed JSON reply returns the original text and original error. MCP marks it as an error with the normal kind and status when available.
+- [x] Valid JSON still formats correctly. Empty successful responses still produce `null`.
 
 ## Out of Scope
 

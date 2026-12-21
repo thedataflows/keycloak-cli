@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0052: Scope reference discovery by realm and avoid repeated reads
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, export]
 - **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/references.go:30–82`](../../pkg/manifest/references.go#L30-L82), [`pkg/manifest/references.go:103–135`](../../pkg/manifest/references.go#L103-L135), [`pkg/manifest/fetch.go:1070–1079`](../../pkg/manifest/fetch.go#L1070-L1079), [`pkg/manifest/manifest.go:241–255`](../../pkg/manifest/manifest.go#L241-L255)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,9 +27,9 @@ A client in A refers to a flow ID also present in B. Missing IDs are grouped by 
 
 ## Acceptance Criteria
 
-- [ ] Only the referenced flow in A is selected when B has the same ID with another alias. Names and IDs resolve in the correct realm.
-- [ ] Count collection reads across several levels. Previously resolved or absent IDs do not trigger another full scan. An object ID alone does not trigger unrelated lookups.
-- [ ] Newly discovered references at later levels are still resolved.
+- [x] Only the referenced flow in A is selected when B has the same ID with another alias. Names and IDs resolve in the correct realm.
+- [x] Count collection reads across several levels. Previously resolved or absent IDs do not trigger another full scan. An object ID alone does not trigger unrelated lookups.
+- [x] Newly discovered references at later levels are still resolved.
 
 ## Out of Scope
 

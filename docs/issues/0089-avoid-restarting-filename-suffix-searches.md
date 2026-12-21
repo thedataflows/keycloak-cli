@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0089: Avoid restarting filename suffix searches
 
 - **Type**: task
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: low
 - **Labels**: [audit, output]
 - **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/output/output.go:352–363`](../../pkg/output/output.go#L352-L363), [`pkg/output/output.go:424–435`](../../pkg/output/output.go#L424-L435), [`pkg/kcapi/identity.go:31–37`](../../pkg/kcapi/identity.go#L31-L37)
-- **Closing commits**: none
+- **Closing commits**: `6c4947c`
 
 ## Summary
 
@@ -27,8 +27,8 @@ For 1,000 `reader` roles under different clients in one realm, the role identifi
 
 ## Acceptance Criteria
 
-- [ ] Assign distinct names for repeated roles and for an input already ending in `-1`. Preserve deterministic names for the same order.
-- [ ] Count probes or use a bounded benchmark to show that doubling a repeated base no longer quadruples the work.
+- [x] Assign distinct names for repeated roles and for an input already ending in `-1`. Preserve deterministic names for the same order.
+- [x] Count probes or use a bounded benchmark to show that doubling a repeated base no longer quadruples the work.
 
 ## Out of Scope
 

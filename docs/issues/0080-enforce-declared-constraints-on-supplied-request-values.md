@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0080: Enforce declared constraints on supplied request values
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, kcapi]
 - **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/contracts.go:566–591`](../../pkg/kcapi/contracts.go#L566-L591), [`pkg/kcapi/contracts.go:819–833`](../../pkg/kcapi/contracts.go#L819-L833), [`pkg/kcapi/invoke.go:329–356`](../../pkg/kcapi/invoke.go#L329-L356), [`pkg/kcapi/invoke.go:574–597`](../../pkg/kcapi/invoke.go#L574-L597), [`keycloak-oapi/26.7.4.spec.json:16078–16085`](../../keycloak-oapi/26.7.4.spec.json#L16078-L16085), [`keycloak-oapi/26.7.4.spec.json:16130–16143`](../../keycloak-oapi/26.7.4.spec.json#L16130-L16143), [`keycloak-oapi/26.7.4.spec.json:22182–22188`](../../keycloak-oapi/26.7.4.spec.json#L22182-L22188)
-- **Closing commits**: none
+- **Closing commits**: `e5d25c1`
 
 ## Summary
 
@@ -27,9 +27,9 @@ A raw JSON `null` decodes to nil, skips optional body validation and is still se
 
 ## Acceptance Criteria
 
-- [ ] Reject explicit null for an optional non-nullable user object. Allow omission or null only where declared.
-- [ ] Reject empty integer and boolean values, retain permitted empty strings and distinguish omitted parameters.
-- [ ] Reject duplicate locales and equivalent objects with reordered keys only for unique arrays. Invalid requests never reach the server.
+- [x] Reject explicit null for an optional non-nullable user object. Allow omission or null only where declared.
+- [x] Reject empty integer and boolean values, retain permitted empty strings and distinguish omitted parameters.
+- [x] Reject duplicate locales and equivalent objects with reordered keys only for unique arrays. Invalid requests never reach the server.
 
 ## Out of Scope
 

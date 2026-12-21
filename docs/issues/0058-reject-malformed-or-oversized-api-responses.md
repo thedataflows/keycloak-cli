@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0058: Reject malformed or oversized API responses
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, kcapi]
 - **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/runtime.go:278–305`](../../pkg/kcapi/runtime.go#L278-L305), [`pkg/kcapi/runtime.go:396–420`](../../pkg/kcapi/runtime.go#L396-L420), [`pkg/kcapi/contracts.go:238–268`](../../pkg/kcapi/contracts.go#L238-L268), [`pkg/kcapi/paging.go:82–95`](../../pkg/kcapi/paging.go#L82-L95), [`pkg/kcapi/invoke.go:162–171`](../../pkg/kcapi/invoke.go#L162-L171), [`pkg/kcapi/runtime.go:856–859`](../../pkg/kcapi/runtime.go#L856-L859)
-- **Closing commits**: none
+- **Closing commits**: `e5d25c1`, `f1ff0eb`
 
 ## Summary
 
@@ -27,9 +27,9 @@ A single decode accepts `[] {"error":"incomplete"}` as an empty list. A 200 `nul
 
 ## Acceptance Criteria
 
-- [ ] A 200 null item or null list, trailing text and a second value are errors. Preserve valid arrays, object routes, empty-body rules and 404 handling.
-- [ ] Reject an oversized object or collection page explicitly. Never use a partial result as a basis for a write.
-- [ ] Check bytes read from a large 500 response. Bound the error excerpt and preserve status and error kind.
+- [x] A 200 null item or null list, trailing text and a second value are errors. Preserve valid arrays, object routes, empty-body rules and 404 handling.
+- [x] Reject an oversized object or collection page explicitly. Never use a partial result as a basis for a write.
+- [x] Check bytes read from a large 500 response. Bound the error excerpt and preserve status and error kind.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0085: Allow invocation of verbs declared in an extended spec
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, invoke]
 - **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`cmd/invoke.go:24–27`](../../cmd/invoke.go#L24-L27), [`cmd/invoke.go:104–115`](../../cmd/invoke.go#L104-L115), [`pkg/kcapi/internal/spec.go:86–106`](../../pkg/kcapi/internal/spec.go#L86-L106), [`pkg/kcapi/invoke.go:408–422`](../../pkg/kcapi/invoke.go#L408-L422)
-- **Closing commits**: none
+- **Closing commits**: `e5d25c1`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Add a HEAD or OPTIONS operation without an operation ID to a test spec. The libr
 
 ## Acceptance Criteria
 
-- [ ] List and invoke declared HEAD and OPTIONS operations by path without an operation ID.
-- [ ] An undeclared verb fails without a request. Existing verbs and the GET default continue to work.
+- [x] List and invoke declared HEAD and OPTIONS operations by path without an operation ID.
+- [x] An undeclared verb fails without a request. Existing verbs and the GET default continue to work.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0048: Keep same-name roles from different parents
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, export]
 - **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/fetch.go:997–1039`](../../pkg/manifest/fetch.go#L997-L1039), [`pkg/manifest/fetch.go:1131–1147`](../../pkg/manifest/fetch.go#L1131-L1147), [`pkg/manifest/fetch.go:1165–1174`](../../pkg/manifest/fetch.go#L1165-L1174), [`pkg/kcapi/identity.go:30–38`](../../pkg/kcapi/identity.go#L30-L38)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,8 +27,8 @@ Seed two clients with distinct `reader` roles and fetch clients and roles at dep
 
 ## Acceptance Criteria
 
-- [ ] Two clients and the realm can each export their own `reader` role with its correct scope. Verify both traversal orders.
-- [ ] Reaching the same role twice still exports it once. Canonical export and replay retain all three assignments.
+- [x] Two clients and the realm can each export their own `reader` role with its correct scope. Verify both traversal orders.
+- [x] Reaching the same role twice still exports it once. Canonical export and replay retain all three assignments.
 
 ## Out of Scope
 

@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0074: Bound remote specification downloads
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: medium
 - **Labels**: [audit, kcapi]
 - **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/kcapi.go:76–106`](../../pkg/kcapi/kcapi.go#L76-L106), [`pkg/kcapi/kcapi.go:195–215`](../../pkg/kcapi/kcapi.go#L195-L215)
-- **Closing commits**: none
+- **Closing commits**: `51436fc`
 
 ## Summary
 
@@ -27,10 +27,10 @@ Call `New` with `SpecSource.URL`, no custom HTTP client and a short timeout. A s
 
 ## Acceptance Criteria
 
-- [ ] A stalled initial GET fails within the configured budget. A zero timeout selects the normal default.
-- [ ] A supplied HTTP client is still used. Local paths and raw specifications require no HTTP requests.
-- [ ] A normal initial fetch and a subsequent reload both succeed.
-- [ ] A valid document padded to 32 MiB plus one byte fails explicitly. No truncated document replaces the active spec on reload.
+- [x] A stalled initial GET fails within the configured budget. A zero timeout selects the normal default.
+- [x] A supplied HTTP client is still used. Local paths and raw specifications require no HTTP requests.
+- [x] A normal initial fetch and a subsequent reload both succeed.
+- [x] A valid document padded to 32 MiB plus one byte fails explicitly. No truncated document replaces the active spec on reload.
 
 ## Out of Scope
 

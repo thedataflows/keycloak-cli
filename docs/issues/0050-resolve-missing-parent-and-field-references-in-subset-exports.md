@@ -9,13 +9,13 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0050: Resolve missing parent and field references in subset exports
 
 - **Type**: bug
-- **Status**: in-progress
+- **Status**: done
 - **Priority**: high
 - **Labels**: [audit, export]
 - **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch.go:282–323`](../../pkg/manifest/fetch.go#L282-L323), [`pkg/manifest/fetch.go:365–376`](../../pkg/manifest/fetch.go#L365-L376), [`pkg/manifest/fetch.go:534–569`](../../pkg/manifest/fetch.go#L534-L569), [`pkg/kcapi/field_rules.go:154–157`](../../pkg/kcapi/field_rules.go#L154-L157), [`pkg/manifest/manifest.go:345–368`](../../pkg/manifest/manifest.go#L345-L368)
-- **Closing commits**: none
+- **Closing commits**: `f1ff0eb`
 
 ## Summary
 
@@ -27,9 +27,9 @@ For a user with `federationLink`, only map references trigger a target collectio
 
 ## Acceptance Criteria
 
-- [ ] Export a user alone at depth zero. Resolve the LDAP component by name and replay against a different component ID.
-- [ ] A mapper-only export and a direct child fetch name their client or scope without adding the parent to the selected resources.
-- [ ] A required realm GET returning 500 for a component parent is a reported failure, not a clean export.
+- [x] Export a user alone at depth zero. Resolve the LDAP component by name and replay against a different component ID.
+- [x] A mapper-only export and a direct child fetch name their client or scope without adding the parent to the selected resources.
+- [x] A required realm GET returning 500 for a component parent is a reported failure, not a clean export.
 
 ## Out of Scope
 
