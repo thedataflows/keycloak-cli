@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
@@ -374,6 +376,16 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		return jsonResult(out), nil, nil
 	})
 
+	// Relationship data is any JSON value at the tool boundary: inference
+	// would read json.RawMessage as a byte array. The OpenAPI check of the
+	// manifest service validates the body.
+	applyInputSchema, err := jsonschema.For[applyIn](&jsonschema.ForOptions{
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("infer kc_apply input schema: %w", err)
+	}
+
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "kc_apply",
 		Description: "Create/update/delete Keycloak resources from a manifest. resources is an array of " +
@@ -384,6 +396,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			"resources even when not marked), continueOnError, reconcile. " +
 			"REQUIRES confirm:true — without it nothing is sent. Returns a per-resource report " +
 			"(action created/updated/unchanged/deleted/skipped, status, error, createdId).",
+		InputSchema: applyInputSchema,
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: boolPtr(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in applyIn) (*mcp.CallToolResult, any, error) {
 		if !in.Confirm {
