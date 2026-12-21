@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0046: Keep directory exports complete and free of stale manifests
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, export]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#other-notes-from-the-original-command-inspection), [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/output/output.go:343–376`](../../pkg/output/output.go#L343-L376), [`cmd/fetch.go:91–104`](../../cmd/fetch.go#L91-L104), [`pkg/manifest/manifest.go:924–959`](../../pkg/manifest/manifest.go#L924-L959)
 - **Closing commits**: none

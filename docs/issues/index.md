@@ -32,16 +32,14 @@ The [field rules](../../pkg/kcapi/identity.go#L61-L78) and [normalization](../..
 now omit generated user profile metadata and keep client IDs that match
 server-managed field names. Issue 0049 concerns a separate write-only filter.
 
+The table lists only the open issues of this audit. The issues in progress are in [the next section](#in-progress), not in the table.
+
 | Issue | Priority | Evidence |
 | --- | --- | --- |
-| [0041 Stop writes after failed object lookups](0041-stop-writes-after-failed-object-lookups.md) | high | Source review |
 | [0042 Limit ID replacement to declared references](0042-limit-id-replacement-to-declared-references.md) | high | Source review |
 | [0043 Stop batch writes at the first failure](0043-stop-batch-writes-at-the-first-failure.md) | high | Source review |
 | [0044 Honor explicit cancellation during manifest writes](0044-honor-explicit-cancellation-during-manifest-writes.md) | high | Source review |
 | [0045 Verify relationship reads and conflicts before reporting success](0045-verify-relationship-reads-and-conflicts-before-reporting-success.md) | high | Source review |
-| [0046 Keep directory exports complete and free of stale manifests](0046-keep-directory-exports-complete-and-free-of-stale-manifests.md) | high | Source and prior diagnostics |
-| [0047 Preserve unrelated settings when saving tokens](0047-preserve-unrelated-settings-when-saving-tokens.md) | high | Source review |
-| [0048 Keep same-name roles from different parents](0048-keep-same-name-roles-from-different-parents.md) | high | Source review |
 | [0049 Preserve user keys that match write-only field names](0049-preserve-user-keys-that-match-write-only-field-names.md) | high | Source review |
 | [0050 Resolve missing parent and field references in subset exports](0050-resolve-missing-parent-and-field-references-in-subset-exports.md) | high | Source review |
 | [0051 Filter relationship owners without filtering their targets](0051-filter-relationship-owners-without-filtering-their-targets.md) | high | Source review |
@@ -49,9 +47,7 @@ server-managed field names. Issue 0049 concerns a separate write-only filter.
 | [0053 Validate upload report output before writing to Keycloak](0053-validate-upload-report-output-before-writing-to-keycloak.md) | high | Source and prior diagnostics |
 | [0054 Prevent unintended file replacement and report close errors](0054-prevent-unintended-file-replacement-and-report-close-errors.md) | high | Source review |
 | [0055 Validate deferred realm settings and ambiguous links before preview](0055-validate-deferred-realm-settings-and-ambiguous-links-before-preview.md) | high | Source review |
-| [0056 Accept fetched relationship bodies in MCP apply](0056-accept-fetched-relationship-bodies-in-mcp-apply.md) | high | Source review |
 | [0057 Return partial MCP results with an error indication](0057-return-partial-mcp-results-with-an-error-indication.md) | high | Source review |
-| [0058 Reject malformed or oversized API responses](0058-reject-malformed-or-oversized-api-responses.md) | high | Source review |
 | [0059 Propagate parent lookup failures during fetch](0059-propagate-parent-lookup-failures-during-fetch.md) | high | Source review |
 | [0060 Apply the request timeout to automatic token requests](0060-apply-the-request-timeout-to-automatic-token-requests.md) | high | Source and prior diagnostics |
 | [0061 Keep relationships of retained objects in the delete plan](0061-keep-relationships-of-retained-objects-in-the-delete-plan.md) | high | Source review |
@@ -60,7 +56,6 @@ server-managed field names. Issue 0049 concerns a separate write-only filter.
 | [0064 Give each HTTP request its own timeout](0064-give-each-http-request-its-own-timeout.md) | high | Source review |
 | [0065 Keep generated realm and relationship files together](0065-keep-generated-realm-and-relationship-files-together.md) | high | Source review |
 | [0066 Gate container publication on release checks](0066-gate-container-publication-on-release-checks.md) | high | Source review |
-| [0067 Reject live filters that match no subtest](0067-reject-live-filters-that-match-no-subtest.md) | medium | OCR source review |
 | [0068 Exclude lookup objects from relationship-only comparisons](0068-exclude-lookup-objects-from-relationship-only-comparisons.md) | medium | Source and prior diagnostics |
 | [0069 Compare complete objects in their declared parent scope](0069-compare-complete-objects-in-their-declared-parent-scope.md) | medium | Source review |
 | [0070 Select the correct realm for comparison input](0070-select-the-correct-realm-for-comparison-input.md) | medium | Source review |
@@ -86,7 +81,15 @@ server-managed field names. Issue 0049 concerns a separate write-only filter.
 
 ## In Progress
 
-*No issues in progress.*
+The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and the batches. Batch 1 and issue 0067 are in progress. The tests run before the fixes.
+
+- [0041 Stop writes after failed object lookups](0041-stop-writes-after-failed-object-lookups.md) (high), assignee `lead`
+- [0046 Keep directory exports complete and free of stale manifests](0046-keep-directory-exports-complete-and-free-of-stale-manifests.md) (high), assignee `lead`
+- [0047 Preserve unrelated settings when saving tokens](0047-preserve-unrelated-settings-when-saving-tokens.md) (high), assignee `lead`
+- [0048 Keep same-name roles from different parents](0048-keep-same-name-roles-from-different-parents.md) (high), assignee `lead`
+- [0056 Accept fetched relationship bodies in MCP apply](0056-accept-fetched-relationship-bodies-in-mcp-apply.md) (high), assignee `lead`
+- [0058 Reject malformed or oversized API responses](0058-reject-malformed-or-oversized-api-responses.md) (high), assignee `lead`
+- [0067 Reject live filters that match no subtest](0067-reject-live-filters-that-match-no-subtest.md) (medium), assignee `lead`
 
 The next issue number is `0090`.
 

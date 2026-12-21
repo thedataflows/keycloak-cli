@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0047: Preserve unrelated settings when saving tokens
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, auth]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/envfile.go:28–69`](../../pkg/auth/internal/envfile.go#L28-L69), [`pkg/auth/internal/service.go:181–185`](../../pkg/auth/internal/service.go#L181-L185)
 - **Closing commits**: none

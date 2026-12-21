@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0041: Stop writes after failed object lookups
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md)
 - **Related code**: [`pkg/manifest/apply.go:1605–1649`](../../pkg/manifest/apply.go#L1605-L1649), [`pkg/manifest/apply.go:1687–1696`](../../pkg/manifest/apply.go#L1687-L1696), [`pkg/manifest/apply.go:749–783`](../../pkg/manifest/apply.go#L749-L783), [`pkg/manifest/apply.go:257–267`](../../pkg/manifest/apply.go#L257-L267), [`pkg/kcapi/runtime.go:403–420`](../../pkg/kcapi/runtime.go#L403-L420)
 - **Closing commits**: none
