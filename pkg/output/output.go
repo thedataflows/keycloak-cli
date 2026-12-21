@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,18 +20,35 @@ import (
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
-// CheckDestination reports whether Destination would refuse path. It creates
-// and changes nothing, so a command can call it before its first request.
+// CheckDestination reports whether Destination or PublishFile would refuse
+// path: an existing file without force, a nonregular file, or a missing parent.
+// It creates and changes nothing, so a command can call it before its first
+// request.
 func CheckDestination(path string, force bool) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("%s is a directory", path)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s already exists and is not a regular file", path)
+		}
 		if !force {
 			return fmt.Errorf("file %s already exists; use --force to overwrite", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	parent, _ := filepath.Split(path)
+	if parent == "" {
+		parent = "."
+	}
+	if info, err := os.Stat(parent); err != nil {
+		return fmt.Errorf("output directory %s: %w", parent, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("output directory %s is not a directory", parent)
 	}
 	return nil
 }
@@ -44,12 +62,39 @@ func Destination(path string, force bool) (*os.File, bool, error) {
 		return nil, false, err
 	}
 
-	file, err := os.Create(path)
+	flags := os.O_RDWR | os.O_CREATE
+	if force {
+		flags |= os.O_TRUNC
+	} else {
+		flags |= os.O_EXCL
+	}
+	file, err := os.OpenFile(path, flags, 0o666)
 	if err != nil {
 		return nil, false, fmt.Errorf("create file: %w", err)
 	}
 
 	return file, true, nil
+}
+
+// PublishFile writes path in full through write, then publishes it in one
+// step. Without force, publication fails if path exists at that moment, also
+// when another writer created it after CheckDestination. With force, it
+// replaces only a regular file. A failed write leaves path unchanged.
+func PublishFile(path string, force bool, write func(io.Writer) error) error {
+	return publishFile(path, force, write, 0)
+}
+
+// PublishPrivateFile is like PublishFile but replaces existing files with mode 0600.
+func PublishPrivateFile(path string, force bool, write func(io.Writer) error) error {
+	return publishFile(path, force, write, 0o600)
+}
+
+func publishFile(path string, force bool, write func(io.Writer) error, mode os.FileMode) error {
+	dir, name, err := splitDestination(path)
+	if err != nil {
+		return err
+	}
+	return publishFilesWithMode(dir, []dirFile{{name, write}}, force, mode)
 }
 
 func WriteJSON(writer io.Writer, payload interface{}) error {
@@ -63,11 +108,10 @@ func WriteJSON(writer io.Writer, payload interface{}) error {
 
 func WriteYAML(writer io.Writer, payload interface{}) error {
 	encoder := yaml.NewEncoder(writer)
-	defer encoder.Close()
 	if err := encoder.Encode(payload); err != nil {
-		return fmt.Errorf("encode yaml: %w", err)
+		return errors.Join(fmt.Errorf("encode yaml: %w", err), encoder.Close())
 	}
-	return nil
+	return encoder.Close()
 }
 
 func WriteTOML(writer io.Writer, payload interface{}) error {
@@ -185,7 +229,6 @@ func writeApplyResultsTable(writer io.Writer, results []manifest.ApplyResult) er
 
 func writeTabTable(writer io.Writer, header string, rows [][]string) error {
 	table := tabwriter.NewWriter(writer, 0, 0, 2, ' ', 0)
-	defer table.Flush()
 
 	if _, err := fmt.Fprintln(table, header); err != nil {
 		return fmt.Errorf("write table header: %w", err)
@@ -197,7 +240,7 @@ func writeTabTable(writer io.Writer, header string, rows [][]string) error {
 			return fmt.Errorf("write table row: %w", err)
 		}
 	}
-	return nil
+	return table.Flush()
 }
 
 func stringSliceToAny(values []string) []any {
@@ -210,7 +253,6 @@ func stringSliceToAny(values []string) []any {
 
 func writeComparisonReportTable(writer io.Writer, spec *kcapi.Spec, report manifest.ComparisonReport) error {
 	table := tabwriter.NewWriter(writer, 0, 0, 2, ' ', 0)
-	defer table.Flush()
 
 	status := "match"
 	if !report.Match {
@@ -221,6 +263,9 @@ func writeComparisonReportTable(writer io.Writer, spec *kcapi.Spec, report manif
 	}
 	if _, err := fmt.Fprintf(table, "%s\t%d\t%d\t%d\t%d\t%d\n", status, len(report.MissingResources), len(report.MismatchedResources), len(report.UnexpectedResources), len(report.MissingRelationships), len(report.UnexpectedRelationships)); err != nil {
 		return fmt.Errorf("write comparison row: %w", err)
+	}
+	if err := table.Flush(); err != nil {
+		return err
 	}
 
 	if err := writeReportSection(writer, "Missing Resources", report.MissingResources, func(w io.Writer) error { return WriteResourceTable(w, spec, report.MissingResources, true) }); err != nil {
@@ -254,7 +299,6 @@ func writeReportSection[T any](writer io.Writer, title string, items []T, write 
 
 func writeMismatchedResourceTable(writer io.Writer, spec *kcapi.Spec, mismatches []manifest.ResourceMismatch) error {
 	mismatchTable := tabwriter.NewWriter(writer, 0, 0, 2, ' ', 0)
-	defer mismatchTable.Flush()
 	if _, err := fmt.Fprintln(mismatchTable, "RESOURCE\tEXPECTED\tACTUAL"); err != nil {
 		return fmt.Errorf("write mismatched resource header: %w", err)
 	}
@@ -263,7 +307,7 @@ func writeMismatchedResourceTable(writer io.Writer, spec *kcapi.Spec, mismatches
 			return fmt.Errorf("write mismatched resource row: %w", err)
 		}
 	}
-	return nil
+	return mismatchTable.Flush()
 }
 
 func excludeFieldSet(excludeFields []string) map[string]struct{} {
@@ -340,16 +384,21 @@ func tableDisplayName(spec *kcapi.Spec, resource manifest.Resource) string {
 // relationships file. Each resource is wrapped as a single-resource manifest so
 // it round-trips through apply. spec gives the identifier of each resource
 // for its file name (the identity table of the spec of the resources).
+//
+// The export refuses a directory with other loadable manifests. It writes and
+// closes the whole set before publication. If publication fails, it attempts
+// to restore the previous files and reports any recovery failure.
 func WriteResourcesToDir(dir string, spec *kcapi.Spec, resources []manifest.Resource,
 	relationships []manifest.RelationshipOperation, format string, force bool) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create directory %s: %w", dir, err)
-	}
 	ext, err := formatExt(format)
 	if err != nil {
 		return err
 	}
-	used := make(map[string]struct{})
+	payloadWriter := func(payload interface{}) func(io.Writer) error {
+		return func(w io.Writer) error { return WritePayload(w, payload, format) }
+	}
+	files := make([]dirFile, 0, len(resources)+1)
+	nextSuffix := make(map[string]int, len(resources))
 	for i, r := range resources {
 		name := safeFileName(r.Realm, r.Type, spec.IdentifierOf(r))
 		if name == "" {
@@ -358,33 +407,75 @@ func WriteResourcesToDir(dir string, spec *kcapi.Spec, resources []manifest.Reso
 		if name == "" {
 			name = fmt.Sprintf("resource-%d", i)
 		}
-		unique := uniqueFileName(name, used)
-		used[unique] = struct{}{}
-		path := filepath.Join(dir, unique+"."+ext)
-		payload := map[string]interface{}{"resources": []manifest.Resource{r}}
-		if err := writeStructuredFile(path, payload, format, force); err != nil {
-			return err
-		}
+		unique := uniqueFileName(name, nextSuffix)
+		files = append(files, dirFile{unique + "." + ext, payloadWriter(map[string]interface{}{"resources": []manifest.Resource{r}})})
 	}
 	if len(relationships) > 0 {
-		path := filepath.Join(dir, "relationships."+ext)
-		payload := map[string]interface{}{"relationships": relationships}
-		if err := writeStructuredFile(path, payload, format, force); err != nil {
-			return err
-		}
+		files = append(files, dirFile{"relationships." + ext, payloadWriter(map[string]interface{}{"relationships": relationships})})
 	}
-	return nil
-}
-func writeStructuredFile(path string, payload interface{}, format string, force bool) error {
-	file, shouldClose, err := Destination(path, force)
-	if err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create directory %s: %w", dir, err)
+	}
+	// WalkDir does not follow a symlink root, but publication does. Use one
+	// resolved directory for both so the stale-manifest scan sees what is written.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return fmt.Errorf("resolve directory: %w", err)
+	}
+	if err := checkDirExport(dir, files, force); err != nil {
 		return err
 	}
-	if shouldClose {
-		defer file.Close()
-	}
-	return WritePayload(file, payload, format)
+	// Check again after staging: another export can publish in the meantime.
+	return publishChecked(dir, files, force, 0, func() error { return checkDirExport(dir, files, force) })
 }
+
+// dirFile is one file of a publication and the function that writes it.
+type dirFile struct {
+	name  string
+	write func(io.Writer) error
+}
+
+// checkDirExport refuses the export before it changes dir: when a target is
+// not a regular file, when a target exists and force is off, or when dir holds
+// a manifest that the export does not replace (a later load would mix it in).
+func checkDirExport(dir string, files []dirFile, force bool) error {
+	targets := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		targets[path] = struct{}{}
+		info, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("stat %s: %w", path, err)
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s already exists and is not a regular file", path)
+		case !force:
+			return fmt.Errorf("file %s already exists; use --force to overwrite", path)
+		}
+	}
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("read directory %s: %w", path, err)
+		}
+		if entry.IsDir() || !isManifestPath(path) {
+			return nil
+		}
+		if _, ok := targets[path]; !ok {
+			return fmt.Errorf("%s is a manifest that this export does not replace; use an empty directory", path)
+		}
+		return nil
+	})
+}
+
+// Match the extensions read by manifest.LoadPaths, not every output format.
+func isManifestPath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".json", ".yaml", ".yml":
+		return true
+	}
+	return false
+}
+
 func formatExt(format string) (string, error) {
 	switch format {
 	case "json":
@@ -421,14 +512,19 @@ func safeFileName(realm, resourceType, identifier string) string {
 	}
 	return joined
 }
-func uniqueFileName(base string, used map[string]struct{}) string {
-	if _, exists := used[base]; !exists {
+
+// Each reserved name can also be the base of a later resource.
+func uniqueFileName(base string, nextSuffix map[string]int) string {
+	n, used := nextSuffix[base]
+	if !used {
+		nextSuffix[base] = 1
 		return base
 	}
-	n := 1
 	for {
 		candidate := base + "-" + strconv.Itoa(n)
-		if _, exists := used[candidate]; !exists {
+		if _, exists := nextSuffix[candidate]; !exists {
+			nextSuffix[base] = n + 1
+			nextSuffix[candidate] = 1
 			return candidate
 		}
 		n++

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -18,7 +19,7 @@ type FetchCmd struct {
 	Long               bool     `short:"l" help:"Show detailed information about objects" default:"false"`
 	Format             string   `short:"f" default:"table" enum:"table,json,yaml,toml" help:"Output format"`
 	Output             string   `short:"o" help:"Output file or directory for fetched resources (ends with / for directory)"`
-	Force              bool     `help:"Force overwrite of output file if it exists" default:"false" env:"-"`
+	Force              bool     `help:"Overwrite the output file, or the files of a directory export that have the same name. Other manifests in the directory still stop the export" default:"false" env:"-"`
 	ExcludeFields      []string `short:"e" help:"Comma-separated list of fields to exclude from output" default:"containerId"`
 	Realm              string   `short:"r" help:"Realm to scope the resource fetch to. If not provided, all realms will be used."`
 	Resources          string   `arg:"" optional:"" help:"Comma-separated resource types to fetch (default: realm,user,client,group,role)" default:"realm,user,client,group,role"`
@@ -102,15 +103,18 @@ func (c *FetchCmd) outputResources(spec *kcapi.Spec, report manifest.FetchReport
 		}
 		return output.WriteResourcesToDir(c.Output, spec, sanitized, relationships, c.Format, c.Force)
 	}
-	dest, shouldClose, err := output.Destination(c.Output, c.Force)
-	if err != nil {
+	if err := output.CheckDestination(c.Output, c.Force); err != nil {
 		return err
 	}
-	if shouldClose {
-		defer dest.Close()
+	if strings.TrimSpace(c.Output) != "" {
 		log.Logger.Info().Str("pkg", PKG_CMD).Msgf("Writing to file '%s'", c.Output)
 	}
+	return publishOutput(c.Output, c.Force, func(w io.Writer) error {
+		return c.writeResources(w, spec, sanitized, relationships)
+	})
+}
 
+func (c *FetchCmd) writeResources(dest io.Writer, spec *kcapi.Spec, sanitized []manifest.Resource, relationships []manifest.RelationshipOperation) error {
 	switch c.Format {
 	case "json", "yaml", "toml":
 		return output.WritePayload(dest, fetchOutputPayload(sanitized, relationships), c.Format)

@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +33,8 @@ type GenerateCmd struct {
 	WithIdentityProviders   int    `help:"Number of identity providers to generate" default:"1"`
 	WithClientScopes        int    `help:"Number of client scopes to generate" default:"1"`
 	WithAuthenticationFlows int    `help:"Number of authentication flows to generate" default:"1"`
-	WithPasswordPolicies    int    `help:"Number of password policies to generate" default:"1"`
-	WithSecurityDefenses    int    `help:"Generate security defenses configuration" default:"1"`
+	WithPasswordPolicies    int    `help:"Generate the realm password policy (0 or 1)" default:"1"`
+	WithSecurityDefenses    int    `help:"Generate the realm security defenses (0 or 1)" default:"1"`
 	Summary                 bool   `help:"Generate summary" default:"false"`
 	Overwrite               bool   `help:"Overwrite existing files" default:"false" env:"-"`
 }
@@ -69,20 +71,27 @@ func (c *GenerateCmd) Run(_ *kong.Context, cli *CLI) error {
 		if err := os.MkdirAll(outPath, 0o755); err != nil {
 			return fmt.Errorf("create output directory: %w", err)
 		}
-		if err := c.checkDirectory(outPath, len(result.Relationships) > 0); err != nil {
+		outPath, err = filepath.EvalSymlinks(outPath)
+		if err != nil {
+			return fmt.Errorf("resolve output directory: %w", err)
+		}
+		hasRelationships := len(result.Relationships) > 0
+		if err := c.checkDirectory(outPath, hasRelationships); err != nil {
 			return err
 		}
 		realmPath := filepath.Join(outPath, realmFilePrefix+c.Format)
-		if err := c.writeFile(realmPath, payload); err != nil {
+		relPath := filepath.Join(outPath, relationshipsFilePrefix+c.Format)
+		if hasRelationships {
+			relationships := fetchOutputPayload(nil, result.Relationships)
+			err = output.PublishPair(realmPath, relPath, c.Overwrite, c.payloadWriter(payload), c.payloadWriter(relationships))
+		} else {
+			err = c.writeFile(realmPath, payload)
+		}
+		if err != nil {
 			return err
 		}
 		log.Logger.Info().Str("pkg", PKG_CMD).Msgf("generated realm: %s", realmPath)
-
-		if len(result.Relationships) > 0 {
-			relPath := filepath.Join(outPath, relationshipsFilePrefix+c.Format)
-			if err := c.writeFile(relPath, fetchOutputPayload(nil, result.Relationships)); err != nil {
-				return err
-			}
+		if hasRelationships {
 			log.Logger.Info().Str("pkg", PKG_CMD).Msgf("generated relationships: %s", relPath)
 		}
 	default:
@@ -109,14 +118,14 @@ func (c *GenerateCmd) checkDirectory(dir string, hasRelationships bool) error {
 	for _, format := range []string{"json", "yaml", "toml"} {
 		for _, prefix := range []string{realmFilePrefix, relationshipsFilePrefix} {
 			path := filepath.Join(dir, prefix+format)
-			info, err := os.Stat(path)
+			info, err := os.Lstat(path)
 			if os.IsNotExist(err) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if info.IsDir() || !c.Overwrite || format != c.Format || (prefix == relationshipsFilePrefix && !hasRelationships) {
+			if !info.Mode().IsRegular() || !c.Overwrite || format != c.Format || (prefix == relationshipsFilePrefix && !hasRelationships) {
 				return fmt.Errorf("%s already exists; choose an empty output directory", path)
 			}
 		}
@@ -124,25 +133,18 @@ func (c *GenerateCmd) checkDirectory(dir string, hasRelationships bool) error {
 	return nil
 }
 
+func (c *GenerateCmd) payloadWriter(payload any) func(io.Writer) error {
+	return func(w io.Writer) error {
+		return output.WritePayload(w, payload, c.Format)
+	}
+}
+
 func (c *GenerateCmd) writeFile(path string, payload interface{}) error {
-	if !c.Overwrite {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%s already exists (use --overwrite to replace)", path)
-		}
+	err := output.PublishPrivateFile(path, c.Overwrite, c.payloadWriter(payload))
+	if !c.Overwrite && errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s already exists (use --overwrite to replace): %w", path, err)
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".generate-*")
-	if err != nil {
-		return fmt.Errorf("create file: %w", err)
-	}
-	defer os.Remove(file.Name())
-	if err := output.WritePayload(file, payload, c.Format); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
+	return err
 }
 
 func (c *GenerateCmd) realmgenOptions() realmgen.Options {

@@ -2,7 +2,11 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/alecthomas/kong"
 	"github.com/rs/zerolog/log"
@@ -41,25 +45,27 @@ func (c *UploadCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
-	report, err := specClient.Apply(context.Background(), loaded.Resources, loaded.Relationships, manifest.ApplyOptions{
-		DryRun:          c.DryRun,
-		Delete:          c.Delete,
-		ContinueOnError: c.ContinueOnError,
-		Reconcile:       c.Reconcile,
+	// Start requests only after the report writer is open. An apply error
+	// must not stop publication of the available results.
+	var applyErr error
+	outputErr := publishOutput(c.Output, c.Force, func(w io.Writer) error {
+		report, err := specClient.Apply(context.Background(), loaded.Resources, loaded.Relationships, manifest.ApplyOptions{
+			DryRun:          c.DryRun,
+			Delete:          c.Delete,
+			ContinueOnError: c.ContinueOnError,
+			Reconcile:       c.Reconcile,
+		})
+		applyErr = err
+		if err == nil {
+			total := countApplied(report.Results)
+			log.Logger.Info().Str("pkg", PKG_CMD).Msgf("uploaded %d resources (%d failed)", total, report.Failed)
+			if report.Failed > 0 {
+				applyErr = fmt.Errorf("upload failed for %d of %d resources%s", report.Failed, total, failureDetails(report.Results))
+			}
+		}
+		return output.WriteApplyResults(w, report.Results, c.Format)
 	})
-	if outputErr := c.outputResults(report.Results); outputErr != nil {
-		return outputErr
-	}
-	if err != nil {
-		return err
-	}
-
-	total := countApplied(report.Results)
-	log.Logger.Info().Str("pkg", PKG_CMD).Msgf("uploaded %d resources (%d failed)", total, report.Failed)
-	if report.Failed > 0 {
-		return fmt.Errorf("upload failed for %d of %d resources", report.Failed, total)
-	}
-	return nil
+	return errors.Join(applyErr, outputErr)
 }
 
 // countApplied returns the number of results that are an object or a
@@ -74,14 +80,21 @@ func countApplied(results []manifest.ApplyResult) int {
 	return total
 }
 
-func (c *UploadCmd) outputResults(results []manifest.ApplyResult) error {
-	dest, shouldClose, err := output.Destination(c.Output, c.Force)
-	if err != nil {
-		return err
+// failureDetails lists the status and cause of each failed result, one per
+// line, so a continued upload keeps the errors that it did not return.
+func failureDetails(results []manifest.ApplyResult) string {
+	var details strings.Builder
+	for _, result := range results {
+		if result.Action == "failed" || result.Status >= 400 {
+			fmt.Fprintf(&details, "\n%s %s: status %d: %s", result.Resource, result.Name, result.Status, result.Error)
+		}
 	}
-	if shouldClose {
-		defer dest.Close()
-	}
+	return details.String()
+}
 
-	return output.WriteApplyResults(dest, results, c.Format)
+func publishOutput(path string, force bool, write func(io.Writer) error) error {
+	if strings.TrimSpace(path) == "" {
+		return write(os.Stdout)
+	}
+	return output.PublishFile(path, force, write)
 }
