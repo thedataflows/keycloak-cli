@@ -116,22 +116,7 @@ func (c *Client) InvokeResponse(ctx context.Context, call Call) (Response, error
 	if err != nil {
 		return invalid(err)
 	}
-	operation, _, err := spec.Operation(op.path, string(op.verb))
-	if err != nil {
-		return invalid(err)
-	}
-	contentType, media, err := requestMedia(operation, op, call)
-	if err != nil {
-		return invalid(err)
-	}
-	payload, err := decodeBody(op, call.Body)
-	if err != nil {
-		return invalid(err)
-	}
-	if err := validateInvoke(spec, op, contentType, media, call, payload); err != nil {
-		return invalid(err)
-	}
-	body, err := encodeBody(op, contentType, call.Body, payload)
+	operation, contentType, body, err := prepareCall(spec, op, call)
 	if err != nil {
 		return invalid(err)
 	}
@@ -159,28 +144,56 @@ func (c *Client) InvokeResponse(ctx context.Context, call Call) (Response, error
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxInvokeResponseBytes+1))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return Response{}, classifyError(newHTTPError(resp.StatusCode, raw), 0, callLabel(call))
+		return Response{}, classifyError(runtime.readErrorBody(resp), 0, callLabel(call))
 	}
-	if readErr != nil {
-		return Response{}, &Error{Kind: KindNetwork, Op: callLabel(call), Err: readErr}
-	}
-	if len(raw) > maxInvokeResponseBytes {
-		return Response{}, &Error{Kind: KindNetwork, Op: callLabel(call), Err: fmt.Errorf("response body exceeds %d bytes", maxInvokeResponseBytes)}
+	raw, err := readResponseBody(resp, callLabel(call))
+	if err != nil {
+		return Response{}, err
 	}
 
 	out := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: raw}
-	if schema := jsonResponseSchema(operation, resp.StatusCode); schema != nil && out.IsJSON() && len(bytes.TrimSpace(raw)) > 0 {
-		var decoded interface{}
-		if err := json.Unmarshal(raw, &decoded); err != nil {
-			return out, &Error{Kind: KindServer, Op: callLabel(call), Err: fmt.Errorf("response is not valid JSON: %w", err)}
-		}
+	if !out.IsJSON() || len(bytes.TrimSpace(raw)) == 0 {
+		return out, nil
+	}
+	// A body labelled JSON must be JSON, whether or not the spec declares a schema.
+	var decoded interface{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return out, &Error{Kind: KindServer, Op: callLabel(call), Err: fmt.Errorf("response is not valid JSON: %w", err)}
+	}
+	if schema := jsonResponseSchema(operation, resp.StatusCode); schema != nil {
 		if err := validateResponseSchema(op.path, string(op.verb), schema, decoded); err != nil {
 			return out, &Error{Kind: KindValidation, Op: callLabel(call), Err: err}
 		}
 	}
 	return out, nil
+}
+
+// prepareCall checks the call against the resolved operation and encodes its
+// body, without sending anything. Invoke and ValidateCall share it, so the
+// offline check rejects every call that Invoke rejects before dispatch. It
+// returns the operation, the request media type and the encoded body.
+func prepareCall(spec *Spec, op resolvedOp, call Call) (*v3.Operation, string, []byte, error) {
+	operation, _, err := spec.Operation(op.path, string(op.verb))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	contentType, media, err := requestMedia(operation, op, call)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	payload, err := decodeBody(op, call.Body)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if err := validateInvoke(spec, op, contentType, media, call, payload); err != nil {
+		return nil, "", nil, err
+	}
+	body, err := encodeBody(op, contentType, call.Body, payload)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return operation, contentType, body, nil
 }
 
 // isJSONMedia reports whether a media type (parameters allowed) is JSON.
@@ -327,8 +340,8 @@ func validateInvoke(spec *Spec, op resolvedOp, contentType string, media *v3.Med
 				continue
 			}
 			contract.Parameters[i].Schema = nil // validated here as a list, not as one string
-			value := call.Params[parameter.Name]
-			if value == "" {
+			value, supplied := call.Params[parameter.Name]
+			if !supplied {
 				continue
 			}
 			var itemSchema *base.SchemaProxy
@@ -348,6 +361,18 @@ func validateInvoke(spec *Spec, op resolvedOp, contentType string, media *v3.Med
 		if !slices.Contains(placeholders, key) && !declaredQuery[key] {
 			return fmt.Errorf("%s %s does not declare parameter %q", op.verb, op.path, key)
 		}
+	}
+
+	// validateOperationInput reads a nil body as omitted. A body that decodes
+	// to JSON null was supplied, so the schema decides whether null is allowed.
+	// and meets a required request body.
+	if call.Body != nil && payload == nil {
+		if contract.RequestBodySchema != nil {
+			if err := validateSchemaProxy(contract.RequestBodySchema, nil, op.path+" request body"); err != nil {
+				return err
+			}
+		}
+		contract.RequestBodyRequired = false
 	}
 
 	return validateOperationInput(contract, RequestValidation{

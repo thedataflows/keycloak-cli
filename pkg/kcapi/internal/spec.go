@@ -4,6 +4,7 @@
 package internal
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 var ErrSpecNotInitialized = errors.New("spec not initialized")
 
 type Spec struct {
+	Digest   [sha256.Size]byte
 	document libopenapi.Document
 	model    *libopenapi.DocumentModel[v3.Document]
 }
@@ -52,7 +54,7 @@ func NewSpecFromBytes(data []byte) (*Spec, error) {
 		return nil, fmt.Errorf("failed to build model: %w", err)
 	}
 
-	return &Spec{document: document, model: model}, nil
+	return &Spec{Digest: sha256.Sum256(data), document: document, model: model}, nil
 }
 
 func (s *Spec) GetSchemas() (map[string]*base.SchemaProxy, error) {

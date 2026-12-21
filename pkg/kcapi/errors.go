@@ -76,7 +76,9 @@ func (e *Error) Is(target error) bool {
 
 // message renders the error text: a classified HTTP failure renders as
 // "kind (status): body"; a failure with no body falls back to the wrapped
-// cause's own text so transport errors keep their detail.
+// cause's own text so transport errors keep their detail. A wrapped *Error
+// with no body keeps its local cause (decode, size limit), except auth
+// failures, whose cause can come from the token endpoint.
 func (e *Error) message() string {
 	if e.Body != "" {
 		return formatHTTPMessage(e.Kind, e.Status, e.Body)
@@ -86,7 +88,11 @@ func (e *Error) message() string {
 	}
 	var httpErr *Error
 	if errors.As(e.Err, &httpErr) {
-		return formatHTTPMessage(e.Kind, httpErr.Status, httpErr.Body)
+		message := formatHTTPMessage(e.Kind, httpErr.Status, httpErr.Body)
+		if httpErr.Body != "" || httpErr.Err == nil || e.Kind == KindAuth || httpErr.Kind == KindAuth {
+			return message
+		}
+		return message + ": " + httpErr.Err.Error()
 	}
 	return e.Err.Error()
 }
@@ -149,6 +155,14 @@ func classifyError(err error, statusCode int, op string) *Error {
 			Status: statusCode,
 			Body:   httpErr.Body,
 			Err:    err,
+		}
+	}
+	var grant interface{ TokenEndpointStatus() int }
+	if errors.As(err, &grant) {
+		statusCode = grant.TokenEndpointStatus()
+		// OAuth invalid_grant is HTTP 400, not an Admin API validation error.
+		if statusCode == http.StatusBadRequest {
+			return &Error{Kind: KindAuth, Op: op, Status: statusCode, Err: err}
 		}
 	}
 	return &Error{

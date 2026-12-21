@@ -30,7 +30,10 @@ func deleteWriteOnlyFields(data map[string]interface{}, fields map[string]struct
 	for field := range fields {
 		delete(data, field)
 	}
-	for _, value := range data {
+	for key, value := range data {
+		if isUserKeyMap(key) {
+			continue
+		}
 		switch typed := value.(type) {
 		case map[string]interface{}:
 			deleteWriteOnlyFields(typed, fields)

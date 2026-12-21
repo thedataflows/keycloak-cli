@@ -2,6 +2,7 @@ package kcapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -60,10 +61,24 @@ func (r *Resolver) routeOperation(resource Resource, method string, shape Operat
 		if item := r.keyedItem(resource.Type, list); item != "" && (method == http.MethodGet || method == http.MethodPost || method == http.MethodDelete) {
 			return r.spec.OperationContract(item, method)
 		}
-	} else if resource.Key == "" && (method == http.MethodGet || method == http.MethodPost) {
+	} else if resource.Key == "" {
 		for _, route := range r.CollectionRoutes(resource.Type, list.Path) {
-			if resource.Collection == path.Base(route) {
+			if resource.Collection != path.Base(route) {
+				continue
+			}
+			switch method {
+			case http.MethodGet, http.MethodPost:
 				return r.spec.OperationContract(route, method)
+			case http.MethodPut:
+				for _, op := range r.contracts[resource.Type].AllOperations[method] {
+					if path.Dir(op.Path) == route && !isCollectionEndpoint(op.Path) {
+						return op, nil
+					}
+				}
+				return OperationContract{}, &Error{
+					Kind: KindValidation, Op: route,
+					Err: fmt.Errorf("the spec has no item %s: %w", method, errors.ErrUnsupported),
+				}
 			}
 		}
 	}

@@ -23,7 +23,7 @@ type InvokeCmd struct {
 	ContentType string            `env:"-" help:"Request content type, for an operation that declares more than one (for example application/yaml: --body is then a JSON string with the text). It must be one that the operation declares"`
 	Path        string            `env:"-" help:"Exact spec path template to invoke (e.g. /admin/realms/{realm}/groups/count), combined with --verb; reaches every operation of the spec. --list shows the templates"`
 	Resource    string            `help:"Resource path segment to resolve (e.g. users); primary resolution mode, combined with --verb instead of an operationId"`
-	Verb        string            `help:"HTTP verb when resolving via --path or --resource" default:"GET" enum:"GET,POST,PUT,DELETE,PATCH"`
+	Verb        string            `help:"HTTP verb declared in the spec for --path or --resource" default:"GET"`
 	List        string            `help:"List the spec's operations whose id, path or summary contain this substring (case-insensitive), print them as JSON and exit"`
 }
 
@@ -67,7 +67,9 @@ func (c *InvokeCmd) Run(ctx *kong.Context, cli *CLI) error {
 
 // writeInvokeResponse prints the response and then returns invokeErr. A
 // response that does not agree with the spec comes with a validation error:
-// the body is printed first, so the user sees what the server sent.
+// the body is printed first, so the user sees what the server sent. Only
+// valid JSON labelled JSON, or without a Content-Type, is formatted; any
+// other body, malformed JSON included, prints byte for byte.
 func writeInvokeResponse(w io.Writer, resp kcapi.Response, invokeErr error) error {
 	if invokeErr != nil && len(resp.Body) == 0 {
 		return invokeErr
@@ -76,7 +78,7 @@ func writeInvokeResponse(w io.Writer, resp kcapi.Response, invokeErr error) erro
 	switch {
 	case len(resp.Body) == 0:
 		err = output.WriteJSON(w, nil) // an empty (204-style) body prints null
-	case resp.IsJSON() || json.Valid(resp.Body):
+	case (resp.IsJSON() || resp.ContentType == "") && json.Valid(resp.Body):
 		err = output.WriteJSON(w, json.RawMessage(resp.Body))
 	default:
 		_, err = w.Write(resp.Body) // not JSON (text, YAML, download): print as received

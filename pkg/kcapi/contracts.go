@@ -197,7 +197,8 @@ func (s *Spec) ValidateOperationRequest(path, method string, input RequestValida
 // path+method without sending anything. It applies the rules of Client.Invoke:
 // every path placeholder must have a value (Realm fills the realm placeholder
 // of the spec), each parameter must be declared by the operation and match
-// its schema, and a body must match the request schema.
+// its schema, every path value must be a safe segment, and a body must match
+// the request schema and the encoding of the request media type.
 func ValidateCall(spec *Spec, path, method string, call Call) error {
 	if spec == nil {
 		return fmt.Errorf("spec not initialized")
@@ -206,20 +207,12 @@ func ValidateCall(spec *Spec, path, method string, call Call) error {
 	if err != nil {
 		return err
 	}
-	operation, _, err := spec.Operation(path, method)
-	if err != nil {
-		return err
-	}
 	op := resolvedOp{verb: Verb(contract.Method), path: path, contract: contract}
-	contentType, media, err := requestMedia(operation, op, call)
-	if err != nil {
+	if _, err := instantiatePath(path, callValues(spec, call)); err != nil {
 		return err
 	}
-	payload, err := decodeBody(op, call.Body)
-	if err != nil {
-		return err
-	}
-	return validateInvoke(spec, op, contentType, media, call, payload)
+	_, _, _, err = prepareCall(spec, op, call)
+	return err
 }
 
 // ValidateOperationResponse checks a decoded JSON response body against the
@@ -571,7 +564,7 @@ func validateOperationInput(contract OperationContract, input RequestValidation)
 			validationErrors = append(validationErrors, fmt.Errorf("missing required %s parameter %s", parameter.In, parameter.Name))
 			continue
 		}
-		if !exists || value == "" || parameter.Schema == nil {
+		if !exists || parameter.Schema == nil {
 			continue
 		}
 		coerced := coerceParameterValue(value, parameter.Schema)
@@ -829,7 +822,28 @@ func validateArray(schema *base.Schema, items []interface{}, path string) []erro
 			validationErrors = append(validationErrors, validateProxy(schema.Items.A, item, fmt.Sprintf("%s[%d]", path, idx))...)
 		}
 	}
+	if schema.UniqueItems != nil && *schema.UniqueItems {
+		validationErrors = append(validationErrors, validateUniqueItems(items, path)...)
+	}
 	return validationErrors
+}
+
+// validateUniqueItems reports the first item equal to an earlier one. Items
+// are compared by their JSON encoding, which sorts object keys, so objects
+// that differ only in key order are equal and the check is linear in size.
+func validateUniqueItems(items []interface{}, path string) []error {
+	seen := make(map[string]int, len(items))
+	for idx, item := range items {
+		encoded, err := json.Marshal(item)
+		if err != nil {
+			return []error{fmt.Errorf("%s[%d]: compare for uniqueness: %w", path, idx, err)}
+		}
+		if first, duplicate := seen[string(encoded)]; duplicate {
+			return []error{fmt.Errorf("%s: items %d and %d are equal, items must be unique", path, first, idx)}
+		}
+		seen[string(encoded)] = idx
+	}
+	return nil
 }
 
 func validateString(schema *base.Schema, value, path string) []error {

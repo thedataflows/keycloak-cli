@@ -74,7 +74,12 @@ var defaultVolatileFields = map[string][]string{
 
 // These maps use caller-supplied keys, including client IDs, not field names.
 func isUserDataMap(field string) bool {
-	return field == "attributes" || field == "config" || field == "clientRoles" || field == "applicationRoles"
+	return field == "config" || isUserKeyMap(field)
+}
+
+// Unlike configuration maps, these maps cannot contain write-only fields.
+func isUserKeyMap(field string) bool {
+	return field == "attributes" || field == "clientRoles" || field == "applicationRoles"
 }
 
 var defaultWriteOnlyFields = map[string][]string{

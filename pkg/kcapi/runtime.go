@@ -22,6 +22,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"golang.org/x/oauth2"
 )
 
 type RuntimeConfig struct {
@@ -49,6 +50,20 @@ type RuntimeClient struct {
 	spec       *Spec
 }
 
+// Each Do starts its own timeout. Keep a shorter client timeout and never
+// change a client supplied by the caller.
+func withRequestTimeout(client *http.Client, timeout time.Duration) *http.Client {
+	if client == nil {
+		return &http.Client{Timeout: timeout}
+	}
+	if timeout <= 0 || (client.Timeout > 0 && client.Timeout <= timeout) {
+		return client
+	}
+	bounded := *client
+	bounded.Timeout = timeout
+	return &bounded
+}
+
 func NewRuntimeClient(config RuntimeConfig, tokens TokenProvider) (*RuntimeClient, error) {
 	baseURL := strings.TrimSpace(config.BaseURL)
 	if baseURL == "" {
@@ -64,10 +79,7 @@ func NewRuntimeClient(config RuntimeConfig, tokens TokenProvider) (*RuntimeClien
 		}
 	}
 
-	httpClient := config.HTTP
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: config.Timeout}
-	}
+	httpClient := withRequestTimeout(config.HTTP, config.Timeout)
 
 	client := &RuntimeClient{
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
@@ -76,6 +88,14 @@ func NewRuntimeClient(config RuntimeConfig, tokens TokenProvider) (*RuntimeClien
 	}
 
 	client.authEditor = func(ctx context.Context, req *http.Request) error {
+		// A client timeout gives refresh and password fallback separate budgets.
+		tokenClient, _ := ctx.Value(oauth2.HTTPClient).(*http.Client)
+		if tokenClient == nil {
+			tokenClient = httpClient
+		} else {
+			tokenClient = withRequestTimeout(tokenClient, config.Timeout)
+		}
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, tokenClient)
 		accessToken, err := tokens.AccessToken(ctx, baseURL, os.Getenv(auth.AccessTokenEnvVar), os.Getenv(auth.RefreshTokenEnvVar))
 		if err != nil {
 			return fmt.Errorf("get access token: %w", err)
@@ -284,7 +304,7 @@ func (r *RuntimeClient) fetchCollectionPage(ctx context.Context, contractPath, f
 		return nil, r.readErrorBody(resp)
 	}
 
-	return r.decodeCollection(resp.Body, contractPath)
+	return r.decodeCollection(resp, contractPath)
 }
 
 // decodeCollection reads the JSON answer of a collection GET, validates it
@@ -293,30 +313,35 @@ func (r *RuntimeClient) fetchCollectionPage(ctx context.Context, contractPath, f
 // configuration) or a list of scalars: one object becomes a list with that
 // object, and a scalar becomes {"value": scalar}. An answer with no body
 // (204 No Content) is an empty result.
-func (r *RuntimeClient) decodeCollection(body io.Reader, contractPath string) ([]map[string]interface{}, error) {
-	var payload interface{}
-	if err := json.NewDecoder(body).Decode(&payload); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, nil
-		}
+func (r *RuntimeClient) decodeCollection(resp *http.Response, contractPath string) ([]map[string]interface{}, error) {
+	body, err := readResponseBody(resp, contractPath)
+	if err != nil {
 		return nil, err
+	}
+	if len(bytes.Trim(body, " \t\r\n")) == 0 {
+		return nil, nil
+	}
+	var payload interface{}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &Error{Kind: KindServer, Op: contractPath, Status: resp.StatusCode, Err: fmt.Errorf("decode collection response: %w", err)}
+	}
+	if payload == nil {
+		return nil, &Error{Kind: KindServer, Op: contractPath, Status: resp.StatusCode, Err: errors.New("unexpected null collection response")}
 	}
 	items, isList := payload.([]interface{})
 	if err := r.spec.ValidateOperationResponse(contractPath, http.MethodGet, payload); err != nil {
+		failure := &Error{Kind: KindValidation, Op: contractPath, Status: resp.StatusCode, Err: err}
 		// The spec declares one object for some list operations (the workflow
 		// list), and the server answers with a list of such objects. A list is
 		// accepted when each item agrees with the declared schema.
 		if !isList {
-			return nil, err
+			return nil, failure
 		}
 		for _, item := range items {
 			if r.spec.ValidateOperationResponse(contractPath, http.MethodGet, item) != nil {
-				return nil, err
+				return nil, failure
 			}
 		}
-	}
-	if payload == nil {
-		return nil, nil
 	}
 	if !isList {
 		items = []interface{}{payload}
@@ -400,12 +425,19 @@ func (r *RuntimeClient) FetchResource(ctx context.Context, resource Resource) (R
 		return Resource{}, false, r.readErrorBody(resp)
 	}
 
-	var raw map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	body, err := readResponseBody(resp, contract.Path)
+	if err != nil {
 		return Resource{}, false, err
 	}
+	var raw map[string]interface{}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return Resource{}, false, &Error{Kind: KindServer, Op: contract.Path, Status: resp.StatusCode, Err: fmt.Errorf("decode resource response: %w", err)}
+	}
+	if raw == nil {
+		return Resource{}, false, &Error{Kind: KindServer, Op: contract.Path, Status: resp.StatusCode, Err: errors.New("unexpected null resource response")}
+	}
 	if err := r.spec.ValidateOperationResponse(contract.Path, http.MethodGet, raw); err != nil {
-		return Resource{}, false, err
+		return Resource{}, false, &Error{Kind: KindValidation, Op: contract.Path, Status: resp.StatusCode, Err: err}
 	}
 
 	realm := params[r.spec.RealmParam()]
@@ -847,13 +879,32 @@ func (r *RuntimeClient) newAuthRequest(ctx context.Context, method, rawURL strin
 	if method == http.MethodGet {
 		req.Header.Set("Accept", "application/json")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := r.Authorize(ctx, req); err != nil {
 		return nil, err
 	}
-	return req, nil
+	return req, ctx.Err()
+}
+
+// Read one byte past the limit so a valid JSON prefix cannot hide truncation.
+func readResponseBody(resp *http.Response, op string) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInvokeResponseBytes+1))
+	if err != nil {
+		return nil, &Error{Kind: KindNetwork, Op: op, Status: resp.StatusCode, Err: fmt.Errorf("read response body: %w", err)}
+	}
+	if len(body) > maxInvokeResponseBytes {
+		return nil, &Error{Kind: KindNetwork, Op: op, Status: resp.StatusCode, Err: fmt.Errorf("response body exceeds %d bytes", maxInvokeResponseBytes)}
+	}
+	return body, nil
 }
 
 func (r *RuntimeClient) readErrorBody(resp *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return newHTTPError(resp.StatusCode, body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	failure := newHTTPError(resp.StatusCode, body)
+	if err != nil {
+		return fmt.Errorf("%w: read error response: %w", failure, err)
+	}
+	return failure
 }

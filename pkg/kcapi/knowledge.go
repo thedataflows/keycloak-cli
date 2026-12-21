@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -102,6 +104,36 @@ func (s *Spec) bind(k *knowledge) {
 	k.deferred = sync.OnceValue(func() []FieldRule { return s.fieldRules(FieldRuleDeferred) })
 }
 
+// SameVersion reports whether both specs loaded the same OpenAPI bytes
+// and have the same effective override tables, regardless of source path.
+func (s *Spec) SameVersion(other *Spec) bool {
+	if s == nil || other == nil || s.internal == nil || other.internal == nil {
+		return false
+	}
+	if s == other {
+		return true
+	}
+	if s.internal.Digest != other.internal.Digest {
+		return false
+	}
+	a, b := s.knowledge, other.knowledge
+	if !reflect.DeepEqual(a.registry, b.registry) {
+		return false
+	}
+	// An empty spec retains hints for enabled kinds outside the bound registry.
+	if len(a.registry.kinds) == 0 {
+		for _, kind := range defaultRelationshipKinds() {
+			if !maps.Equal(a.paramTypes(kind.Name), b.paramTypes(kind.Name)) {
+				return false
+			}
+		}
+	}
+	return reflect.DeepEqual(a.identifiers, b.identifiers) && maps.Equal(a.display, b.display) &&
+		reflect.DeepEqual(a.volatile, b.volatile) && reflect.DeepEqual(a.writeOnly, b.writeOnly) &&
+		slices.Equal(a.nameFields, b.nameFields) && slices.Equal(a.sortKeys, b.sortKeys) &&
+		reflect.DeepEqual(a.builtIns, b.builtIns) && reflect.DeepEqual(a.doNotCreate, b.doNotCreate)
+}
+
 // Registry returns the relationship registry of the spec.
 func (s *Spec) Registry() *Registry { return s.k().registry }
 
@@ -118,9 +150,9 @@ func (s *Spec) IsBuiltIn(resource Resource) bool {
 	return k.matchesName(k.builtIns[resource.Type], resource)
 }
 
-// CloneResource returns a copy of the resource with no volatile and no
-// write-only field, at each depth of the data, but not in the user-data maps
-// attributes and config. Each list keeps its order. A resource whose id is in
+// CloneResource removes volatile and write-only fields from a copy, not
+// user attributes or client IDs. Configuration can contain write-only
+// fields. Each list keeps its order. A resource whose id is in
 // preserveIDs keeps its id, so that apply can map the references to it.
 func (s *Spec) CloneResource(resource Resource, preserveIDs map[string]struct{}) Resource {
 	return s.k().cloneResource(resource, preserveIDs, s.rootNameField())

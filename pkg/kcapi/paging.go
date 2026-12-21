@@ -82,12 +82,15 @@ func (c *Client) listAll(ctx context.Context, call Call, allowObject bool) ([]js
 		if raw == nil {
 			return all, mismatch // empty body: nothing more to page
 		}
-		if allowObject && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		if allowObject && bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) && json.Valid(raw) {
 			return append(all, raw), mismatch
 		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(raw, &items); err != nil {
 			return nil, &Error{Kind: KindServer, Op: callLabel(call), Err: fmt.Errorf("list response is not a JSON array: %w", err)}
+		}
+		if items == nil {
+			return nil, &Error{Kind: KindServer, Op: callLabel(call), Err: errors.New("list response is null, not a JSON array")}
 		}
 		all = append(all, items...)
 		if !paged || len(items) < DefaultPageSize {
