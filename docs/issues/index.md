@@ -36,18 +36,12 @@ The table lists only the open issues of this audit. The issues in progress are i
 
 | Issue | Priority | Evidence |
 | --- | --- | --- |
-| [0062 Resolve updates for named authorization collections](0062-resolve-updates-for-named-authorization-collections.md) | high | Source review |
-| [0064 Give each HTTP request its own timeout](0064-give-each-http-request-its-own-timeout.md) | high | Source review |
 | [0066 Gate container publication on release checks](0066-gate-container-publication-on-release-checks.md) | high | Source review |
-| [0070 Select the correct realm for comparison input](0070-select-the-correct-realm-for-comparison-input.md) | medium | Source review |
 | [0071 Match overlapping duplicate resources without order bias](0071-match-overlapping-duplicate-resources-without-order-bias.md) | medium | Source review |
-| [0072 Distinguish empty exports from missing upload inputs](0072-distinguish-empty-exports-from-missing-upload-inputs.md) | medium | Source and prior diagnostics |
 | [0073 Load optional environment files independently](0073-load-optional-environment-files-independently.md) | medium | Source review |
 | [0075 Limit reconciliation reads to requested relationships](0075-limit-reconciliation-reads-to-requested-relationships.md) | medium | Source review |
 | [0076 Honor standalone relationship selectors](0076-honor-standalone-relationship-selectors.md) | medium | Source review |
 | [0077 Avoid repeated full scans for parent and membership names](0077-avoid-repeated-full-scans-for-parent-and-membership-names.md) | medium | Source review |
-| [0078 Publish one specification to all MCP tools](0078-publish-one-specification-to-all-mcp-tools.md) | medium | Source review |
-| [0082 Preserve password bytes and identify rejected logins](0082-preserve-password-bytes-and-identify-rejected-logins.md) | medium | Source review |
 | [0083 Set the expiry of client credentials tokens](0083-set-the-expiry-of-client-credentials-tokens.md) | medium | Source review |
 | [0084 Propagate table flush failures and print the summary first](0084-propagate-table-flush-failures-and-print-the-summary-first.md) | medium | Source review |
 | [0085 Allow invocation of verbs declared in an extended spec](0085-allow-invocation-of-verbs-declared-in-an-extended-spec.md) | medium | Source review |
@@ -58,7 +52,7 @@ The table lists only the open issues of this audit. The issues in progress are i
 
 ## In Progress
 
-The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–5 are in progress. Batch 5 is limited to tests.
+The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–6 are in progress. Batches 5 and 6 are limited to tests. Batch 6 tests start after the batch 5 tests are written.
 
 - [0041 Stop writes after failed object lookups](0041-stop-writes-after-failed-object-lookups.md) (high), assignee `lead`
 - [0042 Limit ID replacement to declared references](0042-limit-id-replacement-to-declared-references.md) (high), assignee `lead`
@@ -81,15 +75,21 @@ The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the o
 - [0059 Propagate parent lookup failures during fetch](0059-propagate-parent-lookup-failures-during-fetch.md) (high), assignee `lead`
 - [0060 Apply the request timeout to automatic token requests](0060-apply-the-request-timeout-to-automatic-token-requests.md) (high), assignee `lead`
 - [0061 Keep relationships of retained objects in the delete plan](0061-keep-relationships-of-retained-objects-in-the-delete-plan.md) (high), assignee `lead`
+- [0062 Resolve updates for named authorization collections](0062-resolve-updates-for-named-authorization-collections.md) (high), assignee `lead`
 - [0063 Respect cancellation and token rotation while waiting for renewal](0063-respect-cancellation-and-token-rotation-while-waiting-for-renewal.md) (high), assignee `lead`
+- [0064 Give each HTTP request its own timeout](0064-give-each-http-request-its-own-timeout.md) (high), assignee `lead`
 - [0065 Keep generated realm and relationship files together](0065-keep-generated-realm-and-relationship-files-together.md) (high), assignee `lead`
 - [0067 Reject live filters that match no subtest](0067-reject-live-filters-that-match-no-subtest.md) (medium), assignee `lead`
 - [0068 Exclude lookup objects from relationship-only comparisons](0068-exclude-lookup-objects-from-relationship-only-comparisons.md) (medium), assignee `lead`
 - [0069 Compare complete objects in their declared parent scope](0069-compare-complete-objects-in-their-declared-parent-scope.md) (medium), assignee `lead`
+- [0070 Select the correct realm for comparison input](0070-select-the-correct-realm-for-comparison-input.md) (medium), assignee `lead`
+- [0072 Distinguish empty exports from missing upload inputs](0072-distinguish-empty-exports-from-missing-upload-inputs.md) (medium), assignee `lead`
 - [0074 Bound remote specification downloads](0074-bound-remote-specification-downloads.md) (medium), assignee `lead`
+- [0078 Publish one specification to all MCP tools](0078-publish-one-specification-to-all-mcp-tools.md) (medium), assignee `lead`
 - [0079 Use the same request checks before and during invocation](0079-use-the-same-request-checks-before-and-during-invocation.md) (medium), assignee `lead`
 - [0080 Enforce declared constraints on supplied request values](0080-enforce-declared-constraints-on-supplied-request-values.md) (medium), assignee `lead`
 - [0081 Preserve response bytes and invocation errors](0081-preserve-response-bytes-and-invocation-errors.md) (medium), assignee `lead`
+- [0082 Preserve password bytes and identify rejected logins](0082-preserve-password-bytes-and-identify-rejected-logins.md) (medium), assignee `lead`
 
 The next issue number is `0090`.
 

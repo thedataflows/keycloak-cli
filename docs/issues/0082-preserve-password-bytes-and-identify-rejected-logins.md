@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0082: Preserve password bytes and identify rejected logins
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, auth]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/service.go:168–179`](../../pkg/auth/internal/service.go#L168-L179), [`pkg/auth/internal/service.go:212–235`](../../pkg/auth/internal/service.go#L212-L235), [`pkg/kcapi/invoke.go:152–154`](../../pkg/kcapi/invoke.go#L152-L154), [`pkg/kcapi/errors.go:114–159`](../../pkg/kcapi/errors.go#L114-L159)
 - **Closing commits**: none

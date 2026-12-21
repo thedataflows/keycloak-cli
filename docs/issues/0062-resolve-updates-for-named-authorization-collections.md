@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0062: Resolve updates for named authorization collections
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/manifest/collection_routes.go:18–26`](../../pkg/manifest/collection_routes.go#L18-L26), [`pkg/manifest/apply.go:1336–1348`](../../pkg/manifest/apply.go#L1336-L1348), [`pkg/kcapi/collection_routes.go:51–70`](../../pkg/kcapi/collection_routes.go#L51-L70), [`pkg/kcapi/runtime.go:642–645`](../../pkg/kcapi/runtime.go#L642-L645)
 - **Closing commits**: none

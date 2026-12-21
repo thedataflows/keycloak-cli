@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0064: Give each HTTP request its own timeout
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, fetch]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#global-flags)
 - **Related code**: [`pkg/manifest/fetch.go:850–857`](../../pkg/manifest/fetch.go#L850-L857), [`pkg/kcapi/runtime.go:231–259`](../../pkg/kcapi/runtime.go#L231-L259), [`pkg/kcapi/runtime.go:146–162`](../../pkg/kcapi/runtime.go#L146-L162), [`pkg/manifest/apply.go:730–783`](../../pkg/manifest/apply.go#L730-L783), [`pkg/manifest/apply.go:1747–1759`](../../pkg/manifest/apply.go#L1747-L1759)
 - **Closing commits**: none

@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0070: Select the correct realm for comparison input
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, compare]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#compare)
 - **Related code**: [`cmd/compare.go:40–49`](../../cmd/compare.go#L40-L49), [`cmd/compare.go:73–116`](../../cmd/compare.go#L73-L116), [`pkg/manifest/compare.go:23–29`](../../pkg/manifest/compare.go#L23-L29), [`pkg/manifest/manifest.go:801–807`](../../pkg/manifest/manifest.go#L801-L807), [`pkg/kcapi/relationships.go:278–289`](../../pkg/kcapi/relationships.go#L278-L289)
 - **Closing commits**: none

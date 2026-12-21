@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0072: Distinguish empty exports from missing upload inputs
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, upload]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#other-notes-from-the-original-command-inspection), [Command reference](../../README.md#upload), [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`cmd/upload.go:25–44`](../../cmd/upload.go#L25-L44), [`pkg/manifest/manifest.go:124–154`](../../pkg/manifest/manifest.go#L124-L154), [`pkg/manifest/manifest.go:924–959`](../../pkg/manifest/manifest.go#L924-L959), [`cmd/compare.go:32–38`](../../cmd/compare.go#L32-L38), [`pkg/manifest/manifest.go:969–983`](../../pkg/manifest/manifest.go#L969-L983), [`cmd/fetch.go:137–145`](../../cmd/fetch.go#L137-L145)
 - **Closing commits**: none
