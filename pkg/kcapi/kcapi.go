@@ -74,19 +74,6 @@ type Client struct {
 // provider, and wires the runtime transport. No token exchange happens here;
 // tokens are acquired lazily per request by the auth service.
 func New(cfg Config) (*Client, error) {
-	spec, err := loadSpec(context.Background(), cfg.Spec, cfg.HTTP)
-	if err != nil {
-		return nil, err
-	}
-
-	var tokens TokenProvider = cfg.Auth
-	if tokens == nil {
-		tokens, err = authFromCredentials(cfg.Credentials)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	// Resolve the effective timeout once: the raw cfg.Timeout may be zero,
 	// which would leave a rebuilt runtime without any request deadline.
 	timeout := cfg.Timeout
@@ -97,6 +84,20 @@ func New(cfg Config) (*Client, error) {
 	httpClient := cfg.HTTP
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
+	}
+
+	// The initial fetch uses the resolved client so its timeout bounds it.
+	spec, err := loadSpec(context.Background(), cfg.Spec, httpClient)
+	if err != nil {
+		return nil, err
+	}
+
+	var tokens TokenProvider = cfg.Auth
+	if tokens == nil {
+		tokens, err = authFromCredentials(cfg.Credentials)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	rt, err := NewRuntimeClient(RuntimeConfig{
@@ -208,9 +209,13 @@ func fetchSpec(ctx context.Context, specURL string, httpClient *http.Client) (*S
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetch spec: unexpected status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSpecBytes))
+	// Read one extra byte so a larger response fails instead of truncating.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSpecBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("fetch spec: %w", err)
+	}
+	if len(body) > maxSpecBytes {
+		return nil, fmt.Errorf("fetch spec: response exceeds %d bytes", maxSpecBytes)
 	}
 	return NewSpecFromBytes(body)
 }
