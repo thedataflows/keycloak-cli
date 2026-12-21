@@ -2,12 +2,15 @@ package manifest
 
 import (
 	"context"
+	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/auth"
 )
 
 // testService returns a service on the bundled spec for tests of its methods.
@@ -121,26 +124,52 @@ func TestSanitizeResourceDataStripsClientTimeoutAttributes(t *testing.T) {
 	assert.Equal(t, data, testService(t).sanitizeResourceData("user", data))
 }
 
+type operationAuth struct{ auth.Service }
+
+func (operationAuth) AccessToken(context.Context, string, string, string) (string, error) {
+	// Token acquisition must not consume the request timeout.
+	synctest.Sleep(time.Second)
+	return "token", nil
+}
+
+type operationTransport func(*http.Request) (*http.Response, error)
+
+func (f operationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
 func TestOperationContextIgnoresParentDeadline(t *testing.T) {
-	type ctxKey string
-	key := ctxKey("test-key")
+	spec := testService(t).Spec()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 30 * time.Second
+		type ctxKey struct{}
+		ctx := context.WithValue(t.Context(), ctxKey{}, "preserved")
+		parent, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		defer cancel()
+		require.ErrorIs(t, parent.Err(), context.DeadlineExceeded)
 
-	parent, parentCancel := context.WithTimeout(context.WithValue(context.Background(), key, "preserved"), time.Nanosecond)
-	defer parentCancel()
-	// Ensure the parent is already expired.
-	time.Sleep(5 * time.Millisecond)
-	assert.Error(t, parent.Err())
+		requested := false
+		transport := operationTransport(func(req *http.Request) (*http.Response, error) {
+			requested = true
+			child := req.Context()
+			assert.NoError(t, child.Err())
+			assert.Equal(t, "preserved", child.Value(ctxKey{}))
+			deadline, ok := child.Deadline()
+			assert.True(t, ok, "request should have a deadline")
+			assert.Equal(t, timeout, time.Until(deadline))
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+		})
+		svc, err := NewService(Config{
+			BaseURL: "http://keycloak.invalid", Spec: spec, Timeout: timeout,
+			Auth: operationAuth{}, HTTP: &http.Client{Transport: transport},
+		})
+		require.NoError(t, err)
 
-	s := &service{timeout: 30 * time.Second}
-	child, cancel := s.operationContext(parent)
-	defer cancel()
-
-	assert.NoError(t, child.Err(), "child context should not inherit parent deadline")
-	assert.Equal(t, "preserved", child.Value(key))
-
-	deadline, ok := child.Deadline()
-	assert.True(t, ok, "child should have a deadline")
-	assert.True(t, deadline.After(time.Now().Add(25*time.Second)), "child deadline should be ~30s in the future")
+		report, err := svc.Fetch(parent, FetchQuery{Realm: "demo", Resources: "user"})
+		require.NoError(t, err)
+		assert.Empty(t, report.Failures)
+		assert.True(t, requested, "expected a request despite the expired parent")
+	})
 }
 
 func TestSanitizeResourceDataStripsRealmForNonRealmResources(t *testing.T) {

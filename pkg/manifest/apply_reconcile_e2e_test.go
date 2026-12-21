@@ -149,20 +149,28 @@ func TestApplyReconcileReportsRelationshipFetchFailures(t *testing.T) {
 	}
 }
 
-// The groups of an organization come from the organization, so a 400 on a
-// relationship GET is a real failure, with one parent and with two.
+// A 400 blocks reconciliation only when the manifest needs that collection.
 func TestApplyReconcileBadRequestOnRelationshipGet(t *testing.T) {
+	const members = "/admin/realms/demo/organizations/org-1/groups/g1/members"
+	const roles = "/admin/realms/demo/users/alice/role-mappings/realm"
+	membership := manifest.RelationshipOperation{Kind: "user-group-membership", Path: "demo/users/alice/groups/g2", Method: "PUT"}
 	tests := []struct {
 		name       string
 		failingGET string
+		desired    manifest.RelationshipOperation
 		wantErr    bool
 	}{
-		{name: "two parents is reported", failingGET: "/admin/realms/demo/organizations/org-1/groups/g1/members", wantErr: true},
-		{name: "one parent is reported", failingGET: "/admin/realms/demo/users/alice/role-mappings/realm", wantErr: true},
+		{name: "unrelated organization", failingGET: members, desired: membership},
+		{name: "unrelated kind for Alice", failingGET: roles, desired: membership},
+		{name: "requested organization group members", failingGET: members, wantErr: true,
+			desired: manifest.RelationshipOperation{Kind: "organization-group-member", Path: "demo/organizations/org-1/groups/g1/members/alice", Method: "PUT"}},
+		{name: "requested realm roles", failingGET: roles, wantErr: true,
+			desired: manifest.RelationshipOperation{Kind: "user-realm-role-mapping", Path: "demo/users/alice/role-mappings/realm", Method: "POST", Data: json.RawMessage(`[{"id":"a","name":"A"}]`)}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var sawFailingGET bool
+			var writes []string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users":
@@ -176,28 +184,27 @@ func TestApplyReconcileBadRequestOnRelationshipGet(t *testing.T) {
 					http.Error(w, `{"errorMessage":"Group does not belong to the organization"}`, http.StatusBadRequest)
 				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/realms/demo/"):
 					writeJSON(t, w, []map[string]interface{}{})
-				case r.Method == http.MethodPut && r.URL.Path == "/admin/realms/demo/users/alice/groups/g2":
+				case r.Method != http.MethodGet:
+					writes = append(writes, r.Method+" "+r.URL.Path)
 					w.WriteHeader(http.StatusNoContent)
 				default:
-					t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
 				}
 			}))
 			defer server.Close()
 
 			service := newServiceForTest(t, server.URL)
-			report, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{{
-				Kind:   "user-group-membership",
-				Path:   "demo/users/alice/groups/g2",
-				Method: "PUT",
-			}}, manifest.ApplyOptions{Reconcile: true})
-			require.True(t, sawFailingGET, "the test must reach the failing GET")
+			report, err := service.Apply(context.Background(), nil, []manifest.RelationshipOperation{tt.desired}, manifest.ApplyOptions{Reconcile: true})
+			assert.Equal(t, tt.wantErr, sawFailingGET, "GET %s", tt.failingGET)
 			if tt.wantErr {
+				assert.Empty(t, writes)
 				require.Error(t, err)
 				assert.NotZero(t, report.Failed)
 				return
 			}
 			require.NoError(t, err)
 			assert.Zero(t, report.Failed)
+			assert.Equal(t, []string{"PUT /admin/realms/demo/users/alice/groups/g2"}, writes)
 		})
 	}
 }

@@ -41,9 +41,7 @@ func (s *service) fetchLinkedItems(ctx context.Context, owners []Resource, rule 
 		}
 		seen[key] = true
 		target := Resource{Type: rule.Target, Realm: owner.Realm, Data: map[string]any{"id": id}}
-		operationCtx, cancel := s.operationContext(ctx)
-		item, found, err := s.specClient.FetchResource(operationCtx, target)
-		cancel()
+		item, found, err := s.specClient.FetchResource(ctx, target)
 		if err == nil && !found {
 			err = fmt.Errorf("missing item referenced by %s.%s", rule.Type, rule.Field)
 		}

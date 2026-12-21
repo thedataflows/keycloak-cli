@@ -47,6 +47,7 @@ type Service interface {
 type service struct {
 	specClient *kcapi.RuntimeClient
 	timeout    time.Duration
+	config     Config
 }
 
 // NewService builds a manifest Service on top of a kcapi client: the runtime
@@ -67,7 +68,18 @@ func NewService(config Config) (Service, error) {
 		return nil, err
 	}
 
-	return &service{specClient: impl, timeout: config.Timeout}, nil
+	return &service{specClient: impl, timeout: config.Timeout, config: config}, nil
+}
+
+// WithSpec builds a separate service so that calls already using s keep
+// their spec. The loaded spec takes precedence over the configured path.
+func (s *service) WithSpec(spec *kcapi.Spec) (Service, error) {
+	if s.Spec() == spec {
+		return s, nil
+	}
+	config := s.config
+	config.Spec = spec
+	return NewService(config)
 }
 
 func (s *service) Spec() *kcapi.Spec {

@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/alecthomas/kong"
@@ -42,6 +44,11 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 		return err
 	}
 
+	loaded, err = selectRealm(svc.Spec(), loaded, realm)
+	if err != nil {
+		return err
+	}
+
 	if err := output.CheckDestination(c.Output, c.Force); err != nil {
 		return err
 	}
@@ -60,14 +67,9 @@ func (c *CompareCmd) Run(ctx *kong.Context, cli *CLI) error {
 }
 
 func (c *CompareCmd) outputReport(spec *kcapi.Spec, report manifest.ComparisonReport) error {
-	dest, shouldClose, err := output.Destination(c.Output, c.Force)
-	if err != nil {
-		return err
-	}
-	if shouldClose {
-		defer dest.Close()
-	}
-	return output.WriteComparisonReport(dest, spec, report, c.Format)
+	return publishOutput(c.Output, c.Force, func(w io.Writer) error {
+		return output.WriteComparisonReport(w, spec, report, c.Format)
+	})
 }
 
 func (c *CompareCmd) resolveRealm(spec *kcapi.Spec, loaded manifest.LoadResult) (string, error) {
@@ -75,7 +77,13 @@ func (c *CompareCmd) resolveRealm(spec *kcapi.Spec, loaded manifest.LoadResult) 
 		return strings.TrimSpace(c.Realm), nil
 	}
 
-	realms := collectUniqueRealms(spec, loaded)
+	resourceRealms, relationshipRealms, err := inputRealms(spec, loaded)
+	if err != nil {
+		return "", err
+	}
+	realms := slices.DeleteFunc(slices.Concat(resourceRealms, relationshipRealms), func(realm string) bool { return realm == "" })
+	slices.Sort(realms)
+	realms = slices.Compact(realms)
 	if len(realms) == 1 {
 		return realms[0], nil
 	}
@@ -85,33 +93,54 @@ func (c *CompareCmd) resolveRealm(spec *kcapi.Spec, loaded manifest.LoadResult) 
 	return "", fmt.Errorf("multiple realms found in input; use --realm")
 }
 
-func collectUniqueRealms(spec *kcapi.Spec, loaded manifest.LoadResult) []string {
-	seen := make(map[string]struct{})
-	realms := make([]string, 0)
-	add := func(realm string) {
-		realm = strings.TrimSpace(realm)
-		if realm == "" {
-			return
+// selectRealm keeps the input of the realm: the objects and the relationships
+// of another realm are not compared with it. An object that names no realm stays.
+func selectRealm(spec *kcapi.Spec, loaded manifest.LoadResult, realm string) (manifest.LoadResult, error) {
+	resourceRealms, relationshipRealms, err := inputRealms(spec, loaded)
+	if err != nil {
+		return manifest.LoadResult{}, err
+	}
+	var selected manifest.LoadResult
+	for i, resource := range loaded.Resources {
+		if resourceRealms[i] == "" || resourceRealms[i] == realm {
+			selected.Resources = append(selected.Resources, resource)
 		}
-		if _, exists := seen[realm]; exists {
-			return
+	}
+	for i, relationship := range loaded.Relationships {
+		if relationshipRealms[i] == "" || relationshipRealms[i] == realm {
+			selected.Relationships = append(selected.Relationships, relationship)
 		}
-		seen[realm] = struct{}{}
-		realms = append(realms, realm)
+	}
+	if len(selected.Resources) == 0 && len(selected.Relationships) == 0 {
+		return manifest.LoadResult{}, fmt.Errorf("no input for realm %q", realm)
+	}
+	return selected, nil
+}
+
+// inputRealms returns the realm of each resource and of each relationship, in
+// the order of the input. The realm is "" when the input names none. Only a
+// resource of the root type is named by its name. The realm of a relationship
+// is the path value that the validation decodes once.
+func inputRealms(spec *kcapi.Spec, loaded manifest.LoadResult) (resources, relationships []string, err error) {
+	rootType := spec.RootType()
+	for _, resource := range loaded.Resources {
+		realm := strings.TrimSpace(resource.Realm)
+		if realm == "" && resource.Type == rootType {
+			realm = strings.TrimSpace(spec.NameOf(resource))
+		}
+		resources = append(resources, realm)
+	}
+	if len(loaded.Relationships) == 0 {
+		return resources, nil, nil
 	}
 
-	for _, resource := range loaded.Resources {
-		realm := resource.Realm
-		if realm == "" {
-			realm = spec.NameOf(resource)
-		}
-		add(realm)
+	// The validation writes the template and the path parameters: use a copy.
+	validated := slices.Clone(loaded.Relationships)
+	if err := kcapi.ValidateRelationshipOperations(spec, validated); err != nil {
+		return nil, nil, err
 	}
-	for _, relationship := range loaded.Relationships {
-		parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(relationship.Path), "/"), "/")
-		if len(parts) > 0 {
-			add(parts[0])
-		}
+	for _, relationship := range validated {
+		relationships = append(relationships, strings.TrimSpace(relationship.PathParams[spec.RealmParam()]))
 	}
-	return realms
+	return resources, relationships, nil
 }

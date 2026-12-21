@@ -23,6 +23,7 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 	fetched, err := s.Fetch(ctx, FetchQuery{
 		Realm:                realm,
 		Resources:            s.compareFetchResources(resources, relationships),
+		FullRepresentation:   true,
 		IncludeRelationships: len(relationships) > 0,
 		// The nested objects of the manifest are below their parents on the server.
 		Depth: s.compareFetchDepth(resources),
@@ -36,35 +37,59 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 		}
 	}
 
-	// A fetch with a depth returns each child type and the relationships of
-	// the parents. Only what the manifest has is compared.
-	nested := make(map[string]struct{})
-	types := make(map[string]struct{})
-	for _, resource := range resources {
-		nested[resource.Type+"<"+resource.ParentType] = struct{}{}
-		types[resource.Type] = struct{}{}
+	// Keep lookup objects as references so both sides can resolve IDs to names
+	// without comparing objects outside the manifest selection.
+	index := buildResourceIndex(s.Spec(), slices.Concat(resources, fetched.Resources, fetched.References))
+	selected := make(map[[3]string]bool)
+	resources = slices.Clone(resources)
+	for i, resource := range resources {
+		resources[i] = s.compareRootChild(resource, index[resource.Realm])
+		selected[s.compareScope(resources[i], index[resource.Realm])] = true
 	}
-	// The owner type of a relationship kind is fetched only for its
-	// relationships: its objects are not compared when the manifest has none.
-	owners := make(map[string]struct{})
-	for _, rel := range relationships {
-		if kind, ok := s.Spec().Registry().ByName(rel.Kind); ok {
-			if _, inManifest := types[kind.ResourceA]; !inManifest {
-				owners[kind.ResourceA] = struct{}{}
-			}
+	compared := fetched.Resources[:0]
+	for _, resource := range fetched.Resources {
+		resource = s.compareRootChild(resource, index[resource.Realm])
+		if selected[s.compareScope(resource, index[resource.Realm])] {
+			compared = append(compared, resource)
+		} else {
+			fetched.References = append(fetched.References, resource)
 		}
 	}
-	fetched.Resources = slices.DeleteFunc(fetched.Resources, func(resource Resource) bool {
-		if _, ownerOnly := owners[resource.Type]; ownerOnly {
-			return true
-		}
-		_, inManifest := nested[resource.Type+"<"+resource.ParentType]
-		return resource.ParentType != "" && !inManifest
-	})
+	fetched.Resources = compared
 	if len(relationships) == 0 {
 		fetched.Relationships = nil
 	}
 	return compareRoundTrip(resources, relationships, fetched), nil
+}
+
+// A depth read adds the root binding that a direct read leaves implicit.
+func (s *service) compareRootChild(resource Resource, index resourceIndex) Resource {
+	if resource.ParentType == "" || resource.ParentType != s.Spec().RootType() {
+		return resource
+	}
+	for field := range s.Spec().RootResource(resource.Realm).Data {
+		value := stringID(resource.Data, field)
+		if resource.Realm != "" && (value == resource.Realm || index.lookup(resource.ParentType, value) == resource.Realm) {
+			resource.Data = maps.Clone(resource.Data)
+			delete(resource.Data, field)
+		}
+	}
+	resource.ParentType = ""
+	return resource
+}
+
+// Select the whole collection under each declared parent, including extra copies.
+func (s *service) compareScope(resource Resource, index resourceIndex) [3]string {
+	if resource.ParentType == "" {
+		return [3]string{resource.Type}
+	}
+	values := s.parentValues(resource)
+	for i, value := range values {
+		if name := index.lookup(resource.ParentType, value); name != "" {
+			values[i] = name
+		}
+	}
+	return [3]string{resource.Type, resource.ParentType, strings.Join(values, "|")}
 }
 
 // compareFetchResources returns the types that a compare fetches: the types
@@ -74,8 +99,16 @@ func (s *service) Compare(ctx context.Context, realm string, resources []Resourc
 func (s *service) compareFetchResources(resources []Resource, relationships []RelationshipOperation) string {
 	resourceSet := make(map[string]struct{})
 	for _, resource := range resources {
-		if resource.Type != "" {
-			resourceSet[resource.Type] = struct{}{}
+		seed := resource.Type
+		// A direct read of a type such as role lists the realm collection.
+		// Start at its declared parent to reach the scoped collection instead.
+		if isScopedParent(s.Spec(), resource) {
+			if paths, listable := s.nestedCollectionPaths(resource.Type); listable && len(paths) == 0 {
+				seed = resource.ParentType
+			}
+		}
+		if seed != "" {
+			resourceSet[seed] = struct{}{}
 		}
 	}
 	for _, rel := range relationships {
@@ -98,6 +131,22 @@ func (s *service) compareFetchResources(resources []Resource, relationships []Re
 // that it names (by id or by name). When the manifest does not have it, each
 // object of the parent type can be the parent.
 func (s *service) compareFetchDepth(resources []Resource) int {
+	parents := parentPositions(s.Spec(), resources)
+	type scopeDepth struct {
+		pending []int
+		deepest int
+	}
+	scopes := make(map[[2]string]*scopeDepth)
+	for i, resource := range resources {
+		if resource.ParentType == "" {
+			continue // Top-level objects always have depth zero.
+		}
+		key := [2]string{resource.Type, resource.Realm}
+		if scopes[key] == nil {
+			scopes[key] = new(scopeDepth)
+		}
+		scopes[key].pending = append(scopes[key].pending, i)
+	}
 	depths := make([]int, len(resources))
 	state := make([]int, len(resources)) // 0 new, 1 in progress, 2 done
 	var depth func(i int) int
@@ -108,22 +157,49 @@ func (s *service) compareFetchDepth(resources []Resource) int {
 		}
 		state[i] = 1
 		names := append(s.parentValues(resource), s.sameTypeParentValues(resource)...)
-		named, ofType := -1, -1
-		for j, parent := range resources {
-			// A nested group names the group above it, also when its parent type is the organization.
-			if j == i || (parent.Type != resource.ParentType && parent.Type != resource.Type) || parent.Realm != resource.Realm {
+		// A group may name another group even when its parent type is organization.
+		var matches [][]int
+		for _, name := range names {
+			matches = append(matches, parents[scopedID{resource.Type, resource.Realm, name}])
+			if resource.ParentType != resource.Type {
+				matches = append(matches, parents[scopedID{resource.ParentType, resource.Realm, name}])
+			}
+		}
+		var fallback *scopeDepth
+		if resource.ParentType != resource.Type {
+			fallback = scopes[[2]string{resource.ParentType, resource.Realm}]
+		}
+
+		// Merge the position lists in input order so cycles keep the same depth.
+		// Share the fallback cursor: each scope needs only one full traversal.
+		named := -1
+		for {
+			j, next := len(resources), -1
+			for k, positions := range matches {
+				if len(positions) > 0 && positions[0] < j {
+					j, next = positions[0], k
+				}
+			}
+			if fallback != nil && len(fallback.pending) > 0 && fallback.pending[0] < j {
+				j = fallback.pending[0]
+				fallback.pending = fallback.pending[1:]
+				depth(j)
 				continue
 			}
-			if id, name := stringID(parent.Data, "id"), s.Spec().NameOf(parent); (id != "" && slices.Contains(names, id)) || (name != "" && slices.Contains(names, name)) {
+			if next < 0 {
+				break
+			}
+			matches[next] = matches[next][1:]
+			if j != i {
 				named = max(named, depth(j))
-			} else if parent.Type != resource.Type {
-				ofType = max(ofType, depth(j))
 			}
 		}
-		if named < 0 {
-			named = max(ofType, 0)
+		if named < 0 && fallback != nil {
+			named = fallback.deepest
 		}
-		depths[i], state[i] = named+1, 2
+		depths[i], state[i] = max(named, 0)+1, 2
+		scope := scopes[[2]string{resource.Type, resource.Realm}]
+		scope.deepest = max(scope.deepest, depths[i])
 		return depths[i]
 	}
 	deepest := 0

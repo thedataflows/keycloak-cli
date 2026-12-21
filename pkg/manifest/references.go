@@ -13,125 +13,68 @@ import (
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 )
 
-// resolveReferences scans the provided resources for UUID-shaped string values
-// and fetches any referenced resources that are not already present in the
-// result set. This makes manifests self-contained when importing into a
-// different Keycloak server.
+// referenceCollections holds complete lists for one Fetch, keyed by realm and
+// type. Build the ID index only when a depth level needs it.
+type referenceCollections map[[2]string]*referenceCollection
+
+type referenceCollection struct {
+	items []Resource
+	byID  map[scopedID]Resource
+}
+
+func (s *service) referenceCollection(ctx context.Context, lists referenceCollections, realm, resourceType string) (*referenceCollection, error) {
+	key := [2]string{realm, resourceType}
+	if list := lists[key]; list != nil {
+		return list, nil
+	}
+	items, err := s.fetchRealmScopedResources(ctx, resourceType, realm, nil)
+	// Report a failed read once, not again at each depth.
+	lists[key] = &referenceCollection{items: items}
+	return lists[key], err
+}
+
+// resolveReferences looks up UUIDs only in the realm of the referring object.
 func (s *service) resolveReferences(ctx context.Context, realmNames []string, resources []Resource) ([]Resource, []FetchFailure) {
-	if len(resources) == 0 || len(realmNames) == 0 {
-		return nil, nil
+	graph, err := s.Spec().BuildDownwardGraph()
+	if err != nil {
+		return nil, []FetchFailure{{Resource: "depth-graph", Err: err}}
 	}
+	return s.resolveLevelReferences(ctx, realmNames, resources, graph[s.Spec().RootType()], make(referenceCollections))
+}
 
-	seen := make(map[string]struct{})
-	for _, r := range resources {
-		seen[resourceKey(s.Spec(), r)] = struct{}{}
-	}
-
-	idsByType := extractReferencedIDs(resources, seen, s.candidateResourceTypes())
-	if len(idsByType) == 0 {
-		return nil, nil
-	}
-
+func (s *service) resolveLevelReferences(ctx context.Context, realmNames []string, resources []Resource, candidates []kcapi.DownwardChild, lists referenceCollections) ([]Resource, []FetchFailure) {
+	idsByRealm := collectReferencedIDs(s.Spec(), resources)
+	seen := resourcesByID(resources)
 	var results []Resource
 	var failures []FetchFailure
-
 	for _, realm := range realmNames {
-		for resourceType, ids := range idsByType {
-			fetched, err := s.fetchResourcesByIDs(ctx, resourceType, realm, ids)
-			if err != nil {
-				failures = append(failures, fetchFailure(resourceType, realm, err))
-				continue
-			}
-			for i := range fetched {
-				fetched[i].Realm = realm
-				key := resourceKey(s.Spec(), fetched[i])
-				if _, ok := seen[key]; ok {
-					continue
-				}
-				seen[key] = struct{}{}
-				results = append(results, fetched[i])
-			}
-		}
-	}
-
-	return results, failures
-}
-
-// extractReferencedIDs walks all resource Data maps and returns, per resource
-// type, the IDs that appear as UUID-shaped strings but whose target resource is
-// not already present in the result set. candidates has the types that such
-// an id can name.
-func extractReferencedIDs(resources []Resource, seen map[string]struct{}, candidates []string) map[string]map[string]struct{} {
-	idsByType := make(map[string]map[string]struct{})
-
-	for _, r := range resources {
-		collectUUIDs(r.Data, func(value string) {
-			for _, candidateType := range candidates {
-				key := strings.Join([]string{candidateType, r.Realm, value}, "|")
-				if _, ok := seen[key]; ok {
-					continue
-				}
-				if _, ok := idsByType[candidateType]; !ok {
-					idsByType[candidateType] = make(map[string]struct{})
-				}
-				idsByType[candidateType][value] = struct{}{}
-			}
-		})
-	}
-
-	return idsByType
-}
-
-// collectUUIDs recursively walks a value and calls visitor for every UUID-shaped string.
-func collectUUIDs(value interface{}, visitor func(string)) {
-	switch typed := value.(type) {
-	case string:
-		if looksLikeUUID(typed) {
-			visitor(typed)
-		}
-	case map[string]interface{}:
-		for _, v := range typed {
-			collectUUIDs(v, visitor)
-		}
-	case []interface{}:
-		for _, v := range typed {
-			collectUUIDs(v, visitor)
-		}
-	}
-}
-
-// candidateResourceTypes returns the possible resource types of a referenced
-// id: the types that the spec graph has directly below the root type. This
-// is broad on purpose: the fetch finds references with no list of field names.
-func (s *service) candidateResourceTypes() []string {
-	graph, _ := s.Spec().BuildDownwardGraph()
-	var types []string
-	for _, child := range graph[s.Spec().RootType()] {
-		types = append(types, child.ChildType)
-	}
-	return types
-}
-
-// fetchResourcesByIDs fetches resources of the given type in the realm and
-// returns only those whose ID is in the requested set. It avoids fetching the
-// same collection multiple times by caching per realm.
-func (s *service) fetchResourcesByIDs(ctx context.Context, resourceType, realm string, ids map[string]struct{}) ([]Resource, error) {
-	all, err := s.fetchResourceCollection(ctx, resourceType, map[string]string{s.Spec().RealmParam(): realm}, "")
-	if err != nil {
-		return nil, err
-	}
-
-	var results []Resource
-	for _, r := range all {
-		id := strings.TrimSpace(stringID(r.Data, "id"))
-		if id == "" {
+		ids := slices.Sorted(maps.Keys(idsByRealm[realm]))
+		if len(ids) == 0 {
 			continue
 		}
-		if _, ok := ids[id]; ok {
-			results = append(results, r)
+		// An inline UUID can refer to any collection below the root.
+		for _, child := range candidates {
+			list, err := s.referenceCollection(ctx, lists, realm, child.ChildType)
+			if err != nil {
+				failures = append(failures, fetchFailure(child.ChildType, realm, err))
+				continue
+			}
+			if list.byID == nil {
+				list.byID = resourcesByID(list.items)
+			}
+			for _, id := range ids {
+				key := scopedID{child.ChildType, realm, id}
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				if item, ok := list.byID[key]; ok {
+					seen[key] = item
+					results = append(results, item)
+				}
+			}
 		}
 	}
-	return results, nil
+	return results, failures
 }
 
 // fieldReference is a relationship that Keycloak keeps in a field of an object
@@ -199,10 +142,28 @@ func (s *service) sameTypeParentValues(resource Resource) []string {
 	return values
 }
 
+// Keep every match in input order, including a name that is another object's ID.
+func parentPositions(spec *kcapi.Spec, resources []Resource) map[scopedID][]int {
+	positions := make(map[scopedID][]int, len(resources))
+	for i, resource := range resources {
+		id := stringID(resource.Data, "id")
+		if id != "" {
+			key := scopedID{resource.Type, resource.Realm, id}
+			positions[key] = append(positions[key], i)
+		}
+		if name := spec.NameOf(resource); name != "" && name != id {
+			key := scopedID{resource.Type, resource.Realm, name}
+			positions[key] = append(positions[key], i)
+		}
+	}
+	return positions
+}
+
 // orderParentsFirst is the second sort key of an apply: it moves a resource
 // after the resource of the same type and realm that it names as its parent
 // (by id or by name). All other resources keep their order.
 func orderParentsFirst(spec *kcapi.Spec, sorted []Resource, parentValues func(Resource) []string) []Resource {
+	parents := parentPositions(spec, sorted)
 	ordered := make([]Resource, 0, len(sorted))
 	state := make([]int, len(sorted)) // 0 new, 1 in progress, 2 done
 	var visit func(i int)
@@ -211,15 +172,10 @@ func orderParentsFirst(spec *kcapi.Spec, sorted []Resource, parentValues func(Re
 			return
 		}
 		state[i] = 1
-		for _, value := range parentValues(sorted[i]) {
-			for j := range sorted {
-				parent := sorted[j]
-				if j == i || parent.Type != sorted[i].Type || parent.Realm != sorted[i].Realm {
-					continue
-				}
-				if stringID(parent.Data, "id") == value || spec.NameOf(parent) == value {
-					visit(j)
-				}
+		resource := sorted[i]
+		for _, value := range parentValues(resource) {
+			for _, j := range parents[scopedID{resource.Type, resource.Realm, value}] {
+				visit(j)
 			}
 		}
 		state[i] = 2
@@ -231,21 +187,71 @@ func orderParentsFirst(spec *kcapi.Spec, sorted []Resource, parentValues func(Re
 	return ordered
 }
 
+// remapField changes only a declared ID, never a name or an arbitrary value.
+func (i resourceIdentityIndex) remapField(data map[string]interface{}, field, resourceType, realm string) bool {
+	id := i.idMap[scopedID{resourceType, realm, stringID(data, field)}]
+	if id == "" {
+		return false
+	}
+	data[field] = id
+	return true
+}
+
+func (i resourceIdentityIndex) remapOwner(data map[string]interface{}, resourceType, realm string) {
+	owner, ok := i.spec.OwnerRule(resourceType)
+	if owned, _ := data[owner.When].(bool); ok && owned && owner.ByID {
+		i.remapField(data, owner.Field, owner.Target, realm)
+	}
+}
+
+// A relationship item or embedded object identifies a resource of a known type.
+func (i resourceIdentityIndex) remapItem(item map[string]interface{}, resourceType, realm string) {
+	if len(i.idMap) == 0 {
+		return
+	}
+	for _, field := range i.spec.IDFields(resourceType) {
+		i.remapField(item, field, resourceType, realm)
+	}
+	i.remapOwner(item, resourceType, realm)
+	for _, rule := range i.spec.FieldReferences() {
+		if rule.Type != resourceType || !rule.ByID {
+			continue
+		}
+		if rule.MapValues {
+			values, _ := item[rule.Field].(map[string]interface{})
+			for key := range values {
+				i.remapField(values, key, rule.Target, realm)
+			}
+			continue
+		}
+		i.remapField(item, rule.Field, rule.Target, realm)
+	}
+}
+
 // resolveFieldReferences checks each field reference of the resource. A
 // reference by id that has a name is changed to the id of the server. A
 // reference to an object that is not in the manifest and not on the server
 // gives a warning result: the value is sent as it is.
-func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource, index resourceIdentityIndex, idMap map[string]string) {
+func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource, index resourceIdentityIndex) {
+	index.remapOwner(resource.Data, resource.Type, resource.Realm)
 	for _, reference := range s.fieldReferences() {
-		if values, isMap := resource.Data[reference.Field].(map[string]interface{}); isMap && reference.MapValues && reference.Type == resource.Type {
-			s.resolveMapReferences(ctx, resource, reference, values, index, idMap)
+		if reference.Type != resource.Type {
+			continue
+		}
+		if reference.MapValues {
+			if values, ok := resource.Data[reference.Field].(map[string]interface{}); ok && reference.ByID {
+				s.resolveMapReferences(ctx, resource, reference, values, index)
+			}
 			continue
 		}
 		value := stringID(resource.Data, reference.Field)
-		if reference.Type != resource.Type || value == "" {
+		if value == "" {
 			continue
 		}
-		if reference.Target == resource.Type && isScopedParent(s.Spec(), *resource) {
+		if reference.ByID && reference.Target == resource.Type && isScopedParent(s.Spec(), *resource) {
+			if index.remapField(resource.Data, reference.Field, reference.Target, resource.Realm) {
+				continue
+			}
 			if route, params, _, ok := s.scopedChildRoute(*resource); ok {
 				parents := s.Spec().Resolver().PathParents(route)
 				parent := parents[len(parents)-1]
@@ -258,11 +264,13 @@ func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource
 				continue
 			}
 		}
-		resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index, idMap)
+		resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index)
 		switch {
 		case resolved != "" && reference.ByID:
 			resource.Data[reference.Field] = resolved
 		case resolved != "" || index.lookup(reference.Target, resource.Realm, value).Data != nil:
+		case reference.ByID && reference.Target == resource.Type && resource.ParentType == "" && index.remapField(resource.Data, reference.Field, s.realmType(), resource.Realm):
+			// A top-level parent can be the source realm.
 		case reference.ByID && value == s.realmID(ctx, resource.Realm, index):
 			// A top-level object has the id of the realm as its parent.
 		default:
@@ -275,14 +283,13 @@ func (s *service) resolveFieldReferences(ctx context.Context, resource *Resource
 // (the flow overrides of a client) to the id of the server. An entry whose
 // object is not in the manifest and not on the server is removed with a
 // warning result: Keycloak gives a server error for such an entry.
-func (s *service) resolveMapReferences(ctx context.Context, resource *Resource, reference fieldReference, values map[string]interface{}, index resourceIdentityIndex, idMap map[string]string) {
+func (s *service) resolveMapReferences(ctx context.Context, resource *Resource, reference fieldReference, values map[string]interface{}, index resourceIdentityIndex) {
 	for key, raw := range values {
 		value, _ := raw.(string)
-		// An id that this apply got from the server is resolved.
-		if value == "" || slices.Contains(slices.Collect(maps.Values(idMap)), value) {
+		if value == "" {
 			continue
 		}
-		if resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index, idMap); resolved != "" {
+		if resolved := s.resolveParentIdentifier(ctx, reference.Target, resource.Realm, value, index); resolved != "" {
 			values[key] = resolved
 			continue
 		}
@@ -300,9 +307,7 @@ func (s *service) realmID(ctx context.Context, realm string, index resourceIdent
 	if id, ok := index.resolvedCache[key]; ok {
 		return id
 	}
-	operationCtx, cancel := s.operationContext(ctx)
-	defer cancel()
-	fetched, _, _ := s.specClient.FetchResource(operationCtx, s.Spec().RootResource(realm))
+	fetched, _, _ := s.specClient.FetchResource(ctx, s.Spec().RootResource(realm))
 	index.resolvedCache[key] = stringID(fetched.Data, "id")
 	return index.resolvedCache[key]
 }
@@ -311,14 +316,10 @@ func (s *service) realmID(ctx context.Context, realm string, index resourceIdent
 // of the server, in the path and in the payload, before the relationship is
 // sent. The canonical export writes names; Keycloak accepts ids only. A name
 // that has no object gives a warning result and stays as it is.
-func (s *service) resolveRelationshipReferences(ctx context.Context, relationships []RelationshipOperation, index resourceIdentityIndex, idMap map[string]string) {
+func (s *service) resolveRelationshipReferences(ctx context.Context, relationships []RelationshipOperation, index resourceIdentityIndex) {
 	placeholderTypes, _ := s.Spec().PlaceholderToResourceType()
 	realmParam := s.Spec().RealmParam()
-	serverIDs := make(map[string]bool, len(idMap))
 	listers := make(map[string]*parentLister)
-	for _, id := range idMap {
-		serverIDs[id] = true
-	}
 	for i := range relationships {
 		rel := &relationships[i]
 		realm := rel.PathParams[realmParam]
@@ -330,20 +331,38 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 			return placeholderTypes[param]
 		}
 		ambiguous := ""
-		resolve := func(resourceType, value string) string {
-			// An id, also one that this apply got from the server, is not a name.
-			if value == "" || looksLikeUUID(value) || serverIDs[value] {
-				return value
+		resolve := func(resourceType, value string, byID bool) string {
+			if byID {
+				if mapped := index.idMap[scopedID{resourceType, realm, value}]; mapped != "" {
+					return mapped
+				}
+				if value == "" || looksLikeUUID(value) {
+					return value
+				}
 			}
-			if s.nameIsAmbiguous(ctx, resourceType, realm, value, index) {
+			resolved, duplicate := s.relationshipNameID(ctx, resourceType, realm, value, index)
+			if duplicate {
 				ambiguous = fmt.Sprintf("ambiguous: more than one %s has the name %q; give the id", resourceType, value)
 				return value
 			}
-			if resolved := s.resolveParentIdentifier(ctx, resourceType, realm, value, index, idMap); resolved != "" {
-				return resolved
+			if byID {
+				// Cached results and explicit manifest IDs take precedence over a server name.
+				sourceID := index.relationshipNames[[2]string{resourceType, realm}][value].sourceID
+				if _, cached := index.resolvedCache[index.cacheKey(resourceType, realm, value)]; cached || !looksLikeUUID(resolved) {
+					resolved = s.resolveParentIdentifier(ctx, resourceType, realm, value, index)
+				} else if mapped := index.idMap[scopedID{resourceType, realm, sourceID}]; mapped != "" {
+					resolved = mapped
+				} else if looksLikeUUID(sourceID) {
+					resolved = sourceID
+				}
 			}
-			index.warn("relationship", realm, name, fmt.Sprintf("no %s %q on the server: the name is sent as it is", resourceType, value))
-			return value
+			if resolved == "" {
+				index.warn("relationship", realm, name, fmt.Sprintf("no %s %q on the server: the name is sent as it is", resourceType, value))
+				if byID {
+					return value
+				}
+			}
+			return resolved
 		}
 
 		kind, ok := s.Spec().Registry().ByName(rel.Kind)
@@ -352,14 +371,18 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 		resolver := s.Spec().Resolver()
 		for _, parent := range resolver.PathParents(s.Spec().RealmCollectionPath() + "/" + rel.Template) {
 			param := parent.Placeholder
-			resourceType, value := paramType(param), rel.PathParams[param]
-			if resourceType == "" || value == "" || !s.pathParamTakesID(resourceType, param) {
+			resourceType, value := cmp.Or(paramType(param), parent.Type), rel.PathParams[param]
+			if resourceType == "" || value == "" || parent.AddressField != "" || !s.pathParamTakesID(resourceType, param) {
 				continue
 			}
 			if kind.ItemUsesNaturalKey() && param == extractLeafParam(rel.Template) {
 				continue // The item is addressed by its natural key.
 			}
 			if resourceType == kind.ResourceA && len(resolver.PathParents(parent.CollectionPath)) > 0 {
+				if mapped := index.idMap[scopedID{resourceType, realm, value}]; mapped != "" {
+					rel.PathParams[param] = mapped
+					continue
+				}
 				if listers[realm] == nil {
 					listers[realm] = s.newParentLister(realm)
 				}
@@ -371,7 +394,7 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 				}
 				continue
 			}
-			rel.PathParams[param] = resolve(resourceType, value)
+			rel.PathParams[param] = resolve(resourceType, value, true)
 		}
 		rel.RebuildPath()
 		// The path does not change after this point: it is the key of the failure.
@@ -394,7 +417,12 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 			if kind.PayloadField != "id" {
 				continue
 			}
-			payload = resolve(kind.ResourceB, typed)
+			payload = resolve(kind.ResourceB, typed, true)
+		case map[string]interface{}:
+			if len(index.idMap) == 0 || kind.ItemUsesNaturalKey() {
+				continue
+			}
+			index.remapItem(typed, kind.ResourceB, realm)
 		case []interface{}:
 			if !kind.BulkPayload {
 				continue
@@ -410,21 +438,31 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 			}
 			for _, entry := range typed {
 				item, isObject := entry.(map[string]interface{})
-				if !isObject || stringID(item, "id") != "" || stringID(item, "name") == "" {
+				if !isObject {
+					continue
+				}
+				if stringID(item, "id") != "" || stringID(item, "name") == "" {
+					index.remapItem(item, kind.ResourceB, realm)
 					continue
 				}
 				owner := pathClient
 				if owned, _ := item[ownerRule.When].(bool); hasOwner && owned {
-					owner = cmp.Or(stringID(item, ownerRule.NameField), stringID(item, ownerRule.Field), owner)
+					if value := stringID(item, ownerRule.NameField); value != "" {
+						owner = resolve(ownerRule.Target, value, false)
+						if owner == "" {
+							continue
+						}
+					} else if value := stringID(item, ownerRule.Field); value != "" {
+						owner = resolve(ownerRule.Target, value, true)
+					}
 				}
 				if owner == "" {
-					item["id"] = resolve(kind.ResourceB, stringID(item, "name"))
+					item["id"] = resolve(kind.ResourceB, stringID(item, "name"), false)
 					if !looksLikeUUID(stringID(item, "id")) {
 						delete(item, "id")
 					}
 					continue
 				}
-				owner = resolve(ownerRule.Target, owner)
 				delete(item, ownerRule.NameField)
 				if id := s.childID(ctx, kind.ResourceB, ownerRule.Target, realm, owner, stringID(item, "name"), index); id != "" {
 					item["id"] = id
@@ -443,24 +481,37 @@ func (s *service) resolveRelationshipReferences(ctx context.Context, relationshi
 	}
 }
 
-// nameIsAmbiguous reports whether more than one object of the type has the
-// name in the realm: in the manifest (top-level objects and objects below a
-// parent of their own type, such as child groups), or in the collection of
-// the server that this apply has read.
-func (s *service) nameIsAmbiguous(ctx context.Context, resourceType, realm, name string, index resourceIdentityIndex) bool {
-	inManifest := 0
-	for _, resource := range index.byTypeRealm[resourceType][realm] {
-		if (resource.ParentType == "" || resource.ParentType == resource.Type) && s.Spec().NameOf(resource) == name {
-			inManifest++
+// relationshipNameID matches only names, never the ID of another object.
+// A name must be unique in both the manifest and the server collection.
+func (s *service) relationshipNameID(ctx context.Context, resourceType, realm, name string, index resourceIdentityIndex) (id string, ambiguous bool) {
+	key := [2]string{resourceType, realm}
+	names := index.relationshipNames[key]
+	if names == nil {
+		names = make(map[string]relationshipName)
+		for _, resource := range index.byTypeRealm[resourceType][realm] {
+			if resource.ParentType != "" && resource.ParentType != resource.Type {
+				continue
+			}
+			n := s.Spec().NameOf(resource)
+			match := names[n]
+			match.inManifest++
+			match.sourceID = stringID(resource.Data, "id")
+			names[n] = match
 		}
-	}
-	onServer := 0
-	for _, resource := range s.typeCollection(ctx, resourceType, realm, index) {
-		if s.Spec().NameOf(resource) == name {
-			onServer++
+		for _, resource := range s.typeCollection(ctx, resourceType, realm, index) {
+			n := s.Spec().NameOf(resource)
+			match := names[n]
+			match.onServer++
+			match.serverID = cmp.Or(stringID(resource.Data, "id"), match.serverID)
+			names[n] = match
 		}
+		index.relationshipNames[key] = names
 	}
-	return inManifest > 1 || onServer > 1
+	match := names[name]
+	if match.inManifest > 0 {
+		id = index.idMap[scopedID{resourceType, realm, match.sourceID}]
+	}
+	return cmp.Or(match.serverID, id), match.inManifest > 1 || match.onServer > 1
 }
 
 // pathParamTakesID reports whether a path parameter of the given type needs

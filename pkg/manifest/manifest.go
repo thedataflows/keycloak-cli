@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -235,10 +236,10 @@ func NormalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []R
 // report must come from Service.Fetch.
 func NormalizeExport(report FetchReport) ([]Resource, []RelationshipOperation) {
 	requireSpec(report.spec, "NormalizeExport")
-	return normalizeForApply(report.spec, report.Resources, report.Relationships, report.References, report.RealmIDs)
+	return normalizeForApply(report.spec, report.Resources, report.Relationships, report.References, nil)
 }
 
-func referenceIndex(spec *kcapi.Spec, resources, references []Resource) (map[string]Resource, resourceIndex) {
+func referenceIndex(spec *kcapi.Spec, resources, references []Resource) (map[scopedID]Resource, map[string]resourceIndex) {
 	byID := resourcesByID(resources)
 	named := resources
 	if len(references) > 0 {
@@ -246,8 +247,9 @@ func referenceIndex(spec *kcapi.Spec, resources, references []Resource) (map[str
 		named = slices.Clone(resources)
 		for _, reference := range references {
 			id := stringID(reference.Data, "id")
-			if _, ok := byID[id]; !ok && id != "" {
-				byID[id] = reference
+			key := scopedID{reference.Type, reference.Realm, id}
+			if _, ok := byID[key]; !ok && id != "" {
+				byID[key] = reference
 				named = append(named, reference)
 			}
 		}
@@ -264,21 +266,25 @@ func normalizeForApply(spec *kcapi.Spec, resources []Resource, relationships []R
 	normalized := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
 		clone := spec.CloneResource(resource, nil)
-		referencesToNames(spec, clone, byID, index, realmIDs...)
+		referencesToNames(spec, clone, byID, index[resource.Realm], realmIDs...)
 		sortSetFields(spec, clone)
 		normalized = append(normalized, clone)
 	}
-	preserveIDs := collectReferencedIDs(normalized)
+	preserveIDs := collectReferencedIDs(spec, normalized)
 	for _, relationship := range normalizedRelationships {
+		realm := relationshipRealm(spec, relationship)
+		if preserveIDs[realm] == nil {
+			preserveIDs[realm] = make(map[string]struct{})
+		}
 		for _, value := range relationship.PathParams {
 			if looksLikeUUID(value) {
-				preserveIDs[value] = struct{}{}
+				preserveIDs[realm][value] = struct{}{}
 			}
 		}
 	}
 	for i, resource := range resources {
 		if id := stringID(resource.Data, "id"); id != "" && normalized[i].Data != nil {
-			if _, ok := preserveIDs[id]; ok {
+			if _, ok := preserveIDs[resource.Realm][id]; ok {
 				normalized[i].Data["id"] = id
 			}
 		}
@@ -321,34 +327,47 @@ func sortStringLists(value interface{}) interface{} {
 	return value
 }
 
-func resourcesByID(resources []Resource) map[string]Resource {
-	byID := make(map[string]Resource, len(resources))
+func resourcesByID(resources []Resource) map[scopedID]Resource {
+	byID := make(map[scopedID]Resource, len(resources))
 	for _, resource := range resources {
 		if resource.Key != "" {
 			continue
 		}
 		if id := stringID(resource.Data, "id"); id != "" {
-			byID[id] = resource
+			byID[scopedID{resource.Type, resource.Realm, id}] = resource
 		}
 	}
 	return byID
 }
 
-// referencesToNames changes each top-level field of the resource that holds
-// the id of a manifest object to the name of that object, when the field is
-// a reference that apply resolves: the object is the parent of the resource
-// (its type is the parent type), or a field rule of the registry names its
-// type. The id stays when the name is not unique, or when the object is
-// nested (its name is unique only below its parent). A field with a rule
-// that holds the id of the realm (the realm object is in byID, or its id is
-// in realmIDs) is removed: the realm is the default.
-func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Resource, index resourceIndex, realmIDs ...string) {
+func parentBindingFields(spec *kcapi.Spec, resource Resource) []string {
+	if resource.ParentType == "" {
+		return nil
+	}
+	resolver := spec.Resolver()
+	op, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodGet, kcapi.OperationCollection)
+	if err != nil {
+		return nil
+	}
+	var fields []string
+	for _, parent := range resolver.PathParents(op.Path) {
+		if parent.Type == resource.ParentType && parent.AddressField == "" {
+			fields = append(fields, parent.Field, parent.Placeholder)
+		}
+	}
+	return fields
+}
+
+// referencesToNames replaces IDs only in parent bindings and fields that
+// the registry declares as references. Other fields can contain the same
+// ID as literal data. Keep IDs for ambiguous names and nested parents.
+// A rule that refers to the realm itself needs no field: it is the default.
+func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[scopedID]Resource, index resourceIndex, realmIDs ...string) {
+	parentFields := parentBindingFields(spec, resource)
 	rules := spec.FieldReferences()
 	for field, value := range resource.Data {
 		id, _ := value.(string)
-		target, known := byID[id]
-		isRealm := id != "" && slices.Contains(realmIDs, id)
-		if !known && !isRealm {
+		if id == "" {
 			continue
 		}
 		ruleTarget := ""
@@ -357,12 +376,19 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 				ruleTarget = rule.Target
 			}
 		}
-		switch {
-		case ruleTarget != "" && (isRealm || target.Type == spec.RootType()):
-			delete(resource.Data, field)
-		case known && (target.ParentType == "" || target.ParentType == resource.ParentType && target.Type == ruleTarget) && (target.Type == resource.ParentType || target.Type == ruleTarget):
+		target, known := byID[scopedID{ruleTarget, resource.Realm, id}]
+		if !known && slices.Contains(parentFields, field) {
+			target, known = byID[scopedID{resource.ParentType, resource.Realm, id}]
+		}
+		if ruleTarget != "" && (!known || target.Type == spec.RootType()) {
+			if _, root := byID[scopedID{spec.RootType(), resource.Realm, id}]; root || slices.Contains(realmIDs, id) {
+				delete(resource.Data, field)
+			}
+			continue
+		}
+		if known && (target.ParentType == "" || target.ParentType == resource.ParentType && target.Type == ruleTarget) {
 			name := index.lookup(target.Type, id)
-			if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
+			if name != "" && index.count[[2]string{target.Type, name}] <= 1 {
 				resource.Data[field] = name
 			}
 		}
@@ -375,9 +401,9 @@ func referencesToNames(spec *kcapi.Spec, resource Resource, byID map[string]Reso
 		}
 		for key, value := range values {
 			id, _ := value.(string)
-			if target, known := byID[id]; known && target.ParentType == "" && target.Type == rule.Target {
+			if target, known := byID[scopedID{rule.Target, resource.Realm, id}]; known && target.ParentType == "" {
 				name := index.lookup(target.Type, id)
-				if name != "" && index.count[strings.Join([]string{target.Type, resource.Realm, name}, "|")] <= 1 {
+				if name != "" && index.count[[2]string{target.Type, name}] <= 1 {
 					values[key] = name
 				}
 			}
@@ -403,7 +429,7 @@ func compareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 	// (or does not have): the actual side gives the name of that id.
 	actualByID, actualIndex := referenceIndex(spec, actual.Resources, actual.References)
 	for _, resource := range canonicalResources {
-		referencesToNames(spec, resource, actualByID, actualIndex, actual.RealmIDs...)
+		referencesToNames(spec, resource, actualByID, actualIndex[resource.Realm])
 	}
 	canonicalRelationships = normalizeRelationshipsForRoundTrip(spec, canonicalRelationships, actualIndex)
 	normalizedExpectedResources, normalizedExpectedRelationships := NormalizeRoundTrip(spec, canonicalResources, canonicalRelationships)
@@ -423,28 +449,34 @@ func compareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 	// unique only below one parent, and not at all for some types. Each expected
 	// object is paired with one actual object of its key: one that has its
 	// values (the parent is one of them), or else one that is not paired.
+	// Inside a key group, the pairs are a maximum matching, so the order of the
+	// objects has no effect.
 	actualByKey := make(map[string][]int, len(normalizedActualResources))
-	paired := make([]bool, len(normalizedActualResources))
+	pairedTo := make([]int, len(normalizedActualResources)) // expected index, or -1
 	for i, resource := range normalizedActualResources {
 		key := roundTripResourceKey(spec, resource)
 		actualByKey[key] = append(actualByKey[key], i)
+		pairedTo[i] = -1
+	}
+	fits := func(e, a int) bool {
+		expected := normalizedExpectedResources[e]
+		return isMapSubset(expected.Data, normalizedActualResources[a].Data, spec.UnorderedFields(expected.Type))
 	}
 	var unmatched []Resource
-	for _, resource := range normalizedExpectedResources {
-		key := roundTripResourceKey(spec, resource)
-		unordered := spec.UnorderedFields(resource.Type)
-		match := slices.IndexFunc(actualByKey[key], func(i int) bool {
-			return !paired[i] && isMapSubset(resource.Data, normalizedActualResources[i].Data, unordered)
-		})
-		if match < 0 {
-			unmatched = append(unmatched, resource)
+	for e, resource := range normalizedExpectedResources {
+		group := actualByKey[roundTripResourceKey(spec, resource)]
+		// Fast case: a free actual object has the values.
+		if match := slices.IndexFunc(group, func(a int) bool { return pairedTo[a] < 0 && fits(e, a) }); match >= 0 {
+			pairedTo[group[match]] = e
 			continue
 		}
-		paired[actualByKey[key][match]] = true
+		if len(group) < 2 || !pairExpected(e, group, fits, pairedTo, make(map[int]bool, len(group))) {
+			unmatched = append(unmatched, resource)
+		}
 	}
 	for _, resource := range unmatched {
 		key := roundTripResourceKey(spec, resource)
-		rest := slices.IndexFunc(actualByKey[key], func(i int) bool { return !paired[i] })
+		rest := slices.IndexFunc(actualByKey[key], func(i int) bool { return pairedTo[i] < 0 })
 		switch {
 		case len(actualByKey[key]) == 0:
 			report.MissingResources = append(report.MissingResources, resource)
@@ -452,12 +484,12 @@ func compareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 			// Each actual object of the key belongs to an other expected object.
 			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: normalizedActualResources[actualByKey[key][0]]})
 		default:
-			paired[actualByKey[key][rest]] = true
+			pairedTo[actualByKey[key][rest]] = len(normalizedExpectedResources) // paired as a mismatch
 			report.MismatchedResources = append(report.MismatchedResources, ResourceMismatch{Expected: resource, Actual: normalizedActualResources[actualByKey[key][rest]]})
 		}
 	}
 	for i, resource := range normalizedActualResources {
-		if paired[i] || isIgnoredActualResource(spec, resource) {
+		if pairedTo[i] >= 0 || isIgnoredActualResource(spec, resource) {
 			continue
 		}
 		report.UnexpectedResources = append(report.UnexpectedResources, resource)
@@ -486,6 +518,24 @@ func compareRoundTrip(expectedResources []Resource, expectedRelationships []Rela
 	}
 
 	return report
+}
+
+// pairExpected pairs expected object e with an actual object of group that
+// fits it. When that object has a pair, the pair moves to an other object of
+// group that fits it (an augmenting path). pairedTo maps an actual object to
+// its expected object, or -1. seen holds the actual objects of this search.
+func pairExpected(e int, group []int, fits func(e, a int) bool, pairedTo []int, seen map[int]bool) bool {
+	for _, a := range group {
+		if seen[a] || !fits(e, a) {
+			continue
+		}
+		seen[a] = true
+		if pairedTo[a] < 0 || pairExpected(pairedTo[a], group, fits, pairedTo, seen) {
+			pairedTo[a] = e
+			return true
+		}
+	}
+	return false
 }
 
 type unmarshalFunc func(data []byte, v interface{}) error
@@ -518,11 +568,11 @@ func parseSingleResource(data []byte, unmarshal unmarshalFunc) ([]Resource, bool
 	return []Resource{resource}, true, "", nil
 }
 
-// resourceIndex gives the display name of a resource by type and identifier
-// (names), and the number of resources by type, realm and display name (count).
+// resourceIndex gives names by type and identifier and counts duplicate
+// names of each type within one realm.
 type resourceIndex struct {
-	names map[string]map[string]string
-	count map[string]int
+	names map[[2]string]string
+	count map[[2]string]int
 }
 
 func isBuiltinResource(resource Resource) bool {
@@ -559,13 +609,14 @@ func normalizeResourcesForRoundTrip(spec *kcapi.Spec, resources []Resource, pres
 	return normalized
 }
 
-func normalizeRelationshipsForRoundTrip(spec *kcapi.Spec, relationships []RelationshipOperation, index resourceIndex) []RelationshipOperation {
+func normalizeRelationshipsForRoundTrip(spec *kcapi.Spec, relationships []RelationshipOperation, indexes map[string]resourceIndex) []RelationshipOperation {
 	if len(relationships) == 0 {
 		return nil
 	}
 
 	normalized := make([]RelationshipOperation, 0, len(relationships))
 	for _, relationship := range relationships {
+		index := indexes[relationshipRealm(spec, relationship)]
 		clone := RelationshipOperation{
 			Kind:     strings.TrimSpace(relationship.Kind),
 			Delete:   relationship.Delete,
@@ -594,8 +645,8 @@ func normalizeRelationshipsForRoundTrip(spec *kcapi.Spec, relationships []Relati
 	return normalized
 }
 
-func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
-	index := resourceIndex{names: make(map[string]map[string]string), count: make(map[string]int)}
+func buildResourceIndex(spec *kcapi.Spec, resources []Resource) map[string]resourceIndex {
+	indexes := make(map[string]resourceIndex)
 	for _, resource := range resources {
 		display := strings.TrimSpace(spec.NameOf(resource))
 		if display == "" {
@@ -604,11 +655,6 @@ func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
 		if display == "" {
 			continue
 		}
-		byType, exists := index.names[resource.Type]
-		if !exists {
-			byType = make(map[string]string)
-			index.names[resource.Type] = byType
-		}
 		realm := strings.TrimSpace(resource.Realm)
 		if realm == "" {
 			// The realm object names its realm in its own data.
@@ -616,34 +662,40 @@ func buildResourceIndex(spec *kcapi.Spec, resources []Resource) resourceIndex {
 				realm = stringID(resource.Data, field)
 			}
 		}
-		index.count[strings.Join([]string{resource.Type, realm, display}, "|")]++
+		index, exists := indexes[realm]
+		if !exists {
+			index = resourceIndex{names: make(map[[2]string]string), count: make(map[[2]string]int)}
+			indexes[realm] = index
+		}
+		index.count[[2]string{resource.Type, display}]++
 		for _, identifier := range resourceLookupKeys(spec, resource) {
-			byType[identifier] = display
+			index.names[[2]string{resource.Type, identifier}] = display
 		}
 	}
-	return index
+	return indexes
 }
 
-// collectReferencedIDs scans every resource Data for UUID-shaped strings that
-// may be inline references to other resources. The returned set is used by
-// NormalizeForApply to decide which resource ids must be kept during
-// canonicalization so they can be remapped on the target server.
-func collectReferencedIDs(resources []Resource) map[string]struct{} {
-	ids := make(map[string]struct{})
+// collectReferencedIDs groups inline UUID references by their source realm.
+func collectReferencedIDs(spec *kcapi.Spec, resources []Resource) map[string]map[string]struct{} {
+	idsByRealm := make(map[string]map[string]struct{})
 	for _, r := range resources {
 		if r.Key != "" {
 			continue
 		}
+		ids := idsByRealm[r.Realm]
+		if ids == nil {
+			ids = make(map[string]struct{})
+			idsByRealm[r.Realm] = ids
+		}
+		idFields := spec.IDFields(r.Type)
 		for key, value := range r.Data {
-			// Skip each resource's own id so self-references are not treated
-			// as cross-resource references.
-			if strings.EqualFold(key, "id") {
+			if strings.EqualFold(key, "id") || slices.Contains(idFields, key) {
 				continue
 			}
 			collectReferencedIDsFromValue(value, ids)
 		}
 	}
-	return ids
+	return idsByRealm
 }
 
 func collectReferencedIDsFromValue(value interface{}, ids map[string]struct{}) {
@@ -681,18 +733,24 @@ func resourceLookupKeys(spec *kcapi.Spec, resource Resource) []string {
 	return []string{id}
 }
 
+func relationshipRealm(spec *kcapi.Spec, relationship RelationshipOperation) string {
+	if realm := relationship.PathParams[spec.RealmParam()]; realm != "" {
+		return realm
+	}
+	realm, _, _ := strings.Cut(normalizeRelationshipPath(spec, relationship.Path), "/")
+	return realm
+}
+
 func normalizeRelationshipPathParams(spec *kcapi.Spec, relationship RelationshipOperation, index resourceIndex) map[string]string {
 	params := maps.Clone(relationship.PathParams)
 	if params == nil {
 		params = make(map[string]string)
 	}
-	// The realm is the first segment of a relationship path.
-	realm, _, _ := strings.Cut(normalizeRelationshipPath(spec, relationship.Path), "/")
 	for key, resourceType := range spec.RelationshipParamTypes(relationship.Kind) {
 		resolved := index.lookup(resourceType, relationship.PathParams[key])
 		// A name is unique only below one parent (a group). When more than one
 		// object of the type has the name in the realm, the id stays.
-		if resolved != "" && index.count[strings.Join([]string{resourceType, realm, resolved}, "|")] <= 1 {
+		if resolved != "" && index.count[[2]string{resourceType, resolved}] <= 1 {
 			params[key] = resolved
 		}
 	}
@@ -827,11 +885,7 @@ func stringValue(m map[string]interface{}, key string) string {
 }
 
 func (i resourceIndex) lookup(resourceType, identifier string) string {
-	items, ok := i.names[resourceType]
-	if !ok {
-		return ""
-	}
-	return items[strings.TrimSpace(identifier)]
+	return i.names[[2]string{resourceType, strings.TrimSpace(identifier)}]
 }
 
 func isMapSubset(expected, actual map[string]any, unordered []string) bool {
@@ -950,6 +1004,12 @@ func collectManifestFiles(paths []string) ([]string, error) {
 		files = append(files, input)
 	}
 
+	// A directory with no supported file is a wrong input, not an empty
+	// manifest: an explicit empty export is a file.
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%s: no manifest files found (supported: .json, .yaml, .yml)", strings.Join(paths, ", "))
+	}
+
 	sort.Strings(files)
 	return files, nil
 }
@@ -967,20 +1027,30 @@ type resourceParserAttempt struct {
 }
 
 func tryEnvelope(spec *kcapi.Spec, data []byte, unmarshal unmarshalFunc) ([]Resource, []RelationshipOperation, bool, string, error) {
+	// Pointers tell a present empty array, as fetch writes for an empty
+	// selection, from a missing key.
 	var envelope struct {
-		Resources     []Resource              `json:"resources"`
-		Relationships []RelationshipOperation `json:"relationships"`
+		Resources     *[]Resource              `json:"resources"`
+		Relationships *[]RelationshipOperation `json:"relationships"`
 	}
 	if err := unmarshal(data, &envelope); err != nil {
 		return nil, nil, false, err.Error(), nil
 	}
-	if len(envelope.Resources) == 0 && len(envelope.Relationships) == 0 {
+	if envelope.Resources == nil && envelope.Relationships == nil {
 		return nil, nil, false, "missing 'resources' or 'relationships' key", nil
 	}
-	for i := range envelope.Relationships {
-		envelope.Relationships[i].Path = normalizeRelationshipPath(spec, envelope.Relationships[i].Path)
+	var resources []Resource
+	if envelope.Resources != nil {
+		resources = *envelope.Resources
 	}
-	return envelope.Resources, envelope.Relationships, true, "", nil
+	var relationships []RelationshipOperation
+	if envelope.Relationships != nil {
+		relationships = *envelope.Relationships
+	}
+	for i := range relationships {
+		relationships[i].Path = normalizeRelationshipPath(spec, relationships[i].Path)
+	}
+	return resources, relationships, true, "", nil
 }
 
 func parseManifestData(spec *kcapi.Spec, data []byte) ([]Resource, []RelationshipOperation, error) {

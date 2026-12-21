@@ -99,14 +99,23 @@ func TestApplyFailureUsesTypedErrorText(t *testing.T) {
 }
 
 func TestApplyRelationshipConflictHandledAsSuccess(t *testing.T) {
+	var mu sync.Mutex
+	var methods []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The read of the groups of the user does not show the membership.
+		mu.Lock()
+		defer mu.Unlock()
+		methods = append(methods, r.Method)
 		if r.Method == http.MethodGet && r.URL.Path == "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups" {
-			writeJSON(t, w, []map[string]interface{}{})
+			if len(methods) == 1 {
+				writeJSON(t, w, []any{})
+			} else {
+				writeJSON(t, w, []map[string]string{{"id": "44444444-4444-4444-4444-444444444444"}})
+			}
 			return
 		}
 		if r.Method != http.MethodPut || r.URL.Path != "/admin/realms/demo/users/33333333-3333-3333-3333-333333333333/groups/44444444-4444-4444-4444-444444444444" {
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+			return
 		}
 		http.Error(w, "already exists", http.StatusConflict)
 	}))
@@ -117,6 +126,9 @@ func TestApplyRelationshipConflictHandledAsSuccess(t *testing.T) {
 		Path: "demo/users/33333333-3333-3333-3333-333333333333/groups/44444444-4444-4444-4444-444444444444",
 	}}, manifest.ApplyOptions{})
 	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"GET", "PUT", "GET"}, methods)
 	require.Len(t, report.Results, 1)
 	assert.Equal(t, "unchanged", report.Results[0].Action)
 	assert.Equal(t, http.StatusOK, report.Results[0].Status)

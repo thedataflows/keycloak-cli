@@ -23,5 +23,17 @@ func (s *service) locateRoutedResource(ctx context.Context, resource *Resource, 
 	if err != nil {
 		return Resource{}, false, err
 	}
-	return s.matchSibling(*resource, items, index.matched)
+	match, found, err := s.matchSibling(*resource, items, index.matched)
+	if !found || err != nil {
+		return Resource{}, false, err
+	}
+	if id := stringID(match.Data, "id"); id != "" {
+		index.mapID(*resource, stringID(resource.Data, "id"), id)
+		resource.Data["id"] = id
+		index.matched[id] = true
+	} else {
+		// Never address a match with an ID from another server.
+		delete(resource.Data, "id")
+	}
+	return match, true, nil
 }

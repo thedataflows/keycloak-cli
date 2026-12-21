@@ -51,7 +51,11 @@ type ApplyResult struct {
 }
 
 func (s *service) Apply(ctx context.Context, resources []Resource, relationships []RelationshipOperation, options ApplyOptions) (ApplyReport, error) {
+	ctx = s.commandContext(ctx)
 	realmFinalization := make([]Resource, 0)
+	// finalized holds, by index of applyResources, the realm that carries its
+	// deferred fields: validation checks those fields before any request.
+	finalized := make(map[int]Resource)
 	// A relationship view (the members of an organization group, ISSUE 0007) is
 	// the read side of a relationship: it is written as a relationship, not as
 	// a resource. Such resources are not validated and not applied; each is
@@ -84,6 +88,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 				}
 			}
 			realmFinalization = append(realmFinalization, final)
+			finalized[len(applyResources)] = final
 		}
 		applyResources = append(applyResources, resource)
 	}
@@ -98,6 +103,19 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 				validationErrors = append(validationErrors, fmt.Errorf("resources[%d]: %w", i, err))
 			}
 			continue
+		}
+		if final, ok := finalized[i]; ok {
+			// Realm POST accepts a binary body. Only PUT describes the deferred settings.
+			update := s.Spec().RootResource(final.Realm)
+			for _, field := range s.Spec().DeferredFields(final.Type) {
+				if value, present := final.Data[field]; present {
+					update.Data[field] = value
+				}
+			}
+			if err := s.Spec().ValidateResource(s.Spec().StripVolatileFields(update), http.MethodPut); err != nil {
+				validationErrors = append(validationErrors, fmt.Errorf("resources[%d]: %w", i, err))
+			}
+			r = final
 		}
 		validationResources = append(validationResources, s.Spec().StripVolatileFields(r))
 	}
@@ -132,36 +150,55 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			Status:   http.StatusOK,
 		})
 	}
-	idMap := make(map[string]string)
 	resourceIndex := buildResourceIdentityIndex(s.Spec(), sorted)
 	resourceIndex.linked = s.linkedItems()
 	realmType := s.realmType()
 
 	var gone map[string]bool
+	var blockedDeletes map[int]bool
 	if options.Delete {
 		gone = s.deletedKeys(sorted, resourceIndex)
 		if !options.DryRun {
 			// The run deletes children first, but a child is found through its
 			// parent: find each object on the server now, parents first.
-			for _, resource := range slices.Backward(sorted) {
-				if resource.Type != realmType && !gone[resourceIndex.cacheKey(realmType, resource.Realm, "")] {
-					s.locateForDelete(ctx, resource, idMap, resourceIndex)
+			blockedDeletes = make(map[int]bool)
+			failed := make(map[string]bool)
+			for i, resource := range slices.Backward(sorted) {
+				if resource.Type == realmType || gone[resourceIndex.cacheKey(realmType, resource.Realm, "")] {
+					continue
+				}
+				result := s.locateForDelete(ctx, resource, resourceIndex, failed)
+				if result.Action == "" {
+					continue
+				}
+				blockedDeletes[i] = true
+				report.Results = append(report.Results, result)
+				if err := accumulateApplyResult(ctx, &report, result, options, "delete lookup failed"); err != nil {
+					return report, err
+				}
+				for _, key := range []string{stringID(resource.Data, "id"), s.Spec().IdentifierOf(resource), s.Spec().NameOf(resource)} {
+					if key != "" {
+						failed[resourceIndex.cacheKey(resource.Type, resource.Realm, key)] = true
+					}
 				}
 			}
 		}
 		// A delete run adds no relationship. It deletes the relationships whose
 		// objects stay, before the objects of the manifest go.
-		relationshipResults := s.deleteRelationships(ctx, relationships, gone, resourceIndex, idMap, options)
+		relationshipResults := s.deleteRelationships(ctx, relationships, gone, resourceIndex, options)
 		report.Results = append(report.Results, relationshipResults...)
 		for _, result := range relationshipResults {
-			if err := accumulateApplyResult(&report, result, options, "relationship delete failed"); err != nil {
+			if err := accumulateApplyResult(ctx, &report, result, options, "relationship delete failed"); err != nil {
 				return report, err
 			}
 		}
 		relationships = nil
 	}
 
-	for _, resource := range sorted {
+	for i, resource := range sorted {
+		if blockedDeletes[i] {
+			continue
+		}
 		if resource.Type != realmType && gone[resourceIndex.cacheKey(realmType, resource.Realm, "")] {
 			// The delete of the realm removes the object. Keycloak refuses the
 			// delete of some objects that it makes with each realm.
@@ -173,23 +210,28 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 			report.Results = append(report.Results, ApplyResult{Resource: resource.Type, Realm: resource.Realm, Name: s.resourceDisplayName(resource), Action: "skipped", Status: http.StatusOK, Warning: "built-in object: a delete run does not delete it"})
 			continue
 		}
-		result := s.applyResource(ctx, resource, contracts, idMap, resourceIndex, options)
+		result := s.applyResource(ctx, resource, contracts, resourceIndex, options)
 		report.Results = append(report.Results, result)
 		report.Results = append(report.Results, resourceIndex.drainWarnings()...)
 		resourceIndex.seed(resource, result)
-		if err := accumulateApplyResult(&report, result, options, "upload failed"); err != nil {
+		if err := accumulateApplyResult(ctx, &report, result, options, "upload failed"); err != nil {
 			return report, err
+		}
+		if resource.Type == rootType && result.Action == "failed" {
+			realmFinalization = slices.DeleteFunc(realmFinalization, func(r Resource) bool {
+				return r.Realm == resource.Realm
+			})
 		}
 	}
 
 	// Realm config references resources (authentication flows, default role)
 	// that are only created during the main apply loop. Re-apply realm resources
 	// last so their full config (flows, defaultRole, etc.) can be resolved.
-	realmResults := s.applyRealmsLast(ctx, realmFinalization, contracts, idMap, resourceIndex, options)
+	realmResults := s.applyRealmsLast(ctx, realmFinalization, contracts, resourceIndex, options)
 	report.Results = append(report.Results, realmResults...)
 	report.Results = append(report.Results, resourceIndex.drainWarnings()...)
 	for _, result := range realmResults {
-		if err := accumulateApplyResult(&report, result, options, "realm finalization failed"); err != nil {
+		if err := accumulateApplyResult(ctx, &report, result, options, "realm finalization failed"); err != nil {
 			return report, err
 		}
 	}
@@ -198,35 +240,32 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 		return report, nil
 	}
 
-	relationships = rewriteRelationshipIDs(relationships, idMap)
 	if !options.DryRun || options.Reconcile {
-		s.resolveRelationshipReferences(ctx, relationships, resourceIndex, idMap)
+		s.resolveRelationshipReferences(ctx, relationships, resourceIndex)
 		report.Results = append(report.Results, resourceIndex.drainWarnings()...)
 	}
 
 	if options.Reconcile {
-		actual, fetchFailures := s.fetchRelationships(ctx, relationshipRealms(relationships, s.Spec().RealmParam()), nil)
-		if len(fetchFailures) > 0 {
-			for _, failure := range fetchFailures {
-				report.Results = append(report.Results, ApplyResult{
-					Resource: "relationship",
-					Action:   "failed",
-					Status:   http.StatusInternalServerError,
-					Error:    failure.String(),
-				})
-				report.Failed++
-			}
-			if !options.ContinueOnError {
-				return report, fmt.Errorf("fetch relationships for reconciliation: %s", fetchFailures[0])
+		actual, failedParents, fetchFailures := s.fetchReconcileRelationships(ctx, relationships, resourceIndex)
+		for _, failure := range fetchFailures {
+			report.Results = append(report.Results, failure)
+			if err := accumulateApplyResult(ctx, &report, failure, options, "fetch relationships for reconciliation"); err != nil {
+				return report, err
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return report, fmt.Errorf("fetch relationships for reconciliation: %w", err)
+		}
 
+		// A failed read is not an empty collection, even with ContinueOnError.
+		relationships = slices.DeleteFunc(relationships, func(rel RelationshipOperation) bool {
+			return failedParents[relationshipParentKey(s.Spec(), rel)]
+		})
 		toAdd, toRemove := reconcileRelationshipSets(s.Spec(), relationships, actual)
 		// Never remove existing access when its replacement failed.
-		failedParents := make(map[string]bool)
 		for i, result := range s.applyRelationships(ctx, toAdd, options, resourceIndex) {
 			report.Results = append(report.Results, result)
-			if err := accumulateApplyResult(&report, result, options, "relationship upload failed"); err != nil {
+			if err := accumulateApplyResult(ctx, &report, result, options, "relationship upload failed"); err != nil {
 				return report, err
 			}
 			if result.Action == "failed" {
@@ -242,7 +281,7 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 	report.Results = append(report.Results, relationshipResults...)
 
 	for _, result := range relationshipResults {
-		if err := accumulateApplyResult(&report, result, options, "relationship upload failed"); err != nil {
+		if err := accumulateApplyResult(ctx, &report, result, options, "relationship upload failed"); err != nil {
 			return report, err
 		}
 	}
@@ -253,24 +292,46 @@ func (s *service) Apply(ctx context.Context, resources []Resource, relationships
 // locateForDelete finds the object on the server before a delete run and
 // writes the id of the server in its data and in idMap. A child that the run
 // deletes before its parent then names the parent that the server has, not
-// the id of the manifest.
-func (s *service) locateForDelete(ctx context.Context, resource Resource, idMap map[string]string, index resourceIdentityIndex) {
+// the id of the manifest. A nonzero result ends processing for this object.
+func (s *service) locateForDelete(ctx context.Context, resource Resource, index resourceIdentityIndex, failed map[string]bool) ApplyResult {
+	if len(failed) != 0 {
+		for _, value := range s.parentValues(resource) {
+			if failed[index.cacheKey(resource.ParentType, resource.Realm, value)] {
+				return s.newResourceResult(resource, "skipped", http.StatusOK, nil, "")
+			}
+		}
+		for _, value := range s.sameTypeParentValues(resource) {
+			if failed[index.cacheKey(resource.Type, resource.Realm, value)] {
+				return s.newResourceResult(resource, "skipped", http.StatusOK, nil, "")
+			}
+		}
+	}
 	resource.Delete = true
-	resource.Data = remapResourceDataIDs(resource.Data, idMap)
+	if err := s.resolveParentReferences(ctx, &resource, index); err != nil {
+		return s.lookupErrorResult(resource, err)
+	}
 	kept := len(*index.warnings)
-	s.resolveParentReferences(ctx, &resource, index, idMap)
-	s.resolveFieldReferences(ctx, &resource, index, idMap)
+	s.resolveFieldReferences(ctx, &resource, index)
 	*index.warnings = (*index.warnings)[:kept]
-	operationCtx, cancel := s.operationContext(ctx)
-	defer cancel()
-	_, _, _ = s.locateExistingResource(operationCtx, &resource, idMap, index)
+	if _, _, err := s.locateExistingResource(ctx, &resource, index); err != nil {
+		return s.lookupErrorResult(resource, err)
+	}
+	return ApplyResult{}
 }
 
-func accumulateApplyResult(report *ApplyReport, result ApplyResult, options ApplyOptions, prefix string) error {
-	if result.Action != "failed" && result.Status < 400 {
+// accumulateApplyResult counts a failed result and returns the error that ends
+// the run. An explicit cancellation ends the run even with ContinueOnError.
+func accumulateApplyResult(ctx context.Context, report *ApplyReport, result ApplyResult, options ApplyOptions, prefix string) error {
+	failed := result.Action == "failed" || result.Status >= 400
+	if failed {
+		report.Failed++
+	}
+	if err := ctx.Err(); errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%s: %w", prefix, err)
+	}
+	if !failed {
 		return nil
 	}
-	report.Failed++
 	if !options.ContinueOnError {
 		if result.typedErr != nil {
 			return fmt.Errorf("%s: %w", prefix, result.typedErr)
@@ -299,30 +360,68 @@ func hasDeferredConfig(data map[string]interface{}, deferred []string) bool {
 	return false
 }
 
-func (s *service) applyRealmsLast(ctx context.Context, resources []Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) []ApplyResult {
+func (s *service) applyRealmsLast(ctx context.Context, resources []Resource, contracts map[string]kcapi.ResourceContract, index resourceIdentityIndex, options ApplyOptions) []ApplyResult {
 	var results []ApplyResult
 	for _, resource := range resources {
 		if resource.Type != s.Spec().RootType() {
 			continue
 		}
-		result := s.applyResource(ctx, resource, contracts, idMap, index, options)
+		// A deferred object has its own ID. Scalar fields hold names.
+		deferred := s.Spec().DeferredFields(resource.Type)
+		for _, rule := range s.Spec().Registry().FieldRules() {
+			if rule.Role != kcapi.FieldRuleDeferred || rule.Type != resource.Type || !slices.Contains(deferred, rule.Field) {
+				continue
+			}
+			if item, ok := resource.Data[rule.Field].(map[string]interface{}); ok {
+				index.remapItem(item, rule.Target, resource.Realm)
+			}
+		}
+		result := s.applyResource(ctx, resource, contracts, index, options)
 		results = append(results, result)
+		if result.Action == "failed" && !options.ContinueOnError {
+			break
+		}
 	}
 	return results
+}
+
+type scopedID struct {
+	resourceType, realm, id string
+}
+
+type collectionResult struct {
+	items []Resource
+	err   error
+}
+
+type membership struct {
+	items []RelationshipOperation
+	err   error
+}
+
+type relationshipName struct {
+	inManifest, onServer int
+	sourceID, serverID   string
 }
 
 type resourceIdentityIndex struct {
 	// spec gives the identifier and the name of a resource.
 	spec          *kcapi.Spec
 	byTypeRealm   map[string]map[string][]Resource
-	byTypeRealmID map[string]map[string]Resource
+	idMap         map[scopedID]string
 	linked        map[string]fieldReference
 	resolvedCache map[string]string
+	// A failed parent read blocks every child delete that needs that parent.
+	parentErrors map[string]error
 	// siblings holds the server collections that one apply has read, by path.
 	siblings map[string][]Resource
 	// collections holds the top-level collections that one apply has read to
 	// resolve names, by type and realm.
-	collections map[string][]Resource
+	collections map[string]collectionResult
+	// Build name counts when relationships need them, after object IDs have changed.
+	relationshipNames map[[2]string]map[string]relationshipName
+	// Reconciliation and the subsequent additions use the same membership read.
+	memberships map[string]membership
 	// matched holds the ids of the server objects that this apply has found
 	// for a manifest object. A lookup by name does not select them again.
 	matched map[string]bool
@@ -372,15 +471,18 @@ func (i resourceIdentityIndex) seed(resource Resource, result ApplyResult) {
 
 func buildResourceIdentityIndex(spec *kcapi.Spec, resources []Resource) resourceIdentityIndex {
 	index := resourceIdentityIndex{
-		spec:          spec,
-		byTypeRealm:   make(map[string]map[string][]Resource),
-		byTypeRealmID: make(map[string]map[string]Resource),
-		resolvedCache: make(map[string]string),
-		siblings:      make(map[string][]Resource),
-		collections:   make(map[string][]Resource),
-		matched:       make(map[string]bool),
-		ambiguous:     make(map[string]string),
-		warnings:      new([]ApplyResult),
+		spec:              spec,
+		byTypeRealm:       make(map[string]map[string][]Resource),
+		idMap:             make(map[scopedID]string),
+		resolvedCache:     make(map[string]string),
+		parentErrors:      make(map[string]error),
+		siblings:          make(map[string][]Resource),
+		collections:       make(map[string]collectionResult),
+		relationshipNames: make(map[[2]string]map[string]relationshipName),
+		memberships:       make(map[string]membership),
+		matched:           make(map[string]bool),
+		ambiguous:         make(map[string]string),
+		warnings:          new([]ApplyResult),
 	}
 	for _, r := range resources {
 		byRealm, ok := index.byTypeRealm[r.Type]
@@ -389,15 +491,6 @@ func buildResourceIdentityIndex(spec *kcapi.Spec, resources []Resource) resource
 			index.byTypeRealm[r.Type] = byRealm
 		}
 		byRealm[r.Realm] = append(byRealm[r.Realm], r)
-
-		if id := stringID(r.Data, "id"); r.Key == "" && id != "" {
-			byRealmID, ok := index.byTypeRealmID[r.Type]
-			if !ok {
-				byRealmID = make(map[string]Resource)
-				index.byTypeRealmID[r.Type] = byRealmID
-			}
-			byRealmID[id] = r
-		}
 	}
 	return index
 }
@@ -419,14 +512,6 @@ func (i resourceIdentityIndex) lookup(parentType, realm, identifier string) Reso
 	return Resource{}
 }
 
-func (i resourceIdentityIndex) lookupByID(parentType, id string) Resource {
-	byRealmID, ok := i.byTypeRealmID[parentType]
-	if !ok {
-		return Resource{}
-	}
-	return byRealmID[id]
-}
-
 func (i resourceIdentityIndex) cacheKey(parentType, realm, identifier string) string {
 	return strings.Join([]string{parentType, realm, identifier}, "|")
 }
@@ -445,6 +530,9 @@ func (s *service) realmType() string {
 func (s *service) deletedKeys(deleted []Resource, index resourceIdentityIndex) map[string]bool {
 	gone := make(map[string]bool)
 	for _, resource := range deleted {
+		if isIgnoredActualResource(s.Spec(), resource) {
+			continue
+		}
 		realm := resource.Realm
 		if resource.Type == s.realmType() {
 			realm = s.Spec().NameOf(resource)
@@ -470,7 +558,7 @@ func (s *service) deletedKeys(deleted []Resource, index resourceIdentityIndex) m
 // deleteRelationships is the relationship part of a delete run. A relationship
 // of an object that the run deletes (its realm, or an object in its path) is
 // skipped: it goes with that object. Each other relationship is deleted.
-func (s *service) deleteRelationships(ctx context.Context, relationships []RelationshipOperation, gone map[string]bool, index resourceIdentityIndex, idMap map[string]string, options ApplyOptions) []ApplyResult {
+func (s *service) deleteRelationships(ctx context.Context, relationships []RelationshipOperation, gone map[string]bool, index resourceIdentityIndex, options ApplyOptions) []ApplyResult {
 	realmParam := s.Spec().RealmParam()
 	placeholderTypes, _ := s.Spec().PlaceholderToResourceType()
 
@@ -511,10 +599,9 @@ func (s *service) deleteRelationships(ctx context.Context, relationships []Relat
 		return results
 	}
 
-	remaining = rewriteRelationshipIDs(remaining, idMap)
 	if !options.DryRun {
 		kept := len(*index.warnings)
-		s.resolveRelationshipReferences(ctx, remaining, index, idMap)
+		s.resolveRelationshipReferences(ctx, remaining, index)
 		// A name that is gone is not a problem for a delete: the server answers 404.
 		*index.warnings = (*index.warnings)[:kept]
 	}
@@ -535,48 +622,51 @@ func (s *service) deleteRelationships(ctx context.Context, relationships []Relat
 }
 
 // existingRelationships returns a function that reports whether the server
-// already has the relationship. It reads the relationships of one kind and
-// one parent one time.
-func (s *service) existingRelationships(ctx context.Context) func(rel RelationshipOperation) bool {
-	patterns, _ := s.Spec().DiscoverRelationshipPatterns()
-	read := make(map[string][]RelationshipOperation)
-	return func(rel RelationshipOperation) bool {
+// already has the relationship. Cache failures as well as members for each
+// parent and kind. A conflict requires a fresh read.
+func (s *service) existingRelationships(ctx context.Context, read map[string]membership) func(rel RelationshipOperation, refresh bool) (bool, error) {
+	patterns, err := s.Spec().DiscoverRelationshipPatterns()
+	return func(rel RelationshipOperation, refresh bool) (bool, error) {
+		if err != nil {
+			return false, err
+		}
 		for _, pattern := range patterns {
 			if pattern.Kind != rel.Kind || pattern.RelationshipTemplate != rel.Template {
 				continue
 			}
 			key := rel.Kind + "|" + kcapi.RenderPath(pattern.Path, rel.PathParams)
 			actual, ok := read[key]
-			if !ok {
-				operationCtx, cancel := s.operationContext(ctx)
-				actual, _, _ = s.fetchRelationshipsForPatternInstance(operationCtx, rel.PathParams[s.Spec().RealmParam()], pattern, rel.PathParams)
-				cancel()
+			if !ok || refresh {
+				actual.items, _, actual.err = s.fetchRelationshipsForPatternInstance(ctx, rel.PathParams[s.Spec().RealmParam()], pattern, rel.PathParams)
 				read[key] = actual
 			}
-			for _, candidate := range actual {
+			if actual.err != nil && !isNotFound(actual.err) {
+				return false, actual.err
+			}
+			for _, candidate := range actual.items {
 				if candidate.Path != rel.Path {
 					continue
 				}
 				candidate.Kind = rel.Kind
 				if !pattern.BulkPayload {
 					if relationshipKey(candidate, identityFromPath(s.Spec(), candidate)) == relationshipKey(rel, identityFromPath(s.Spec(), rel)) {
-						return true
+						return true, nil
 					}
 					continue
 				}
 				var items []interface{}
 				if json.Unmarshal(rel.Data, &items) == nil && bulkItemsNotDesired(rel.Data, []json.RawMessage{candidate.Data}) == nil {
-					return true
+					return true, nil
 				}
 			}
 		}
-		return false
+		return false, nil
 	}
 }
 
 func (s *service) applyRelationships(ctx context.Context, relationships []RelationshipOperation, options ApplyOptions, index resourceIdentityIndex) []ApplyResult {
 	results := make([]ApplyResult, 0, len(relationships))
-	exists := s.existingRelationships(ctx)
+	exists := s.existingRelationships(ctx, index.memberships)
 	for _, rel := range relationships {
 		result := ApplyResult{
 			Resource: "relationship",
@@ -584,33 +674,44 @@ func (s *service) applyRelationships(ctx context.Context, relationships []Relati
 			Name:     fmt.Sprintf("%s %s", strings.ToUpper(rel.Method), rel.Path),
 		}
 
+		if text := index.ambiguous[result.Name]; text != "" {
+			result.Action = "failed"
+			result.Status = http.StatusConflict
+			result.Error = text
+			results = append(results, result)
+			if !options.ContinueOnError {
+				break
+			}
+			continue
+		}
 		if options.DryRun {
 			result.Action = "dry-run"
 			result.Status = http.StatusOK
 			results = append(results, result)
 			continue
 		}
-		if text := index.ambiguous[result.Name]; text != "" {
-			result.Action = "failed"
-			result.Status = http.StatusConflict
-			result.Error = text
-			results = append(results, result)
-			continue
-		}
 		deleting := rel.Delete || strings.EqualFold(rel.Method, http.MethodDelete)
-		if !deleting && exists(rel) {
-			// The server already has it: no write.
-			result.Action = "unchanged"
-			result.Status = http.StatusOK
-			results = append(results, result)
-			continue
+		var present bool
+		var lookupErr error
+		if !deleting {
+			present, lookupErr = exists(rel, false)
 		}
-		operationCtx, cancel := s.operationContext(ctx)
-		status, err := s.specClient.ExecuteRelationship(operationCtx, rel)
-		cancel()
+		var status int
+		var err error
+		if lookupErr == nil && !present {
+			status, err = s.specClient.ExecuteRelationship(ctx, rel)
+			if !deleting && status == http.StatusConflict {
+				present, lookupErr = exists(rel, true)
+			}
+		}
 
 		switch {
-		case err == nil && options.Delete:
+		case lookupErr != nil:
+			result = s.lookupErrorResult(Resource{Type: result.Resource, Realm: result.Realm, Key: result.Name}, lookupErr)
+		case present:
+			result.Action = "unchanged"
+			result.Status = http.StatusOK
+		case err == nil && deleting:
 			result.Action = "deleted"
 			result.Status = status
 		case deleting && status == http.StatusNotFound:
@@ -619,10 +720,6 @@ func (s *service) applyRelationships(ctx context.Context, relationships []Relati
 		case err == nil:
 			result.Action = "applied"
 			result.Status = status
-		case status == http.StatusConflict && !deleting && (!options.Reconcile || s.existingRelationships(ctx)(rel)):
-			log.Logger.Debug().Str("pkg", "admin").Msgf("relationship already satisfied: %s", result.Name)
-			result.Action = "unchanged"
-			result.Status = http.StatusOK
 		default:
 			if status == 0 {
 				status = http.StatusInternalServerError
@@ -637,6 +734,9 @@ func (s *service) applyRelationships(ctx context.Context, relationships []Relati
 		}
 
 		results = append(results, result)
+		if result.Action == "failed" && !options.ContinueOnError {
+			break
+		}
 	}
 
 	return results
@@ -663,15 +763,17 @@ func (s *service) resourceDisplayName(resource Resource) string {
 	return s.Spec().DisplayNameOf(resource)
 }
 
-func (s *service) applyResource(ctx context.Context, resource Resource, contracts map[string]kcapi.ResourceContract, idMap map[string]string, index resourceIdentityIndex, options ApplyOptions) ApplyResult {
+func (s *service) applyResource(ctx context.Context, resource Resource, contracts map[string]kcapi.ResourceContract, index resourceIdentityIndex, options ApplyOptions) ApplyResult {
+	resource.Delete = options.Delete || resource.Delete
 	if resource.Key == "" {
-		resource.Data = remapResourceDataIDs(resource.Data, idMap)
-		s.resolveParentReferences(ctx, &resource, index, idMap)
+		if err := s.resolveParentReferences(ctx, &resource, index); err != nil && !options.DryRun {
+			return s.lookupErrorResult(resource, err)
+		}
 	}
 	if resource.Key == "" && !options.DryRun {
 		kept := len(*index.warnings)
-		s.resolveFieldReferences(ctx, &resource, index, idMap)
-		if options.Delete || resource.Delete {
+		s.resolveFieldReferences(ctx, &resource, index)
+		if resource.Delete {
 			// A delete needs the resolved parent to find the object, but a
 			// reference that is gone is not a problem for it.
 			*index.warnings = (*index.warnings)[:kept]
@@ -690,10 +792,6 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 		result.Action = "skipped"
 		result.Status = http.StatusOK
 		return result
-	}
-
-	if options.Delete {
-		resource.Delete = true
 	}
 
 	if options.DryRun {
@@ -727,9 +825,6 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 		}
 	}
 
-	operationCtx, cancel := s.operationContext(ctx)
-	defer cancel()
-
 	// Lookups can copy masked values into the data. Record user fields first.
 	var originalID string
 	var writeOnly []string
@@ -742,34 +837,22 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	var resourceExists bool
 	var lookupErr error
 	if owner, link, ok := index.linkedOwner(resource); ok {
-		existing, resourceExists, lookupErr = s.locateLinkedItem(operationCtx, &resource, owner, link, index, contracts[resource.Type])
+		existing, resourceExists, lookupErr = s.locateLinkedItem(ctx, &resource, owner, link, index, contracts[resource.Type])
 	} else {
-		existing, resourceExists, lookupErr = s.locateExistingResource(operationCtx, &resource, idMap, index)
+		existing, resourceExists, lookupErr = s.locateExistingResource(ctx, &resource, index)
 	}
 	if lookupErr != nil {
-		// A repeated delete cannot list children after their parent is gone.
-		if resource.Delete && resource.ParentType != "" && isNotFound(lookupErr) {
-			return s.newResourceResult(resource, "not-found", http.StatusOK, nil, "")
-		}
-		status := http.StatusInternalServerError
-		if errors.Is(lookupErr, errAmbiguous) {
-			status = http.StatusConflict
-		}
-		var httpErr *kcapi.Error
-		if errors.As(lookupErr, &httpErr) && httpErr.Status != 0 {
-			status = httpErr.Status
-		}
-		return s.newResourceResult(resource, "failed", status, classifyError(lookupErr, status, "lookup", resource.Type), "")
+		return s.lookupErrorResult(resource, lookupErr)
 	}
 
 	hasDelete := operationExists(resolver, resource, http.MethodDelete, kcapi.OperationSingle)
 
 	if resource.Delete {
-		return s.applyDelete(operationCtx, resource, hasDelete, resourceExists, idMap)
+		return s.applyDelete(ctx, resource, hasDelete, resourceExists)
 	}
 
 	if !resourceExists && hasPost {
-		created, found, ok := s.tryCreate(operationCtx, resource, originalID, idMap, index)
+		created, found, ok := s.tryCreate(ctx, resource, originalID, index)
 		if ok {
 			return created
 		}
@@ -780,7 +863,7 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	if resourceExists && s.alreadySatisfied(resource, existing) {
 		return s.newResourceResult(resource, "unchanged", http.StatusOK, nil, "")
 	}
-	result = s.applyUpdate(operationCtx, resource)
+	result = s.applyUpdate(ctx, resource)
 	if result.Action != "updated" {
 		return result
 	}
@@ -793,7 +876,7 @@ func (s *service) applyResource(ctx context.Context, resource Resource, contract
 	// not store this value. An apply has no memory of an earlier run, so it
 	// cannot know this before the write.
 	if candidates := s.manifestOnlyZeroFields(resource, existing); resourceExists && len(candidates) > 0 {
-		if after, exists, err := s.specClient.FetchResource(operationCtx, resource); err == nil && exists {
+		if after, exists, err := s.specClient.FetchResource(ctx, resource); err == nil && exists {
 			if unstored := s.manifestOnlyZeroFields(resource, after); len(unstored) > 0 {
 				quoted := make([]string, len(unstored))
 				for i, field := range unstored {
@@ -831,22 +914,28 @@ func (s *service) manifestOnlyZeroFields(resource, server Resource) []string {
 }
 
 // carriedWriteOnlyFields returns the write-only fields of the type that the
-// data of the resource has, at any depth of its objects, in sorted order.
+// resource carries, in sorted order. A nested key retained by the export
+// is user data, even if its name matches a write-only field of the type.
 func (s *service) carriedWriteOnlyFields(resource Resource) []string {
 	fields, _ := s.Spec().WriteOnlyFields(resource.Type)
+	if len(fields) == 0 {
+		return nil
+	}
 	var carried []string
-	var walk func(data map[string]interface{})
-	walk = func(data map[string]interface{}) {
+	var walk func(data, exported map[string]interface{}, root bool)
+	walk = func(data, exported map[string]interface{}, root bool) {
 		for key, value := range data {
-			if slices.Contains(fields, key) && !slices.Contains(carried, key) {
+			visible, kept := exported[key]
+			if (root || !kept) && slices.Contains(fields, key) && !slices.Contains(carried, key) {
 				carried = append(carried, key)
 			}
 			if nested, ok := value.(map[string]interface{}); ok {
-				walk(nested)
+				exportedNested, _ := visible.(map[string]interface{})
+				walk(nested, exportedNested, false)
 			}
 		}
 	}
-	walk(resource.Data)
+	walk(resource.Data, s.Spec().StripVolatileFields(resource).Data, true)
 	slices.Sort(carried)
 	return carried
 }
@@ -994,9 +1083,9 @@ func numberValue(value interface{}) (float64, bool) {
 	return 0, false
 }
 
-func (s *service) resolveParentReferences(ctx context.Context, resource *Resource, index resourceIdentityIndex, idMap map[string]string) {
+func (s *service) resolveParentReferences(ctx context.Context, resource *Resource, index resourceIdentityIndex) error {
 	if resource == nil || resource.ParentType == "" || len(resource.Data) == 0 {
-		return
+		return nil
 	}
 	resolver := s.Spec().Resolver()
 	method := http.MethodPost
@@ -1005,108 +1094,127 @@ func (s *service) resolveParentReferences(ctx context.Context, resource *Resourc
 	}
 	contract, err := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, method, kcapi.OperationCollection)
 	if err != nil {
-		return
+		return nil
 	}
-	fields := maps.Clone(resolver.ParentReferenceFieldTypes(resource.Type, contract))
-	if fields == nil {
-		fields = make(map[string]string)
-	}
-	// A parent of the same type (a group below a group) is not in the map above.
-	for _, field := range s.sameTypeParentFields(*resource) {
-		fields[field] = resource.Type
-	}
-	for field, parentType := range fields {
-		value, ok := resource.Data[field].(string)
-		if !ok || value == "" {
+	for _, parent := range resolver.PathParents(contract.Path) {
+		parentType := parent.Type
+		if parentType == "" || parent.AddressField != "" || !s.pathParamTakesID(parentType, parent.Placeholder) {
 			continue
 		}
-		resolved := s.resolveParentIdentifier(ctx, parentType, resource.Realm, value, index, idMap)
+		field := parent.Field
+		if stringID(resource.Data, parent.Placeholder) != "" {
+			field = parent.Placeholder
+		}
+		value := stringID(resource.Data, field)
+		if value == "" {
+			continue
+		}
+		resolved, err := s.lookupParentID(ctx, parentType, resource.Realm, value, index)
+		if err != nil && resource.Delete {
+			return err
+		}
+		if err != nil {
+			resolved, err = s.resolveParentByName(ctx, parentType, resource.Realm, value, index)
+			if err != nil {
+				continue
+			}
+		}
 		if resolved != "" {
 			resource.Data[field] = resolved
 		}
 	}
+	return nil
 }
 
-func (s *service) resolveParentIdentifier(ctx context.Context, parentType, realm, identifier string, index resourceIdentityIndex, idMap map[string]string) string {
-	cacheKey := index.cacheKey(parentType, realm, identifier)
-	if resolved, ok := index.resolvedCache[cacheKey]; ok {
-		return resolved
+// Optional references can still use names if the ID lookup fails.
+func (s *service) resolveParentIdentifier(ctx context.Context, parentType, realm, identifier string, index resourceIdentityIndex) string {
+	id, err := s.lookupParentID(ctx, parentType, realm, identifier, index)
+	if err != nil {
+		id, err = s.resolveParentByName(ctx, parentType, realm, identifier, index)
+		if err != nil {
+			return ""
+		}
 	}
-	if targetID := idMap[identifier]; targetID != "" {
-		index.resolvedCache[cacheKey] = targetID
-		return targetID
+	return id
+}
+
+func (s *service) lookupParentID(ctx context.Context, parentType, realm, identifier string, index resourceIdentityIndex) (string, error) {
+	cacheKey := index.cacheKey(parentType, realm, identifier)
+	if err := index.parentErrors[cacheKey]; err != nil {
+		return "", err
+	}
+	if targetID := index.idMap[scopedID{parentType, realm, identifier}]; targetID != "" {
+		return targetID, nil
+	}
+	if resolved, ok := index.resolvedCache[cacheKey]; ok {
+		return resolved, nil
 	}
 	if looksLikeUUID(identifier) {
-		if parent := index.lookupByID(parentType, identifier); parent.Data != nil {
-			if sourceID := stringID(parent.Data, "id"); sourceID != "" {
-				if targetID := idMap[sourceID]; targetID != "" {
-					index.resolvedCache[cacheKey] = targetID
-					return targetID
-				}
-			}
-		}
-		operationCtx, cancel := s.operationContext(ctx)
-		defer cancel()
 		parentResource := Resource{Type: parentType, Realm: realm, Data: map[string]interface{}{"id": identifier}}
-		fetched, exists, err := s.specClient.FetchResource(operationCtx, parentResource)
-		if err == nil && exists {
-			if id := stringID(fetched.Data, "id"); looksLikeUUID(id) {
+		get, routeErr := s.Spec().Resolver().ResolveResourceOperation(parentType, "", http.MethodGet, kcapi.OperationSingle)
+		if routeErr == nil && !returnsCollection(get) {
+			fetched, exists, err := s.lookupItem(ctx, parentResource, get)
+			if err != nil && isLookupFailure(err) {
+				index.parentErrors[cacheKey] = err
+				return "", err
+			}
+			if id := stringID(fetched.Data, "id"); exists && looksLikeUUID(id) {
 				index.resolvedCache[cacheKey] = id
-				return id
+				return id, nil
 			}
 		}
 	}
+	return s.resolveParentByName(ctx, parentType, realm, identifier, index)
+}
+
+func (s *service) resolveParentByName(ctx context.Context, parentType, realm, identifier string, index resourceIdentityIndex) (string, error) {
+	cacheKey := index.cacheKey(parentType, realm, identifier)
 	if parent := index.lookup(parentType, realm, identifier); parent.Data != nil {
 		if sourceID := stringID(parent.Data, "id"); sourceID != "" {
-			if targetID := idMap[sourceID]; targetID != "" {
+			if targetID := index.idMap[scopedID{parentType, realm, sourceID}]; targetID != "" {
 				index.resolvedCache[cacheKey] = targetID
-				return targetID
+				return targetID, nil
 			}
 			if looksLikeUUID(sourceID) {
 				index.resolvedCache[cacheKey] = sourceID
-				return sourceID
+				return sourceID, nil
 			}
 		}
 	}
-	for _, item := range s.typeCollection(ctx, parentType, realm, index) {
+	list := s.readTypeCollection(ctx, parentType, realm, index)
+	if list.err != nil && (isLookupFailure(list.err) || operationExists(s.Spec().Resolver(), Resource{Type: parentType}, http.MethodGet, kcapi.OperationCollection)) {
+		return "", list.err
+	}
+	for _, item := range list.items {
 		if s.Spec().IdentifierOf(item) != identifier && s.Spec().NameOf(item) != identifier {
 			continue
 		}
 		if id := stringID(item.Data, "id"); looksLikeUUID(id) {
 			index.resolvedCache[cacheKey] = id
-			return id
+			return id, nil
 		}
 	}
 	index.resolvedCache[cacheKey] = ""
-	return ""
+	return "", nil
 }
 
-// typeCollection lists the top-level collection of a type in a realm. One
-// apply reads it one time; a list that cannot be read is empty.
+// The optional ambiguity check uses only names available to this apply.
 func (s *service) typeCollection(ctx context.Context, resourceType, realm string, index resourceIdentityIndex) []Resource {
+	return s.readTypeCollection(ctx, resourceType, realm, index).items
+}
+
+func (s *service) readTypeCollection(ctx context.Context, resourceType, realm string, index resourceIdentityIndex) collectionResult {
 	key := index.cacheKey(resourceType, realm, "")
 	if cached, ok := index.collections[key]; ok {
 		return cached
 	}
-	operationCtx, cancel := s.operationContext(ctx)
-	defer cancel()
-	fetched, err := s.specClient.FetchResources(operationCtx, resourceType, map[string]string{s.Spec().RealmParam(): realm})
+	fetched, err := s.specClient.FetchResources(ctx, resourceType, map[string]string{s.Spec().RealmParam(): realm})
 	if err != nil {
 		log.Logger.Debug().Str("pkg", "admin").Msgf("list %s in realm %s failed: %v", resourceType, realm, err)
 	}
-	index.collections[key] = fetched
-	return fetched
-}
-
-func remapResourceDataIDs(data map[string]interface{}, idMap map[string]string) map[string]interface{} {
-	if len(idMap) == 0 {
-		return data
-	}
-	remapped := remapIDs(data, idMap)
-	if asMap, ok := remapped.(map[string]interface{}); ok {
-		return asMap
-	}
-	return data
+	result := collectionResult{items: fetched, err: err}
+	index.collections[key] = result
+	return result
 }
 
 // sanitizeResourceData recursively removes nil values and maps that become empty
@@ -1237,7 +1345,23 @@ func (s *service) newResourceResult(resource Resource, action string, status int
 	return result
 }
 
-func (s *service) applyDelete(ctx context.Context, resource Resource, hasDelete, resourceExists bool, idMap map[string]string) ApplyResult {
+func (s *service) lookupErrorResult(resource Resource, err error) ApplyResult {
+	// A repeated delete cannot list children after their parent is gone.
+	if resource.Delete && resource.ParentType != "" && isNotFound(err) {
+		return s.newResourceResult(resource, "not-found", http.StatusOK, nil, "")
+	}
+	status := http.StatusInternalServerError
+	if errors.Is(err, errAmbiguous) {
+		status = http.StatusConflict
+	}
+	var httpErr *kcapi.Error
+	if errors.As(err, &httpErr) && httpErr.Status != 0 {
+		status = httpErr.Status
+	}
+	return s.newResourceResult(resource, "failed", status, classifyError(err, status, "lookup", resource.Type), "")
+}
+
+func (s *service) applyDelete(ctx context.Context, resource Resource, hasDelete, resourceExists bool) ApplyResult {
 	if !hasDelete {
 		return s.newResourceResult(resource, "not-supported", http.StatusOK, nil, "")
 	}
@@ -1293,7 +1417,7 @@ func classifyError(err error, statusCode int, operation, resource string) error 
 
 // tryCreate creates the resource. The last value is false when the create had
 // a conflict and the object was found on the server: the caller updates it.
-func (s *service) tryCreate(ctx context.Context, resource Resource, originalID string, idMap map[string]string, index resourceIdentityIndex) (ApplyResult, Resource, bool) {
+func (s *service) tryCreate(ctx context.Context, resource Resource, originalID string, index resourceIdentityIndex) (ApplyResult, Resource, bool) {
 	status, createdID, err := s.createResource(ctx, resource)
 	if err == nil && status < 300 {
 		// The collection that this apply has read is now out of date: add the
@@ -1311,20 +1435,28 @@ func (s *service) tryCreate(ctx context.Context, resource Resource, originalID s
 		}
 		delete(index.collections, index.cacheKey(resource.Type, resource.Realm, ""))
 		serverID := createdID
-		if originalID != "" && idMap != nil {
+		if originalID != "" {
 			if resolved := s.resolveCreatedID(ctx, resource, createdID, index); resolved != "" {
 				serverID = resolved
-				if originalID != resolved {
-					idMap[originalID] = resolved
-				}
+				index.mapID(resource, originalID, resolved)
 			}
 		}
 		return s.newResourceResult(resource, "created", status, nil, serverID), Resource{}, true
 	}
 	if status == http.StatusConflict {
 		log.Logger.Debug().Str("pkg", "admin").Str("type", resource.Type).Str("name", s.resourceName(resource)).Int("status", status).Msg("create conflict; falling back to update")
-		if found, resolveErr := s.resolveExistingResource(ctx, &resource, idMap, index, false, true); resolveErr == nil {
+		if resource.Collection != "" {
+			found, exists, lookupErr := s.locateRoutedResource(ctx, &resource, index)
+			if lookupErr != nil {
+				return s.lookupErrorResult(resource, lookupErr), Resource{}, true
+			}
+			if exists {
+				return ApplyResult{}, found, false
+			}
+		} else if found, resolveErr := s.resolveExistingResource(ctx, &resource, index, false, true); resolveErr == nil {
 			return ApplyResult{}, found, false
+		} else if errors.Is(resolveErr, errLookupFailed) {
+			return s.lookupErrorResult(resource, resolveErr), Resource{}, true
 		}
 	}
 	if err != nil {
@@ -1341,6 +1473,11 @@ func (s *service) applyUpdate(ctx context.Context, resource Resource) ApplyResul
 		status, _, err = s.specClient.CreateResource(ctx, s.withDeclaredFields(resource, http.MethodPost))
 	} else {
 		status, err = s.specClient.UpdateResource(ctx, s.withDeclaredFields(resource, http.MethodPut))
+		if resource.Collection != "" && errors.Is(err, kcapi.ErrValidation) && errors.Is(err, errors.ErrUnsupported) {
+			result := s.newResourceResult(resource, "not-supported", http.StatusOK, nil, "")
+			result.Warning = err.Error()
+			return result
+		}
 	}
 	if err == nil {
 		return s.newResourceResult(resource, "updated", status, nil, "")
@@ -1551,9 +1688,9 @@ candidates:
 	return best, bestScore >= 0, nil
 }
 
-func mapID(idMap map[string]string, originalID, serverID string) {
-	if idMap != nil && originalID != "" && originalID != serverID {
-		idMap[originalID] = serverID
+func (i resourceIdentityIndex) mapID(resource Resource, originalID, serverID string) {
+	if originalID != "" && originalID != serverID {
+		i.idMap[scopedID{resource.Type, resource.Realm, originalID}] = serverID
 	}
 }
 
@@ -1571,7 +1708,7 @@ func stringID(data map[string]interface{}, key string) string {
 // and, if so, copies its server-assigned id into resource.Data and the idMap.
 // It returns false when the resource cannot be found, and an error when the
 // lookup itself failed, because then existence is unknown.
-func (s *service) locateExistingResource(ctx context.Context, resource *Resource, idMap map[string]string, index resourceIdentityIndex) (Resource, bool, error) {
+func (s *service) locateExistingResource(ctx context.Context, resource *Resource, index resourceIdentityIndex) (Resource, bool, error) {
 	if resource.Key != "" || resource.Collection != "" {
 		return s.locateRoutedResource(ctx, resource, index)
 	}
@@ -1588,7 +1725,7 @@ func (s *service) locateExistingResource(ctx context.Context, resource *Resource
 	// manifest has no id: the GET by name cannot find the object.
 	addressedByID := s.Spec().IdentifierOf(Resource{Type: resource.Type, Data: map[string]interface{}{"id": "-"}}) == "-"
 	search := resource.Delete || s.Spec().IdentifierOf(*resource) != s.lookupName(*resource) || (addressedByID && stringID(resource.Data, "id") == "")
-	existing, err := s.resolveExistingResource(ctx, resource, idMap, index, true, search)
+	existing, err := s.resolveExistingResource(ctx, resource, index, true, search)
 	if errors.Is(err, errLookupFailed) || errors.Is(err, errAmbiguous) {
 		return Resource{}, false, err
 	}
@@ -1598,10 +1735,8 @@ func (s *service) locateExistingResource(ctx context.Context, resource *Resource
 // errLookupFailed distinguishes a failed GET from a successful lookup with no match.
 var errLookupFailed = errors.New("existence lookup failed")
 
-// isLookupFailure reports whether err is an HTTP error status, an auth failure
-// or a transport failure (timeout, refused connection). Errors raised locally,
-// such as an unusable response body for a resource without an id, keep the
-// old meaning of "not found".
+// isLookupFailure identifies remote failures even when no collection route
+// was found by the resolver.
 func isLookupFailure(err error) bool {
 	var httpErr *kcapi.Error
 	if errors.As(err, &httpErr) {
@@ -1611,34 +1746,52 @@ func isLookupFailure(err error) bool {
 	return errors.As(err, &urlErr)
 }
 
+// An item path may need an id that only the collection can supply. Once
+// the request is possible, only a 404 (exists == false) means absence.
+func (s *service) lookupItem(ctx context.Context, resource Resource, get kcapi.OperationContract) (Resource, bool, error) {
+	params, err := s.Spec().Resolver().PathParams(resource, get)
+	if err != nil {
+		return Resource{}, false, fmt.Errorf("%w: %w", errLookupFailed, err)
+	}
+	for _, param := range get.Parameters {
+		if param.In == "path" && params[param.Name] == "" {
+			return Resource{}, false, nil
+		}
+	}
+	item, exists, err := s.specClient.FetchResource(ctx, resource)
+	if err != nil {
+		return Resource{}, false, fmt.Errorf("%w: %w", errLookupFailed, err)
+	}
+	return item, exists, nil
+}
+
+// With only one GET the resolver can return a collection even for OperationSingle.
+func returnsCollection(get kcapi.OperationContract) bool {
+	if get.ResponseSchema == nil {
+		return false
+	}
+	schema := get.ResponseSchema.Schema()
+	return schema != nil && slices.Contains(schema.Type, "array")
+}
+
 // resolveExistingResource finds the resource on the server: with a single GET,
 // and then, when searchCollection is set or the type has no single GET, by
-// name in its collection. With strict, a single GET that fails on the wire is
-// an error (errLookupFailed) and not "not found".
-func (s *service) resolveExistingResource(ctx context.Context, resource *Resource, idMap map[string]string, index resourceIdentityIndex, strict, searchCollection bool) (Resource, error) {
+// name in its collection. With strict, collection errors also fail the lookup.
+func (s *service) resolveExistingResource(ctx context.Context, resource *Resource, index resourceIdentityIndex, strict, searchCollection bool) (Resource, error) {
 	resolver := s.Spec().Resolver()
 	originalID := stringID(resource.Data, "id")
 
-	// With only one GET the resolver can return a collection even for
-	// OperationSingle. Its members, not the array, are the writable objects.
 	get, getErr := resolver.ResolveResourceOperation(resource.Type, resource.ParentType, http.MethodGet, kcapi.OperationSingle)
-	var collection bool
-	if get.ResponseSchema != nil {
-		schema := get.ResponseSchema.Schema()
-		collection = schema != nil && slices.Contains(schema.Type, "array")
-	}
+	collection := returnsCollection(get)
 	if getErr == nil && !collection {
-		fetched, exists, err := s.specClient.FetchResource(ctx, *resource)
+		fetched, exists, err := s.lookupItem(ctx, *resource, get)
 		if err != nil {
-			log.Logger.Debug().Str("pkg", "admin").Msgf("fetch resource %s/%s failed: %v", resource.Type, s.resourceName(*resource), err)
-			if strict && isLookupFailure(err) {
-				return Resource{}, fmt.Errorf("%w: %w", errLookupFailed, err)
-			}
+			return Resource{}, err
 		}
 		if exists {
 			if fetchedID := stringID(fetched.Data, "id"); fetchedID != "" {
 				resource.Data["id"] = fetchedID
-				mapID(idMap, originalID, fetchedID)
+				index.mapID(*resource, originalID, fetchedID)
 				index.matched[fetchedID] = true
 			}
 			s.keepWriteOnlyFields(resource.Type, resource.Data, fetched.Data)
@@ -1669,7 +1822,7 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 	}
 	if fetchedID := stringID(match.Data, "id"); fetchedID != "" {
 		resource.Data["id"] = fetchedID
-		mapID(idMap, originalID, fetchedID)
+		index.mapID(*resource, originalID, fetchedID)
 		index.matched[fetchedID] = true
 	}
 	s.keepWriteOnlyFields(resource.Type, resource.Data, match.Data)
@@ -1685,10 +1838,14 @@ func (s *service) resolveExistingResource(ctx context.Context, resource *Resourc
 		}
 	}
 	// A list can be a brief representation (no attributes). The check for a
-	// change needs the full object: read it, or else report no data, so that
-	// the update is sent (ISSUE 0011).
+	// change needs the full object. Only a missing item or route permits
+	// the update without a comparison (ISSUE 0011).
 	if getErr == nil && !collection {
-		if full, exists, err := s.specClient.FetchResource(ctx, *resource); err == nil && exists {
+		full, exists, err := s.lookupItem(ctx, *resource, get)
+		if err != nil {
+			return Resource{}, err
+		}
+		if exists {
 			s.keepWriteOnlyFields(resource.Type, resource.Data, full.Data)
 			return full, nil
 		}
@@ -1705,9 +1862,12 @@ func (s *service) keepWriteOnlyFields(resourceType string, data, server map[stri
 	if err != nil || len(fields) == 0 {
 		return
 	}
-	var walk func(data, server map[string]interface{})
-	walk = func(data, server map[string]interface{}) {
+	var walk func(data, server, exported map[string]interface{}, root bool)
+	walk = func(data, server, exported map[string]interface{}, root bool) {
 		for _, field := range fields {
+			if _, kept := exported[field]; !root && kept {
+				continue
+			}
 			if _, carried := data[field]; !carried {
 				if value, ok := server[field]; ok && value != nil {
 					data[field] = value
@@ -1718,11 +1878,13 @@ func (s *service) keepWriteOnlyFields(resourceType string, data, server map[stri
 			nested, ok := value.(map[string]interface{})
 			serverNested, serverOK := server[key].(map[string]interface{})
 			if ok && serverOK {
-				walk(nested, serverNested)
+				exportedNested, _ := exported[key].(map[string]interface{})
+				walk(nested, serverNested, exportedNested, false)
 			}
 		}
 	}
-	walk(data, server)
+	exported := s.Spec().StripVolatileFields(Resource{Type: resourceType, Data: server})
+	walk(data, server, exported.Data, true)
 }
 
 // validateDelete checks that the spec has a DELETE path for the resource under
@@ -1744,75 +1906,19 @@ func (s *service) validateDelete(resource Resource) error {
 	return nil
 }
 
-func (s *service) operationContext(parent context.Context) (context.Context, context.CancelFunc) {
-	if parent == nil {
-		parent = context.Background()
+// The runtime starts a timeout for each HTTP request. An already expired
+// command deadline must not consume those budgets. Keep live caller
+// deadlines, explicit cancellation and context values.
+func (s *service) commandContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
 	}
-	if s.timeout <= 0 {
-		return context.WithCancel(parent)
+	if s.timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return context.WithoutCancel(ctx)
 	}
-	// Use WithoutCancel so the per-request timeout is independent of any
-	// command-level deadline. Bulk uploads may issue hundreds of sequential
-	// requests; sharing the command deadline causes later requests to fail
-	// immediately once the first batch consumes the budget.
-	return context.WithTimeout(context.WithoutCancel(parent), s.timeout)
+	return ctx
 }
 
-func rewriteRelationshipIDs(relationships []RelationshipOperation, idMap map[string]string) []RelationshipOperation {
-	if len(idMap) == 0 {
-		return relationships
-	}
-
-	for i := range relationships {
-		rel := &relationships[i]
-		for key, value := range rel.PathParams {
-			if mapped, ok := idMap[value]; ok {
-				rel.PathParams[key] = mapped
-			}
-		}
-
-		rel.RebuildPath()
-
-		if len(rel.Data) == 0 {
-			continue
-		}
-
-		var payload interface{}
-		if err := json.Unmarshal(rel.Data, &payload); err != nil {
-			continue
-		}
-
-		updated, err := json.Marshal(remapIDs(payload, idMap))
-		if err != nil {
-			continue
-		}
-		rel.Data = updated
-	}
-
-	return relationships
-}
-
-func remapIDs(node interface{}, idMap map[string]string) interface{} {
-	switch typed := node.(type) {
-	case string:
-		if mapped, ok := idMap[typed]; ok {
-			return mapped
-		}
-		return typed
-	case map[string]interface{}:
-		for key, value := range typed {
-			typed[key] = remapIDs(value, idMap)
-		}
-		return typed
-	case []interface{}:
-		for i := range typed {
-			typed[i] = remapIDs(typed[i], idMap)
-		}
-		return typed
-	default:
-		return typed
-	}
-}
 func looksLikeUUID(s string) bool {
 	// Loose check: 36 chars with hyphens at positions 8, 13, 18, 23.
 	if len(s) != 36 {
@@ -1877,7 +1983,11 @@ func priorityMapWithInlineReferences(resources []Resource, specGraph map[string]
 			addEdge(r.Type, refType)
 		})
 		for _, reference := range references {
-			if reference.Type == r.Type && reference.Target != r.Type && inManifest[reference.Target] && stringID(r.Data, reference.Field) != "" {
+			if reference.Type != r.Type || reference.Target == r.Type || !inManifest[reference.Target] {
+				continue
+			}
+			values, _ := r.Data[reference.Field].(map[string]interface{})
+			if stringID(r.Data, reference.Field) != "" || (reference.MapValues && len(values) > 0) {
 				addEdge(r.Type, reference.Target)
 			}
 		}

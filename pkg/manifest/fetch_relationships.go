@@ -2,19 +2,88 @@ package manifest
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 )
 
-// fetchRelationships retrieves relationship state for the supplied realms. When
-// parentTypes is non-empty, only relationship kinds whose ResourceA is in the
-// set are fetched. A nil or empty parentTypes map fetches all known kinds.
-func (s *service) fetchRelationships(ctx context.Context, realms []string, parentTypes map[string]struct{}) ([]RelationshipOperation, []FetchFailure) {
-	relationships, _, failures := s.fetchRelationshipsWith(ctx, realms, parentTypes, func(realm string) *parentLister {
-		return s.newParentLister(realm)
-	})
-	return relationships, failures
+// Read each requested collection once, using the resolved owner and scope.
+// An explicit delete alone does not enroll its parent in reconciliation.
+func (s *service) fetchReconcileRelationships(ctx context.Context, desired []RelationshipOperation, index resourceIdentityIndex) ([]RelationshipOperation, map[string]bool, []ApplyResult) {
+	var actual []RelationshipOperation
+	var failures []ApplyResult
+	failed := make(map[string]bool)
+	failAll := func(detail string, err error) {
+		failures = append(failures, ApplyResult{
+			Resource: "relationship", Action: "failed", Status: http.StatusInternalServerError,
+			Error: fetchFailure("relationships", detail, err).String(),
+		})
+		for _, rel := range desired {
+			if !rel.Delete {
+				failed[relationshipParentKey(s.Spec(), rel)] = true
+			}
+		}
+	}
+	patterns, err := s.Spec().DiscoverRelationshipPatterns()
+	if err != nil {
+		failAll("patterns", err)
+		return nil, failed, failures
+	}
+	for _, rel := range desired {
+		if ctx.Err() != nil {
+			break
+		}
+		name := strings.ToUpper(rel.Method) + " " + rel.Path
+		if rel.Delete || index.ambiguous[name] != "" {
+			continue
+		}
+		for _, pattern := range patterns {
+			if pattern.Kind != rel.Kind || pattern.RelationshipTemplate != rel.Template {
+				continue
+			}
+			key := rel.Kind + "|" + kcapi.RenderPath(pattern.Path, rel.PathParams)
+			read, cached := index.memberships[key]
+			if !cached {
+				read = s.reconcileMembership(ctx, rel, pattern, index)
+				index.memberships[key] = read
+			}
+			if read.err != nil {
+				failed[relationshipParentKey(s.Spec(), rel)] = true
+				resource := Resource{Type: "relationship", Realm: rel.PathParams[s.Spec().RealmParam()], Key: name}
+				failures = append(failures, s.lookupErrorResult(resource, read.err))
+				break
+			}
+			if !cached {
+				actual = append(actual, read.items...)
+			}
+		}
+	}
+	if err := kcapi.ValidateRelationshipOperations(s.Spec(), actual); err != nil {
+		failAll("validation", err)
+	}
+	return actual, failed, failures
+}
+
+func (s *service) reconcileMembership(ctx context.Context, rel RelationshipOperation, pattern kcapi.RelationshipOperationPattern, index resourceIdentityIndex) membership {
+	realm := rel.PathParams[s.Spec().RealmParam()]
+	resolver := s.Spec().Resolver()
+	// An unresolved name is not a server ID if its lookup failed. Scoped
+	// parents use their own listing, not the top-level collection.
+	for _, parent := range resolver.PathParents(pattern.Path) {
+		err := index.collections[index.cacheKey(parent.Type, realm, "")].err
+		if err == nil || looksLikeUUID(rel.PathParams[parent.Placeholder]) || parent.AddressField != "" {
+			continue
+		}
+		if len(resolver.PathParents(parent.CollectionPath)) == 0 && s.pathParamTakesID(parent.Type, parent.Placeholder) {
+			return membership{err: err}
+		}
+	}
+	items, _, err := s.fetchRelationshipsForPatternInstance(ctx, realm, pattern, rel.PathParams)
+	if isNotFound(err) {
+		return membership{}
+	}
+	return membership{items: items, err: err}
 }
 
 // fetchRelationshipsForResources fetches relationship kinds whose ResourceA is in
@@ -78,7 +147,7 @@ func (s *service) fetchRelationshipsForPattern(ctx context.Context, lister *pare
 	var references []Resource
 	var failures []FetchFailure
 
-	bindings, bindingFailures := lister.bindings(ctx, "relationships", pattern.Path, nil)
+	bindings, bindingFailures := lister.bindings(ctx, "relationships", pattern.Path, pattern.ResourceA, nil)
 	for _, failure := range bindingFailures {
 		if !failure.NotFound {
 			failure.Detail = lister.realm + " " + pattern.Kind + " parents " + failure.Detail

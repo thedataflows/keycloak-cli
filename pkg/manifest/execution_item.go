@@ -30,9 +30,7 @@ func (s *service) listedItem(ctx context.Context, item Resource, view string) (R
 	if _, key := s.Spec().ScopedIdentifier(Resource{Type: view, Data: item.Data}); key == "" || id == "" {
 		return item, nil
 	}
-	operationCtx, cancel := s.operationContext(ctx)
-	defer cancel()
-	full, found, err := s.specClient.FetchResource(operationCtx, item)
+	full, found, err := s.specClient.FetchResource(ctx, item)
 	if err == nil && !found {
 		err = fmt.Errorf("missing %s item %q from %s list", item.Type, id, view)
 	}
