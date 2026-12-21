@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0089: Avoid restarting filename suffix searches
 
 - **Type**: task
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: low
 - **Labels**: [audit, output]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/output/output.go:352–363`](../../pkg/output/output.go#L352-L363), [`pkg/output/output.go:424–435`](../../pkg/output/output.go#L424-L435), [`pkg/kcapi/identity.go:31–37`](../../pkg/kcapi/identity.go#L31-L37)
 - **Closing commits**: none

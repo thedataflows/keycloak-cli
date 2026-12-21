@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0084: Propagate table flush failures and print the summary first
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, output]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#compare)
 - **Related code**: [`pkg/output/output.go:186–200`](../../pkg/output/output.go#L186-L200), [`pkg/output/output.go:211–242`](../../pkg/output/output.go#L211-L242), [`pkg/output/output.go:255–266`](../../pkg/output/output.go#L255-L266)
 - **Closing commits**: none

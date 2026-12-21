@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0071: Match overlapping duplicate resources without order bias
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, compare]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#compare)
 - **Related code**: [`pkg/manifest/manifest.go:426–460`](../../pkg/manifest/manifest.go#L426-L460), [`pkg/manifest/manifest.go:796–807`](../../pkg/manifest/manifest.go#L796-L807)
 - **Closing commits**: none

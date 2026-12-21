@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0075: Limit reconciliation reads to requested relationships
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#upload)
 - **Related code**: [`pkg/manifest/apply.go:207–225`](../../pkg/manifest/apply.go#L207-L225), [`pkg/manifest/fetch_relationships.go:38–66`](../../pkg/manifest/fetch_relationships.go#L38-L66), [`pkg/manifest/fetch_relationships.go:76–108`](../../pkg/manifest/fetch_relationships.go#L76-L108), [`pkg/manifest/apply_reconcile_e2e_test.go:152–202`](../../pkg/manifest/apply_reconcile_e2e_test.go#L152-L202)
 - **Closing commits**: none

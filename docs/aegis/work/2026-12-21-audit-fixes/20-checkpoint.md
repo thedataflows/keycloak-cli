@@ -12,10 +12,10 @@ Baseline: clean `main` at `1595d20`. See the [intent](10-intent.md) for groups, 
 
 ## State
 
-- HEAD is `51436fc` on `main`. `566f9f3` records the plan through batch 4 and `96a7375` tracks batch 5. In the working tree, batches 1–6 are `in-progress` with assignee `lead`. Batches 7–9 remain `open`. All issues stay `open` or `in-progress`. No audit issue is closed.
+- `main` at `d90a65a`. All 49 audit issues are `in-progress` with assignee `lead`. Batches 1–6 remain active. Batches 7–9 cover test preparation for the remaining 13 issues. Issue 0039 stays open.
 - Commits with code and tests so far: 0067=`5dd6261`, 0047=`8429f73`, 0056=`60173ca`, 0074=`51436fc`. Other changes are uncommitted in the working tree and are not verified.
-- The guarded batch 4 RED run is done (see [Batch 4 RED](#batch-4-red-and-review-requests)). Tasks 234–235 reviewed the changes since `566f9f3`. Tasks 250–252 add the tests that they requested.
-- Active product changes: 0049, 0051, 0068, 0080. Test and production work use disjoint files.
+- Corrections are in progress for 0041 (named parent list failure), 0046 (linked directory) and 0053 (both errors when upload continues). The 0042 name collision test and the `green-scope` follow-up still need verification.
+- The shared board reached its 256-task limit. The team reuses slots from completed assignments. Check Git history, test names and log names before relying on an old task ID.
 - Keep the existing ADRs. The 0056 schema correction is in scope. No migration or ADR change.
 
 ## 0067 live guard
@@ -80,14 +80,18 @@ The guarded unit run `tmp/audit49-red-b4.log` exited 1 with `oom=0` and `oom_kil
 - `pkg/output` passed (line 80743). It holds the reviewed 0046 directory mode and collision changes.
 - 0053, 0050, 0041, 0048, 0057, 0058, 0060 and 0079 did not fail in this run. This is not proof that they are fixed.
 - `pkg/kcapi` passed at 51436fc in `tmp/audit49-green-review1.log:390`. This verifies 0074 for that package only.
-- 0042 was edited during the run. Its next check is `tmp/audit49-green-ids.log`.
-- Reviewers 234–235 asked for more tests: 0041 named parent list errors (task 250), 0046 linked directory (task 252) and 0053 both errors with continuation (task 251).
+- The 0042 changes were in progress during this run. Reviewers requested more tests for 0041, 0046 and 0053.
 
-## Batch 5 and batch 6 status
+## ID follow-up and batches 5–6 RED
 
-- Batch 5 (0045, 0055, 0059, 0063, 0069, 0081): tests are tasks 237–242. The lead reports them ready. At this write, task 242 (0081) was still open on the board.
-- Batch 6 (0062, 0064, 0070, 0072, 0078, 0082): status and index are set to `in-progress`. Write its tests only after the batch 5 tests are written. Production changes follow the owner groups. Tests and production never share a file.
+These guarded unit runs each exited 1 with `oom=0` and `oom_kill=0`. They predate the next scope check.
+
+- `tmp/audit49-green-ids.log:80048`: 11 top-level tests failed. The earlier 0042 failure did not recur. This run did not cover the new name collision case.
+- `tmp/audit49-red-b5.log:518,80425`: `pkg/kcapi` passed. The 18 expected failures included the 0041, 0046 and 0053 review cases and the revised 0045 verification fixture (`TestApplyRelationshipConflictHandledAsSuccess`, line 557).
+- `tmp/audit49-red-b6.log:81170`: 24 top-level tests failed. All six batch 6 tests reproduced their defects (lines 221, 364, 827, 49930, 49979 and 80953).
 
 ## Next
 
-On resume, check the branch, HEAD, working tree, jobs and tasks. Read `tmp/audit49-green-ids.log` for 0042 and the active changes for 0049, 0051, 0068 and 0080. Then add the batch 6 tests. Only the lead runs checks, one at a time with the [guarded runner](10-intent.md#gates) and swap off. A suite that did not run is not evidence.
+1. Check the branch, HEAD, working tree, jobs and current assignments. Review `tmp/audit49-green-scope.log` when available. Check the 0042 reference scope with name collisions and rerun the 0041, 0046 and 0053 cases after correction.
+2. Prepare acceptance tests for [batches 7–9](10-intent.md#batches). Reproduce each failure before changing production code.
+3. Full gates remain pending: `unit`, `adr`, `race`, `e2e` and `e2e-2662`. Only the lead runs checks, one at a time with the [guarded runner](10-intent.md#gates) and swap off.

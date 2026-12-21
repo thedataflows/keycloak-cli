@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0066: Gate container publication on release checks
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, release]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#development)
 - **Related code**: [`.github/workflows/release.yml:12–39`](../../.github/workflows/release.yml#L12-L39), [`.github/workflows/release.yml:68–79`](../../.github/workflows/release.yml#L68-L79)
 - **Closing commits**: none

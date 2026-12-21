@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0083: Set the expiry of client credentials tokens
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, auth]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/service.go:89–105`](../../pkg/auth/internal/service.go#L89-L105), [`vendor/golang.org/x/oauth2/token.go:45–57`](../../vendor/golang.org/x/oauth2/token.go#L45-L57), [`vendor/golang.org/x/oauth2/token.go:138–152`](../../vendor/golang.org/x/oauth2/token.go#L138-L152), [`pkg/auth/auth_test.go:100–145`](../../pkg/auth/auth_test.go#L100-L145)
 - **Closing commits**: none

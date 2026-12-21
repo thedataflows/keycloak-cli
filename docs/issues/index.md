@@ -16,6 +16,8 @@ they are. When an issue and an ADR disagree, the ADR wins.
 
 - [0039 Reassess seven audit observations](0039-reassess-seven-audit-observations.md)
 
+## In Progress
+
 ### Audit of 2026-12-21
 
 The repository audit of `1687f8f` found 49 units of work after combining
@@ -32,27 +34,7 @@ The [field rules](../../pkg/kcapi/identity.go#L61-L78) and [normalization](../..
 now omit generated user profile metadata and keep client IDs that match
 server-managed field names. Issue 0049 concerns a separate write-only filter.
 
-The table lists only the open issues of this audit. The issues in progress are in [the next section](#in-progress), not in the table.
-
-| Issue | Priority | Evidence |
-| --- | --- | --- |
-| [0066 Gate container publication on release checks](0066-gate-container-publication-on-release-checks.md) | high | Source review |
-| [0071 Match overlapping duplicate resources without order bias](0071-match-overlapping-duplicate-resources-without-order-bias.md) | medium | Source review |
-| [0073 Load optional environment files independently](0073-load-optional-environment-files-independently.md) | medium | Source review |
-| [0075 Limit reconciliation reads to requested relationships](0075-limit-reconciliation-reads-to-requested-relationships.md) | medium | Source review |
-| [0076 Honor standalone relationship selectors](0076-honor-standalone-relationship-selectors.md) | medium | Source review |
-| [0077 Avoid repeated full scans for parent and membership names](0077-avoid-repeated-full-scans-for-parent-and-membership-names.md) | medium | Source review |
-| [0083 Set the expiry of client credentials tokens](0083-set-the-expiry-of-client-credentials-tokens.md) | medium | Source review |
-| [0084 Propagate table flush failures and print the summary first](0084-propagate-table-flush-failures-and-print-the-summary-first.md) | medium | Source review |
-| [0085 Allow invocation of verbs declared in an extended spec](0085-allow-invocation-of-verbs-declared-in-an-extended-spec.md) | medium | Source review |
-| [0086 Run the version command without a specification](0086-run-the-version-command-without-a-specification.md) | medium | Source review |
-| [0087 Report only generated realm settings](0087-report-only-generated-realm-settings.md) | medium | Source review |
-| [0088 Reuse the loaded specification during generation](0088-reuse-the-loaded-specification-during-generation.md) | low | Source review |
-| [0089 Avoid restarting filename suffix searches](0089-avoid-restarting-filename-suffix-searches.md) | low | Source review |
-
-## In Progress
-
-The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–6 are in progress. Batches 5 and 6 are limited to tests. Batch 6 tests start after the batch 5 tests are written.
+The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–6 remain in progress. Test preparation is in progress for batches 7–9.
 
 - [0041 Stop writes after failed object lookups](0041-stop-writes-after-failed-object-lookups.md) (high), assignee `lead`
 - [0042 Limit ID replacement to declared references](0042-limit-id-replacement-to-declared-references.md) (high), assignee `lead`
@@ -79,17 +61,30 @@ The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the o
 - [0063 Respect cancellation and token rotation while waiting for renewal](0063-respect-cancellation-and-token-rotation-while-waiting-for-renewal.md) (high), assignee `lead`
 - [0064 Give each HTTP request its own timeout](0064-give-each-http-request-its-own-timeout.md) (high), assignee `lead`
 - [0065 Keep generated realm and relationship files together](0065-keep-generated-realm-and-relationship-files-together.md) (high), assignee `lead`
+- [0066 Gate container publication on release checks](0066-gate-container-publication-on-release-checks.md) (high), assignee `lead`
 - [0067 Reject live filters that match no subtest](0067-reject-live-filters-that-match-no-subtest.md) (medium), assignee `lead`
 - [0068 Exclude lookup objects from relationship-only comparisons](0068-exclude-lookup-objects-from-relationship-only-comparisons.md) (medium), assignee `lead`
 - [0069 Compare complete objects in their declared parent scope](0069-compare-complete-objects-in-their-declared-parent-scope.md) (medium), assignee `lead`
 - [0070 Select the correct realm for comparison input](0070-select-the-correct-realm-for-comparison-input.md) (medium), assignee `lead`
+- [0071 Match overlapping duplicate resources without order bias](0071-match-overlapping-duplicate-resources-without-order-bias.md) (medium), assignee `lead`
 - [0072 Distinguish empty exports from missing upload inputs](0072-distinguish-empty-exports-from-missing-upload-inputs.md) (medium), assignee `lead`
+- [0073 Load optional environment files independently](0073-load-optional-environment-files-independently.md) (medium), assignee `lead`
 - [0074 Bound remote specification downloads](0074-bound-remote-specification-downloads.md) (medium), assignee `lead`
+- [0075 Limit reconciliation reads to requested relationships](0075-limit-reconciliation-reads-to-requested-relationships.md) (medium), assignee `lead`
+- [0076 Honor standalone relationship selectors](0076-honor-standalone-relationship-selectors.md) (medium), assignee `lead`
+- [0077 Avoid repeated full scans for parent and membership names](0077-avoid-repeated-full-scans-for-parent-and-membership-names.md) (medium), assignee `lead`
 - [0078 Publish one specification to all MCP tools](0078-publish-one-specification-to-all-mcp-tools.md) (medium), assignee `lead`
 - [0079 Use the same request checks before and during invocation](0079-use-the-same-request-checks-before-and-during-invocation.md) (medium), assignee `lead`
 - [0080 Enforce declared constraints on supplied request values](0080-enforce-declared-constraints-on-supplied-request-values.md) (medium), assignee `lead`
 - [0081 Preserve response bytes and invocation errors](0081-preserve-response-bytes-and-invocation-errors.md) (medium), assignee `lead`
 - [0082 Preserve password bytes and identify rejected logins](0082-preserve-password-bytes-and-identify-rejected-logins.md) (medium), assignee `lead`
+- [0083 Set the expiry of client credentials tokens](0083-set-the-expiry-of-client-credentials-tokens.md) (medium), assignee `lead`
+- [0084 Propagate table flush failures and print the summary first](0084-propagate-table-flush-failures-and-print-the-summary-first.md) (medium), assignee `lead`
+- [0085 Allow invocation of verbs declared in an extended spec](0085-allow-invocation-of-verbs-declared-in-an-extended-spec.md) (medium), assignee `lead`
+- [0086 Run the version command without a specification](0086-run-the-version-command-without-a-specification.md) (medium), assignee `lead`
+- [0087 Report only generated realm settings](0087-report-only-generated-realm-settings.md) (medium), assignee `lead`
+- [0088 Reuse the loaded specification during generation](0088-reuse-the-loaded-specification-during-generation.md) (low), assignee `lead`
+- [0089 Avoid restarting filename suffix searches](0089-avoid-restarting-filename-suffix-searches.md) (low), assignee `lead`
 
 The next issue number is `0090`.
 

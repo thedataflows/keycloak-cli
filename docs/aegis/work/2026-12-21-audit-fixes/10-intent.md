@@ -59,7 +59,7 @@ The lead plans nine batches. The lead can change them after the RED results. Eac
 | 8 | 0077 0084 0085 0087 |
 | 9 | 0086 0088 0089 |
 
-The batches hold 6, 6, 6, 6, 6, 6, 6, 4 and 3 issues. The sum is 49, and each issue appears once. Batches 1–6 are `in-progress` with assignee `lead`. Batches 7–9 are `open`. Code and tests are committed only for 0067, 0047, 0056 and 0074; no issue is closed.
+Each of the 49 issues appears once. All are `in-progress` with assignee `lead`. Batches 7–9 start with acceptance tests for the remaining 13 issues.
 
 For each batch, work in this order:
 
@@ -67,7 +67,7 @@ For each batch, work in this order:
 2. Production fix. Tests stay unchanged unless review proves them wrong.
 3. After the last batch: independent `verification-before-completion` and `ponytail-review` agents. They did not write the code under review.
 
-Batches can overlap for read-only work and independent tests. For batch 5, add tests only after the batch 4 runner takes its source snapshot. For batch 6, add tests only after the batch 5 tests are written. Do not test a file that another agent is changing. Test files and production files use disjoint scopes. Production fixes follow the owner groups. See the [checkpoint](20-checkpoint.md) for current work.
+Batches can overlap for read-only work and independent tests. Do not test a file that another agent is changing. Test files and production files use disjoint scopes. Production fixes follow the owner groups. See the [checkpoint](20-checkpoint.md) for current work.
 
 ## Gates
 

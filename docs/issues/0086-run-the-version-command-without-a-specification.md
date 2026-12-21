@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0086: Run the version command without a specification
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, cli]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#version)
 - **Related code**: [`cmd/root.go:24–29`](../../cmd/root.go#L24-L29), [`cmd/root.go:113–132`](../../cmd/root.go#L113-L132), [`vendor/github.com/alecthomas/kong/kong.go:346–353`](../../vendor/github.com/alecthomas/kong/kong.go#L346-L353), [`vendor/github.com/alecthomas/kong/context.go:250–259`](../../vendor/github.com/alecthomas/kong/context.go#L250-L259), [`cmd/version.go:7–13`](../../cmd/version.go#L7-L13)
 - **Closing commits**: none

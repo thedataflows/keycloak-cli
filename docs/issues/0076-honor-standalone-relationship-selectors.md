@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0076: Honor standalone relationship selectors
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, fetch]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch.go:127–128`](../../pkg/manifest/fetch.go#L127-L128), [`pkg/manifest/fetch.go:235–269`](../../pkg/manifest/fetch.go#L235-L269), [`pkg/manifest/fetch.go:952–967`](../../pkg/manifest/fetch.go#L952-L967), [`pkg/manifest/audit_fetch_test.go:99–107`](../../pkg/manifest/audit_fetch_test.go#L99-L107)
 - **Closing commits**: none

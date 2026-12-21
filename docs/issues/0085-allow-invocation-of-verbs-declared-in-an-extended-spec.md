@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0085: Allow invocation of verbs declared in an extended spec
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, invoke]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`cmd/invoke.go:24–27`](../../cmd/invoke.go#L24-L27), [`cmd/invoke.go:104–115`](../../cmd/invoke.go#L104-L115), [`pkg/kcapi/internal/spec.go:86–106`](../../pkg/kcapi/internal/spec.go#L86-L106), [`pkg/kcapi/invoke.go:408–422`](../../pkg/kcapi/invoke.go#L408-L422)
 - **Closing commits**: none

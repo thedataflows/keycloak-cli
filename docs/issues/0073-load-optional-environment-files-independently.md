@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0073: Load optional environment files independently
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, cli]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`cmd/root.go:99–107`](../../cmd/root.go#L99-L107), [`vendor/github.com/joho/godotenv/godotenv.go:51–60`](../../vendor/github.com/joho/godotenv/godotenv.go#L51-L60)
 - **Closing commits**: none

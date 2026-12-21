@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0087: Report only generated realm settings
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, generate]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#generate)
 - **Related code**: [`cmd/generate.go:34–35`](../../cmd/generate.go#L34-L35), [`pkg/realmgen/internal/generator.go:57–62`](../../pkg/realmgen/internal/generator.go#L57-L62), [`pkg/realmgen/internal/service.go:91–127`](../../pkg/realmgen/internal/service.go#L91-L127)
 - **Closing commits**: none
