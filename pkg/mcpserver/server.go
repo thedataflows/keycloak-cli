@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -135,37 +136,72 @@ type applyOptionsIn struct {
 	Reconcile       bool `json:"reconcile,omitempty"`
 }
 
-// manifestDeps owns the manifest service backing kc_fetch and kc_apply: built
-// once at startup and rebuilt by kc_reload. mu serializes service access —
-// manifest.Service caches identity maps lazily without locking, so concurrent
-// tool calls on one service would race. The kcapi tools stay fully parallel.
-type manifestDeps struct {
-	mu    sync.Mutex
-	build func() (manifest.Service, error)
-	svc   manifest.Service
+// Each call captures one pair before it can queue behind a manifest call.
+type toolSnapshot struct {
+	client *kcapi.Client
+	svc    manifest.Service
 }
 
-func (d *manifestDeps) reload() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+type manifestDeps struct {
+	current  atomic.Pointer[toolSnapshot]
+	mu       sync.Mutex // serialize manifest calls, including across reloads
+	reloadMu sync.Mutex // serialize builders without blocking tool calls
+	build    func() (manifest.Service, error)
+}
+
+func (d *manifestDeps) buildSnapshot(client *kcapi.Client) (*toolSnapshot, error) {
 	svc, err := d.build()
+	if err != nil {
+		return nil, err
+	}
+	// The public builder takes no arguments. Bind the built-in service to
+	// the captured spec even if the builder read a later file revision.
+	if binder, ok := svc.(interface {
+		WithSpec(*kcapi.Spec) (manifest.Service, error)
+	}); ok {
+		svc, err = binder.WithSpec(client.Spec())
+		if err != nil {
+			return nil, err
+		}
+	}
+	if svc == nil || !client.Spec().SameVersion(svc.Spec()) {
+		return nil, errors.New("service did not use the loaded spec")
+	}
+	return &toolSnapshot{client: client, svc: svc}, nil
+}
+
+func (d *manifestDeps) reload(ctx context.Context) error {
+	d.reloadMu.Lock()
+	defer d.reloadMu.Unlock()
+
+	next := d.current.Load().client.Snapshot()
+	if err := next.Reload(ctx); err != nil {
+		return err
+	}
+	snapshot, err := d.buildSnapshot(next)
 	if err != nil {
 		return fmt.Errorf("rebuild manifest service: %w", err)
 	}
-	d.svc = svc
+	d.current.Store(snapshot)
 	return nil
 }
 
 func (d *manifestDeps) fetch(ctx context.Context, q manifest.FetchQuery) (manifest.FetchReport, error) {
+	svc := d.current.Load().svc
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.svc.Fetch(ctx, q)
+	return svc.Fetch(ctx, q)
 }
 
 func (d *manifestDeps) apply(ctx context.Context, resources []manifest.Resource, relationships []manifest.RelationshipOperation, opts manifest.ApplyOptions) (manifest.ApplyReport, error) {
+	svc := d.current.Load().svc
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.svc.Apply(ctx, resources, relationships, opts)
+	// A call can end while it waits for the lock: start no write then.
+	if err := ctx.Err(); err != nil {
+		return manifest.ApplyReport{}, err
+	}
+	return svc.Apply(ctx, resources, relationships, opts)
 }
 
 // New builds the MCP server exposing the kcapi library: the raw client tools
@@ -173,11 +209,12 @@ func (d *manifestDeps) apply(ctx context.Context, resources []manifest.Resource,
 // newManifest (and rebuilt by kc_reload). All tools share the client's spec
 // snapshot; agents pick up spec changes through kc_reload.
 func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*mcp.Server, error) {
-	svc, err := newManifest()
+	deps := &manifestDeps{build: newManifest}
+	initial, err := deps.buildSnapshot(client)
 	if err != nil {
 		return nil, fmt.Errorf("build manifest service: %w", err)
 	}
-	deps := &manifestDeps{build: newManifest, svc: svc}
+	deps.current.Store(initial)
 
 	// The tool catalog is static (kc_reload swaps the spec, not the tools), so
 	// list results may be cached by clients — the 2026-07-28 ttl hint.
@@ -198,7 +235,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if in.Method != "" {
 			filter.Method = kcapi.Verb(in.Method)
 		}
-		ops, err := client.Operations(filter)
+		ops, err := deps.current.Load().client.Operations(filter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -227,7 +264,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if err != nil {
 			return nil, nil, err
 		}
-		view := client.Snapshot()
+		view := deps.current.Load().client.Snapshot()
 		verb, known := callVerb(view, call)
 		if err := confirmGate(in.Confirm, verb, known); err != nil {
 			return nil, nil, err
@@ -239,14 +276,16 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		res := jsonResult(nil) // an empty (204-style) body is null
 		switch {
 		case len(resp.Body) == 0:
-		case resp.IsJSON() || json.Valid(resp.Body):
+		case (resp.IsJSON() || resp.ContentType == "") && json.Valid(resp.Body):
 			res = jsonResult(json.RawMessage(resp.Body))
 		default:
-			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(resp.Body)}}} // not JSON: text as received
+			res = &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(resp.Body)}}} // not JSON or malformed: text as received
 		}
 		if err != nil {
-			// The body does not agree with the spec: return it, then the error.
-			res.Content = append(res.Content, &mcp.TextContent{Text: err.Error()})
+			// The body is malformed or does not agree with the spec: return it,
+			// then the typed error with its kind and the response status.
+			msg := fmt.Sprintf("%v (HTTP %d)", toErrorResult(err), resp.Status)
+			res.Content = append(res.Content, &mcp.TextContent{Text: msg})
 			res.IsError = true
 		}
 		return res, nil, nil
@@ -259,7 +298,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			"identity (username, clientId, role name, realm name). Returns the resource object.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in refIn) (*mcp.CallToolResult, any, error) {
-		node, err := client.Resolve(ctx, kcapi.Ref{Type: in.Type, Name: in.Name, ID: in.ID, Realm: in.Realm})
+		node, err := deps.current.Load().client.Resolve(ctx, kcapi.Ref{Type: in.Type, Name: in.Name, ID: in.ID, Realm: in.Realm})
 		if err != nil {
 			return nil, nil, toErrorResult(err)
 		}
@@ -275,7 +314,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			"A realm node is the graph root: resolve type \"realms\" by realm name, then walk from there.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in neighborsIn) (*mcp.CallToolResult, any, error) {
-		view := client.Snapshot()
+		view := deps.current.Load().client.Snapshot()
 		node, err := view.Resolve(ctx, kcapi.Ref{Type: in.Type, Name: in.Name, ID: in.ID, Realm: in.Realm})
 		if err != nil {
 			return nil, nil, toErrorResult(err)
@@ -299,7 +338,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		if err != nil {
 			return nil, nil, err
 		}
-		view := client.Snapshot()
+		view := deps.current.Load().client.Snapshot()
 		verb, known := callVerb(view, call)
 		if !known || verb != "GET" {
 			return nil, nil, fmt.Errorf(
@@ -307,13 +346,13 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 				verbLabel(verb, known))
 		}
 		items, err := view.ListAll(ctx, call)
-		if err != nil {
+		if err != nil && items == nil {
 			return nil, nil, toErrorResult(err)
 		}
 		if items == nil {
 			items = []json.RawMessage{}
 		}
-		return jsonResult(items), nil, nil
+		return reportResult(items, false, err), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -323,7 +362,7 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			"cascadeOwner, and a display name. Use it to plan kc_resolve/kc_neighbors walks or kc_fetch resource lists.",
 		Annotations: readOnly(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in struct{}) (*mcp.CallToolResult, any, error) {
-		edges := client.Edges()
+		edges := deps.current.Load().client.Edges()
 		if edges == nil {
 			edges = []kcapi.Edge{}
 		}
@@ -366,14 +405,16 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			out.Relationships = []manifest.RelationshipOperation{}
 		}
 		out.Failures = make([]fetchFailureOut, 0, len(report.Failures))
+		failed := false
 		for _, f := range report.Failures {
+			failed = failed || !f.NotFound
 			msg := ""
 			if f.Err != nil {
 				msg = f.Err.Error()
 			}
 			out.Failures = append(out.Failures, fetchFailureOut{Resource: f.Resource, Detail: f.Detail, NotFound: f.NotFound, Error: msg})
 		}
-		return jsonResult(out), nil, nil
+		return reportResult(out, failed, nil), nil, nil
 	})
 
 	// Relationship data is any JSON value at the tool boundary: inference
@@ -409,13 +450,13 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 			ContinueOnError: in.Options.ContinueOnError,
 			Reconcile:       in.Options.Reconcile,
 		})
-		if err != nil {
+		if err != nil && report.Results == nil {
 			return nil, nil, toErrorResult(err)
 		}
 		if report.Results == nil {
 			report.Results = []manifest.ApplyResult{}
 		}
-		return jsonResult(report), nil, nil
+		return reportResult(report, report.Failed > 0, err), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -423,14 +464,8 @@ func New(client *kcapi.Client, newManifest func() (manifest.Service, error)) (*m
 		Description: "Reload the OpenAPI spec from disk — both the raw client and the manifest tools (kc_fetch/kc_apply) pick up the new spec. Call it if the spec file changed since the server started.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in reloadIn) (*mcp.CallToolResult, any, error) {
-		if err := client.Reload(ctx); err != nil {
+		if err := deps.reload(ctx); err != nil {
 			return nil, nil, toErrorResult(err)
-		}
-		if err := deps.reload(); err != nil {
-			// The raw client already serves the new spec; only the manifest
-			// tools kept the old one. Say so — the next kc_reload retries just
-			// the rebuild.
-			return nil, nil, fmt.Errorf("spec reloaded, but %w (manifest tools still serve the old spec)", err)
 		}
 		return jsonResult(map[string]string{"status": "reloaded"}), nil, nil
 	})
@@ -599,6 +634,20 @@ func errorResultf(format string, args ...any) *mcp.CallToolResult {
 	var res mcp.CallToolResult
 	res.SetError(fmt.Errorf(format, args...))
 	return &res
+}
+
+// Returning a handler error would make the SDK replace the report. SetError
+// preserves existing content, so also append the typed error for the caller.
+func reportResult(v any, failed bool, err error) *mcp.CallToolResult {
+	res := jsonResult(v)
+	if err != nil {
+		err = toErrorResult(err)
+		res.SetError(err)
+		res.Content = append(res.Content, &mcp.TextContent{Text: err.Error()})
+	} else if failed {
+		res.IsError = true
+	}
+	return res
 }
 
 // jsonResult marshals v as the tool result's JSON text content.

@@ -51,9 +51,17 @@ func (c *McpCmd) Run(ctx *kong.Context, cli *CLI) error {
 	if err != nil {
 		return err
 	}
-	// The manifest tools (kc_fetch/kc_apply) run on a manifest.Service built
-	// from the same flags as the kcapi client; kc_reload rebuilds it.
-	newManifest := func() (manifest.Service, error) { return cli.adminClient() }
+	// The server binds this service to each new spec on reload. Do not
+	// open the spec path a second time in the manifest builder.
+	svc, err := manifest.NewService(manifest.Config{
+		BaseURL: cli.KeycloakBaseURL,
+		Spec:    client.Spec(),
+		Timeout: cli.effectiveTimeout(),
+	})
+	if err != nil {
+		return err
+	}
+	newManifest := func() (manifest.Service, error) { return svc, nil }
 	if c.Transport == "http" {
 		ln, err := net.Listen("tcp", c.HTTPAddr)
 		if err != nil {
