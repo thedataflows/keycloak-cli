@@ -36,18 +36,13 @@ The table lists only the open issues of this audit. The issues in progress are i
 
 | Issue | Priority | Evidence |
 | --- | --- | --- |
-| [0044 Honor explicit cancellation during manifest writes](0044-honor-explicit-cancellation-during-manifest-writes.md) | high | Source review |
 | [0045 Verify relationship reads and conflicts before reporting success](0045-verify-relationship-reads-and-conflicts-before-reporting-success.md) | high | Source review |
-| [0052 Scope reference discovery by realm and avoid repeated reads](0052-scope-reference-discovery-by-realm-and-avoid-repeated-reads.md) | high | Source review |
 | [0055 Validate deferred realm settings and ambiguous links before preview](0055-validate-deferred-realm-settings-and-ambiguous-links-before-preview.md) | high | Source review |
 | [0059 Propagate parent lookup failures during fetch](0059-propagate-parent-lookup-failures-during-fetch.md) | high | Source review |
-| [0061 Keep relationships of retained objects in the delete plan](0061-keep-relationships-of-retained-objects-in-the-delete-plan.md) | high | Source review |
 | [0062 Resolve updates for named authorization collections](0062-resolve-updates-for-named-authorization-collections.md) | high | Source review |
 | [0063 Respect cancellation and token rotation while waiting for renewal](0063-respect-cancellation-and-token-rotation-while-waiting-for-renewal.md) | high | Source review |
 | [0064 Give each HTTP request its own timeout](0064-give-each-http-request-its-own-timeout.md) | high | Source review |
-| [0065 Keep generated realm and relationship files together](0065-keep-generated-realm-and-relationship-files-together.md) | high | Source review |
 | [0066 Gate container publication on release checks](0066-gate-container-publication-on-release-checks.md) | high | Source review |
-| [0068 Exclude lookup objects from relationship-only comparisons](0068-exclude-lookup-objects-from-relationship-only-comparisons.md) | medium | Source and prior diagnostics |
 | [0069 Compare complete objects in their declared parent scope](0069-compare-complete-objects-in-their-declared-parent-scope.md) | medium | Source review |
 | [0070 Select the correct realm for comparison input](0070-select-the-correct-realm-for-comparison-input.md) | medium | Source review |
 | [0071 Match overlapping duplicate resources without order bias](0071-match-overlapping-duplicate-resources-without-order-bias.md) | medium | Source review |
@@ -57,7 +52,6 @@ The table lists only the open issues of this audit. The issues in progress are i
 | [0076 Honor standalone relationship selectors](0076-honor-standalone-relationship-selectors.md) | medium | Source review |
 | [0077 Avoid repeated full scans for parent and membership names](0077-avoid-repeated-full-scans-for-parent-and-membership-names.md) | medium | Source review |
 | [0078 Publish one specification to all MCP tools](0078-publish-one-specification-to-all-mcp-tools.md) | medium | Source review |
-| [0080 Enforce declared constraints on supplied request values](0080-enforce-declared-constraints-on-supplied-request-values.md) | medium | Source review |
 | [0081 Preserve response bytes and invocation errors](0081-preserve-response-bytes-and-invocation-errors.md) | medium | Source review |
 | [0082 Preserve password bytes and identify rejected logins](0082-preserve-password-bytes-and-identify-rejected-logins.md) | medium | Source review |
 | [0083 Set the expiry of client credentials tokens](0083-set-the-expiry-of-client-credentials-tokens.md) | medium | Source review |
@@ -70,26 +64,32 @@ The table lists only the open issues of this audit. The issues in progress are i
 
 ## In Progress
 
-The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–3 are in progress. Batch 3 is preparing tests only.
+The [work record](../aegis/work/2026-12-21-audit-fixes/10-intent.md) lists the owner groups and batches. Batches 1–4 are in progress. Batch 4 is preparing tests only.
 
 - [0041 Stop writes after failed object lookups](0041-stop-writes-after-failed-object-lookups.md) (high), assignee `lead`
 - [0042 Limit ID replacement to declared references](0042-limit-id-replacement-to-declared-references.md) (high), assignee `lead`
 - [0043 Stop batch writes at the first failure](0043-stop-batch-writes-at-the-first-failure.md) (high), assignee `lead`
+- [0044 Honor explicit cancellation during manifest writes](0044-honor-explicit-cancellation-during-manifest-writes.md) (high), assignee `lead`
 - [0046 Keep directory exports complete and free of stale manifests](0046-keep-directory-exports-complete-and-free-of-stale-manifests.md) (high), assignee `lead`
 - [0047 Preserve unrelated settings when saving tokens](0047-preserve-unrelated-settings-when-saving-tokens.md) (high), assignee `lead`
 - [0048 Keep same-name roles from different parents](0048-keep-same-name-roles-from-different-parents.md) (high), assignee `lead`
 - [0049 Preserve user keys that match write-only field names](0049-preserve-user-keys-that-match-write-only-field-names.md) (high), assignee `lead`
 - [0050 Resolve missing parent and field references in subset exports](0050-resolve-missing-parent-and-field-references-in-subset-exports.md) (high), assignee `lead`
 - [0051 Filter relationship owners without filtering their targets](0051-filter-relationship-owners-without-filtering-their-targets.md) (high), assignee `lead`
+- [0052 Scope reference discovery by realm and avoid repeated reads](0052-scope-reference-discovery-by-realm-and-avoid-repeated-reads.md) (high), assignee `lead`
 - [0053 Validate upload report output before writing to Keycloak](0053-validate-upload-report-output-before-writing-to-keycloak.md) (high), assignee `lead`
 - [0054 Prevent unintended file replacement and report close errors](0054-prevent-unintended-file-replacement-and-report-close-errors.md) (high), assignee `lead`
 - [0056 Accept fetched relationship bodies in MCP apply](0056-accept-fetched-relationship-bodies-in-mcp-apply.md) (high), assignee `lead`
 - [0057 Return partial MCP results with an error indication](0057-return-partial-mcp-results-with-an-error-indication.md) (high), assignee `lead`
 - [0058 Reject malformed or oversized API responses](0058-reject-malformed-or-oversized-api-responses.md) (high), assignee `lead`
 - [0060 Apply the request timeout to automatic token requests](0060-apply-the-request-timeout-to-automatic-token-requests.md) (high), assignee `lead`
+- [0061 Keep relationships of retained objects in the delete plan](0061-keep-relationships-of-retained-objects-in-the-delete-plan.md) (high), assignee `lead`
+- [0065 Keep generated realm and relationship files together](0065-keep-generated-realm-and-relationship-files-together.md) (high), assignee `lead`
 - [0067 Reject live filters that match no subtest](0067-reject-live-filters-that-match-no-subtest.md) (medium), assignee `lead`
+- [0068 Exclude lookup objects from relationship-only comparisons](0068-exclude-lookup-objects-from-relationship-only-comparisons.md) (medium), assignee `lead`
 - [0074 Bound remote specification downloads](0074-bound-remote-specification-downloads.md) (medium), assignee `lead`
 - [0079 Use the same request checks before and during invocation](0079-use-the-same-request-checks-before-and-during-invocation.md) (medium), assignee `lead`
+- [0080 Enforce declared constraints on supplied request values](0080-enforce-declared-constraints-on-supplied-request-values.md) (medium), assignee `lead`
 
 The next issue number is `0090`.
 

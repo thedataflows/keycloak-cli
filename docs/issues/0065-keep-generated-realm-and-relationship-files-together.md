@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0065: Keep generated realm and relationship files together
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, generate]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#generate)
 - **Related code**: [`cmd/generate.go:68–87`](../../cmd/generate.go#L68-L87), [`cmd/generate.go:127–145`](../../cmd/generate.go#L127-L145)
 - **Closing commits**: none

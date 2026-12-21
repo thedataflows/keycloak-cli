@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0044: Honor explicit cancellation during manifest writes
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#global-flags)
 - **Related code**: [`pkg/manifest/apply.go:1747–1759`](../../pkg/manifest/apply.go#L1747-L1759), [`pkg/manifest/apply.go:730–783`](../../pkg/manifest/apply.go#L730-L783), [`pkg/manifest/apply.go:608–609`](../../pkg/manifest/apply.go#L608-L609), [`pkg/manifest/apply_internal_test.go:124–144`](../../pkg/manifest/apply_internal_test.go#L124-L144), [`pkg/mcpserver/server.go:157–167`](../../pkg/mcpserver/server.go#L157-L167)
 - **Closing commits**: none

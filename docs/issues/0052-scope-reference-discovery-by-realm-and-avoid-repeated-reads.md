@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0052: Scope reference discovery by realm and avoid repeated reads
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, export]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/references.go:30–82`](../../pkg/manifest/references.go#L30-L82), [`pkg/manifest/references.go:103–135`](../../pkg/manifest/references.go#L103-L135), [`pkg/manifest/fetch.go:1070–1079`](../../pkg/manifest/fetch.go#L1070-L1079), [`pkg/manifest/manifest.go:241–255`](../../pkg/manifest/manifest.go#L241-L255)
 - **Closing commits**: none

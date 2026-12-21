@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0080: Enforce declared constraints on supplied request values
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, kcapi]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0001](../adr/0001-spec-driven-dynamic-api-access.md)
 - **Related code**: [`pkg/kcapi/contracts.go:566–591`](../../pkg/kcapi/contracts.go#L566-L591), [`pkg/kcapi/contracts.go:819–833`](../../pkg/kcapi/contracts.go#L819-L833), [`pkg/kcapi/invoke.go:329–356`](../../pkg/kcapi/invoke.go#L329-L356), [`pkg/kcapi/invoke.go:574–597`](../../pkg/kcapi/invoke.go#L574-L597), [`keycloak-oapi/26.7.4.spec.json:16078–16085`](../../keycloak-oapi/26.7.4.spec.json#L16078-L16085), [`keycloak-oapi/26.7.4.spec.json:16130–16143`](../../keycloak-oapi/26.7.4.spec.json#L16130-L16143), [`keycloak-oapi/26.7.4.spec.json:22182–22188`](../../keycloak-oapi/26.7.4.spec.json#L22182-L22188)
 - **Closing commits**: none

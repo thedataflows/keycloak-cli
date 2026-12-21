@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0068: Exclude lookup objects from relationship-only comparisons
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, compare]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#three-findings-from-the-original-reviewer-reports), [Command reference](../../README.md#compare)
 - **Related code**: [`pkg/manifest/compare.go:39–67`](../../pkg/manifest/compare.go#L39-L67), [`pkg/manifest/compare.go:74–92`](../../pkg/manifest/compare.go#L74-L92), [`cmd/compare.go:49–59`](../../cmd/compare.go#L49-L59)
 - **Closing commits**: none
