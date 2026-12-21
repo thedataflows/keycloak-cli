@@ -6,18 +6,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 	"github.com/thedataflows/keycloak-cli/pkg/manifest"
 )
 
 type fakeGenerator struct {
 	bundle generatedBundle
 	err    error
-	path   string
+	spec   *kcapi.Spec
 	seen   Options
 }
 
-func (f *fakeGenerator) GenerateBundle(specPath string, options Options) (generatedBundle, error) {
-	f.path = specPath
+func (f *fakeGenerator) GenerateBundle(spec *kcapi.Spec, options Options) (generatedBundle, error) {
+	f.spec = spec
 	f.seen = options
 	return f.bundle, f.err
 }
@@ -37,5 +38,6 @@ func TestServiceGenerateUsesGeneratorBoundary(t *testing.T) {
 	require.Len(t, result.Relationships, 1)
 	assert.Equal(t, "demo", fake.seen.Realm)
 	assert.Equal(t, 2, fake.seen.WithUsers)
-	assert.Equal(t, testutil.KeycloakSpecPath(t), fake.path)
+	assert.NotNil(t, fake.spec)
+	assert.Equal(t, testutil.KeycloakSpecPath(t), result.Summary.SpecPath)
 }

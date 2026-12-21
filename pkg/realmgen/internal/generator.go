@@ -21,20 +21,15 @@ type generatedBundle struct {
 }
 
 type bundleGenerator interface {
-	GenerateBundle(specPath string, options Options) (generatedBundle, error)
+	GenerateBundle(spec *kcapi.Spec, options Options) (generatedBundle, error)
 }
 
 type nativeGenerator struct{}
 
-func (nativeGenerator) GenerateBundle(specPath string, options Options) (generatedBundle, error) {
+func (nativeGenerator) GenerateBundle(spec *kcapi.Spec, options Options) (generatedBundle, error) {
 	bundle := generatedBundle{
 		Resources:     make([]manifest.Resource, 0),
 		Relationships: make([]manifest.RelationshipOperation, 0),
-	}
-
-	spec, err := kcapi.NewSpec(specPath)
-	if err != nil {
-		return generatedBundle{}, fmt.Errorf("load spec: %w", err)
 	}
 
 	realm := manifest.Resource{

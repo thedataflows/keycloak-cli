@@ -68,7 +68,7 @@ func (s *Service) Generate(specPath string, options Options) (Result, error) {
 	}
 
 	resourceCounts := buildResourceCounts(options)
-	bundle, err := s.generator.GenerateBundle(resolvedSpecPath, options)
+	bundle, err := s.generator.GenerateBundle(spec, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -97,6 +97,14 @@ func validateOptions(options Options) error {
 		if count < 0 {
 			return fmt.Errorf("resource counts must be non-negative")
 		}
+	}
+
+	// The generator writes each realm setting at most once.
+	if options.WithPasswordPolicies > 1 {
+		return fmt.Errorf("password policies must be 0 or 1")
+	}
+	if options.WithSecurityDefenses > 1 {
+		return fmt.Errorf("security defenses must be 0 or 1")
 	}
 
 	return nil

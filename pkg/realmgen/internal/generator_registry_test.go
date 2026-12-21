@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
 )
 
 // ADR 0005: the generator takes its relationship templates from the registry
@@ -18,7 +19,9 @@ func TestGenerateBundleTakesRelationshipsFromRegistryKinds(t *testing.T) {
 	bundledPath := testutil.KeycloakSpecPath(t)
 	options := Options{Realm: "demo", WithUsers: 2, WithGroups: 1, WithRoles: 1, WithOrganizations: 1}
 	kinds := func(specPath string) map[string]int {
-		bundle, err := nativeGenerator{}.GenerateBundle(specPath, options)
+		spec, err := kcapi.NewSpec(specPath)
+		require.NoError(t, err)
+		bundle, err := nativeGenerator{}.GenerateBundle(spec, options)
 		require.NoError(t, err)
 		counts := make(map[string]int)
 		for _, relationship := range bundle.Relationships {
