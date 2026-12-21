@@ -67,11 +67,15 @@ For each batch, work in this order:
 2. Production fix. Tests stay unchanged unless review proves them wrong.
 3. After the last batch: independent `verification-before-completion` and `ponytail-review` agents. They did not write the code under review.
 
-Batch 1 is in the test-only step. Issue 0067 (batch 2) started early: the lead runs a guarded negative live selector scenario as an independent RED exercise. The rest of batch 2 waits for batch 1.
+Batch 1 is in the test-only step. Issue 0067 (batch 2) started early: the lead runs a guarded negative live selector scenario as an independent RED exercise. Batch 2 tests can start before the first GREEN of batch 1, after the RED snapshot, if they do not test a file that is moving and do not change the same production file. Batches can overlap in read-only work and in independent test-only files. Production fixes still follow the owner groups.
 
 ## Gates
 
-Only the lead runs checks. No other agent runs Go, builds, tests, mise, Dagger or Podman. The lead runs `unit`, `adr`, `race`, `e2e` and `e2e-2662` one at a time through `mise run ci:test` with `CI_MEMORY=1984m` and swap off. A failed memory or swap check stops the run. A suite that did not run is not evidence. No push, no network use and no new dependency.
+Only the lead runs checks. No other agent runs Go, builds, tests, mise, Dagger or Podman. The lead runs `unit`, `adr`, `race`, `e2e` and `e2e-2662` one at a time with `CI_MEMORY=1984m` and swap off. The runner call is `PATH=/home/cri/.local/share/mise/installs/http-dagger/1.0.0-beta.32:/home/cri/.local/share/mise/installs/go/1.27.5/bin:$PATH CI_MEMORY=1984m bash mise-tasks/ci/test.sh SUITE`. Do not use the automatic mise cleanup. A failed memory or swap check stops the run. A suite that did not run is not evidence. No push, no network use and no new dependency.
+
+## Architecture decision
+
+Use the existing [ADRs](../../../adr/index.md) 0001–0005. The issues approve the changes they need, within their own scope. This includes the schema correction of issue 0056. No ADR changes and no data migration.
 
 ## Architecture review triggers
 
@@ -85,11 +89,11 @@ Stop and ask the lead before work continues if a fix needs one of these:
 
 ## Rollback
 
-All work is in git commits, with no push. Revert one code commit per group to undo it. A revert of a closing commit restores the issue files. The work needs no data migration. Stop and ask before any change that a revert cannot undo, such as a token file migration.
+All work is in git commits, with no push. Revert one code commit per group to undo it. To restore deleted issue files, revert the deletion commit. To restore the `open` or `in-progress` status, also revert the closing commit before it. The work needs no data migration. Stop and ask before any change that a revert cannot undo, such as a token file migration.
 
 ## Status lifecycle
 
-1. `open` to `in-progress` with assignee `lead`, when the work on the issue starts. Done in the ledger for batch 1 and for 0067.
+1. `open` to `in-progress` with assignee `lead`, when the work on the issue starts. Done in the ledger for batch 1 and for batch 2 (0042, 0049, 0050, 0053, 0060, 0067).
 2. Commit the implemented code and tests. Do not change issue status in that commit.
 3. Close only issues with proof. In a closing commit, set the status `done` and write the hash of the code commit in **Closing commits**. An issue without a passing test for each criterion stays `in-progress`.
 4. In a separate commit, delete the done issue files and add each number, title and test to the ledger (see [conventions](../../../issues/issues-conventions.md#lifecycle)). Never reuse a number.

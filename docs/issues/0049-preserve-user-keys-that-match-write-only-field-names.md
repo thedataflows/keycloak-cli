@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0049: Preserve user keys that match write-only field names
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, export]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/kcapi/field_overrides.go:29–45`](../../pkg/kcapi/field_overrides.go#L29-L45), [`pkg/kcapi/knowledge.go:221–228`](../../pkg/kcapi/knowledge.go#L221-L228), [`pkg/kcapi/identity.go:75–84`](../../pkg/kcapi/identity.go#L75-L84), [`pkg/manifest/manifest.go:264–269`](../../pkg/manifest/manifest.go#L264-L269), [`pkg/manifest/apply.go:835–851`](../../pkg/manifest/apply.go#L835-L851), [`pkg/manifest/apply.go:1703–1726`](../../pkg/manifest/apply.go#L1703-L1726), [`keycloak-oapi/26.7.4.spec.json:23052–23060`](../../keycloak-oapi/26.7.4.spec.json#L23052-L23060)
 - **Closing commits**: none

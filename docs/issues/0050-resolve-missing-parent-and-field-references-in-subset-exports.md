@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0050: Resolve missing parent and field references in subset exports
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, export]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md), [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch.go:282–323`](../../pkg/manifest/fetch.go#L282-L323), [`pkg/manifest/fetch.go:365–376`](../../pkg/manifest/fetch.go#L365-L376), [`pkg/manifest/fetch.go:534–569`](../../pkg/manifest/fetch.go#L534-L569), [`pkg/kcapi/field_rules.go:154–157`](../../pkg/kcapi/field_rules.go#L154-L157), [`pkg/manifest/manifest.go:345–368`](../../pkg/manifest/manifest.go#L345-L368)
 - **Closing commits**: none

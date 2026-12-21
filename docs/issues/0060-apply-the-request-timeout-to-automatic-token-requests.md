@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0060: Apply the request timeout to automatic token requests
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, auth]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#three-findings-from-the-original-reviewer-reports), [Command reference](../../README.md#global-flags)
 - **Related code**: [`pkg/kcapi/runtime.go:67–84`](../../pkg/kcapi/runtime.go#L67-L84), [`pkg/kcapi/invoke.go:152–157`](../../pkg/kcapi/invoke.go#L152-L157), [`pkg/auth/internal/service.go:168–179`](../../pkg/auth/internal/service.go#L168-L179), [`cmd/invoke.go:64–65`](../../cmd/invoke.go#L64-L65)
 - **Closing commits**: none

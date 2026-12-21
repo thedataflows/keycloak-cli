@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0053: Validate upload report output before writing to Keycloak
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, upload]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Diagnostic record](../aegis/work/2026-12-20-followups/audit-observations.md#three-findings-from-the-original-reviewer-reports), [Command reference](../../README.md#upload)
 - **Related code**: [`cmd/upload.go:40–61`](../../cmd/upload.go#L40-L61), [`pkg/output/output.go:24–52`](../../pkg/output/output.go#L24-L52)
 - **Closing commits**: none

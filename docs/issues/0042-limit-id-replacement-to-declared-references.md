@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0042: Limit ID replacement to declared references
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0003](../adr/0003-idempotent-export-import-round-trip.md)
 - **Related code**: [`pkg/manifest/apply.go:135–136`](../../pkg/manifest/apply.go#L135-L136), [`pkg/manifest/apply.go:666–670`](../../pkg/manifest/apply.go#L666-L670), [`pkg/manifest/apply.go:1761–1814`](../../pkg/manifest/apply.go#L1761-L1814), [`pkg/manifest/admin_test.go:550–599`](../../pkg/manifest/admin_test.go#L550-L599), [`pkg/manifest/apply.go:1101–1110`](../../pkg/manifest/apply.go#L1101-L1110)
 - **Closing commits**: none
