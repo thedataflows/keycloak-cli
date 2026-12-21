@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0059: Propagate parent lookup failures during fetch
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, fetch]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#fetch)
 - **Related code**: [`pkg/manifest/fetch.go:634–655`](../../pkg/manifest/fetch.go#L634-L655), [`pkg/manifest/fetch.go:704–708`](../../pkg/manifest/fetch.go#L704-L708), [`pkg/manifest/fetch.go:765–783`](../../pkg/manifest/fetch.go#L765-L783), [`cmd/fetch.go:62–87`](../../cmd/fetch.go#L62-L87)
 - **Closing commits**: none

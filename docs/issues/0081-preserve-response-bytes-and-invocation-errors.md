@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0081: Preserve response bytes and invocation errors
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: medium
 - **Labels**: [audit, invoke]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#invoke)
 - **Related code**: [`cmd/invoke.go:68–87`](../../cmd/invoke.go#L68-L87), [`pkg/mcpserver/server.go:233–249`](../../pkg/mcpserver/server.go#L233-L249), [`pkg/mcpserver/server.go:517–523`](../../pkg/mcpserver/server.go#L517-L523), [`pkg/mcpserver/server.go:591–598`](../../pkg/mcpserver/server.go#L591-L598), [`pkg/kcapi/invoke.go:173–181`](../../pkg/kcapi/invoke.go#L173-L181), [`pkg/output/output.go:55–61`](../../pkg/output/output.go#L55-L61)
 - **Closing commits**: none

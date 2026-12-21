@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0045: Verify relationship reads and conflicts before reporting success
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [ADR 0002](../adr/0002-idempotent-apply-explicit-delete.md), [Command reference](../../README.md#upload)
 - **Related code**: [`pkg/manifest/apply.go:540–555`](../../pkg/manifest/apply.go#L540-L555), [`pkg/manifest/apply.go:600–632`](../../pkg/manifest/apply.go#L600-L632), [`pkg/manifest/fetch_relationships.go:102–109`](../../pkg/manifest/fetch_relationships.go#L102-L109), [`pkg/manifest/admin_test.go:101–124`](../../pkg/manifest/admin_test.go#L101-L124)
 - **Closing commits**: none

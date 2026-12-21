@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0063: Respect cancellation and token rotation while waiting for renewal
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, auth]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#environment-setup)
 - **Related code**: [`pkg/auth/internal/service.go:148–186`](../../pkg/auth/internal/service.go#L148-L186), [`pkg/auth/internal/envfile.go:15–24`](../../pkg/auth/internal/envfile.go#L15-L24), [`pkg/auth/internal/lock_unix.go:10–12`](../../pkg/auth/internal/lock_unix.go#L10-L12), [`pkg/kcapi/runtime.go:78–84`](../../pkg/kcapi/runtime.go#L78-L84), [`pkg/auth/internal/audit_renewal_test.go:19–57`](../../pkg/auth/internal/audit_renewal_test.go#L19-L57)
 - **Closing commits**: none

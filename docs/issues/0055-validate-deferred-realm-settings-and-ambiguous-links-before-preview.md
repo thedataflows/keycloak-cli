@@ -9,10 +9,10 @@ timestamp: 2026-12-21T00:00:00Z
 # ISSUE 0055: Validate deferred realm settings and ambiguous links before preview
 
 - **Type**: bug
-- **Status**: open
+- **Status**: in-progress
 - **Priority**: high
 - **Labels**: [audit, apply]
-- **Assignee**: none
+- **Assignee**: lead
 - **Related**: [Command reference](../../README.md#upload)
 - **Related code**: [`pkg/manifest/apply.go:68–111`](../../pkg/manifest/apply.go#L68-L111), [`pkg/manifest/apply.go:587–600`](../../pkg/manifest/apply.go#L587-L600), [`pkg/manifest/apply.go:227–238`](../../pkg/manifest/apply.go#L227-L238), [`pkg/manifest/references.go:333–345`](../../pkg/manifest/references.go#L333-L345), [`pkg/manifest/references.go:378–383`](../../pkg/manifest/references.go#L378-L383), [`pkg/kcapi/field_rules.go:173–184`](../../pkg/kcapi/field_rules.go#L173-L184)
 - **Closing commits**: none

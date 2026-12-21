@@ -12,9 +12,8 @@ Baseline: clean `main` at `1595d20`. See the [intent](10-intent.md) for groups, 
 
 ## State
 
-- At `5dd6261` on `main`, the 0067 guard is committed. Batches 1–3 are `in-progress` with assignee `lead`. All other issues, including 0039, remain `open`. No issue is closed.
-- Batch 1: production fixes are underway (tasks 182–187). Batch 2: the lead started the guarded unit baseline with all eleven tests. The result in `tmp/audit49-red-b2.log` is unchecked.
-- Batch 3: prepare tests only for 0043, 0051, 0054, 0057, 0074 and 0079.
+- `566f9f3` on `main` records the plan through batch 4. In the working tree, batches 1–5 are `in-progress` with assignee `lead`. Batches 6–9 remain `open`. No audit issue is closed.
+- At handoff, the guarded batch 4 RED run was under way (`tmp/audit49-red-b4.log`). Tasks 234–235 cover independent verification and review of the changes since `566f9f3`.
 - Keep the existing ADRs. The 0056 schema correction is in scope. No migration or ADR change.
 
 ## 0067 live guard
@@ -36,12 +35,6 @@ The guarded unit run exited 1 with exactly six new failures, as expected. These 
 | 0056 | 82143 | MCP arguments rejected a fetched relationship body. |
 | 0046 | 82232 | Directory exports were partial or retained stale files. |
 
-## Next
-
-1. Before automatic resume, recheck outstanding tasks, jobs, branch, HEAD, working tree and logs. Inspect the batch 2 baseline before starting those fixes.
-2. Use `git --no-pager`. Only the lead runs checks, one at a time with the [guarded runner](10-intent.md#gates). Record final results in `90-evidence.md`.
-3. Follow the [batch order](10-intent.md#batches). Keep each issue, including 0067, in progress until final evidence covers every acceptance criterion.
-
 ## Risks
 
 - Several issues name the same file. Obey the group ownership in the [intent](10-intent.md#owner-groups).
@@ -55,23 +48,12 @@ The guarded unit run exited 1 with exactly six new failures, as expected. These 
 - Batch 2 RED: exactly 11 tests failed as expected. All six batch 1 failures recurred, plus 0053, 0060, 0042, 0049 and 0050 (`tmp/audit49-red-b2.log:1–2,47,86,48709,49818,49988,83164`).
 - After the batch 1 changes, none of the six initial failures recurred. The five batch 2 tests still failed. The existing `TestUploadCmdRun_ForceKeepsOldOutputDuringRequests` also failed unexpectedly (`tmp/audit49-green-b1.log:34,141,277–282,47083,47793,47962,79704–79710,79758`). Batch 1 remains unverified.
 
-### Commits and status
-
-No issue is closed. Issue budgets are unchanged.
+### Earlier changes
 
 - Commits through `60173ca`: 0067 code and test `5dd6261`; 0047 code and test `8429f73`; 0056 code and test `60173ca`.
-- Existing failed baseline: the whole suite failed while the next cases were RED (`tmp/audit49-green-b1.log`).
-- 0047: `pkg/auth/internal` passed (`tmp/audit49-green-b1.log:290`). 0056: `pkg/mcpserver` passed (same log, line 79705). Tasks 196 and 197 reviewed both without outstanding defects. Both stay open.
-- 0041, 0046, 0048 and 0058: pending the follow-up reviewer tests 204 and 206–209.
-- 0043, 0051, 0054, 0057, 0074 and 0079: tests are in the red-b3 unit run.
-- 0060: in progress.
+- 0047: `pkg/auth/internal` passed (`tmp/audit49-green-b1.log:290`). 0056: `pkg/mcpserver` passed (same log, line 79705). Tasks 196 and 197 reviewed both without outstanding defects.
+- The existing `cmd` upload fixture and the 0053 mocks now return `404` for a missing user and `[]` for an empty collection on `GET`. Both positive controls can reach `POST`.
 - Docs: README `fetch` output (0046), token save (0047) and `kc_apply` (0056), and `docs/design/mcp-server.md`. The text describes the code and does not claim completion. 0046 directory export rules are in the README: use a new directory, or one that holds exactly the same set when you use `--force`. No promise of rollback after a crash.
-
-### Next checks
-
-1. Correct both upload fixtures (task 198). The existing test and `TestAudit0053UploadReport` returned `[]` for a single-user GET. The client correctly rejected it. Return 404 for the missing user and keep `[]` for the empty collection.
-2. Review batch 1 (tasks 196–197). Test that forced directory export preserves mode `0600` on replacement (0046, task 204). The lead must repeat the guarded check.
-3. Implement batch 2 fixes (tasks 199–203). Check the batch 3 acceptance tests (tasks 189–194) in a guarded RED run before implementation.
 
 ## Batch 3 RED and first review: intermediate results
 
@@ -81,4 +63,13 @@ Both guarded unit runs exited 1 with `oom=0` and `oom_kill=0` (`tmp/audit49-red-
 - `tmp/audit49-red-review1.log`: 0041 sent `DELETE` after only the parent lookup failed (line 47329). 0048 omitted a role whose name matched its ID (48512). 0058 accepted malformed raw JSON (312). 0054 overwrote the winning directory in both collision tests (80671, 80695). Tasks 214–217 cover these fixes.
 - 0060: grant requests timed out, but the test checked cancellation before the server recorded it (`tmp/audit49-red-review1.log:135,150,165`). Task 222 changes only test synchronization.
 
-Batches 1–4 are `in-progress` with assignee `lead`. Prepare tests only for batch 4 (0044, 0052, 0061, 0065, 0068, 0080).
+## Follow-up unit runs
+
+Both guarded runs exited 1 without an OOM event. They predate later changes for 0050 and 0053.
+
+- `tmp/audit49-green-transport.log:1–2,80261,80381`: `pkg/mcpserver` passed. The expected acceptance failures caused the nonzero exit.
+- `tmp/audit49-green-review1.log:390,80916,80968`: `pkg/kcapi` and `pkg/output` passed, including 0058, 0074, 0079 and the file mode and collision controls. Only the 12 expected acceptance tests in `cmd`, `pkg/manifest` and `pkg/mcpserver` failed.
+
+## Next
+
+On resume, check the branch, HEAD, working tree, jobs and tasks. Review the batch 4 RED log and findings from tasks 234–235 before the next fixes. After the runner takes its source snapshot, prepare tests only for batch 5 (0045, 0055, 0059, 0063, 0069, 0081). Only the lead runs checks, one at a time with the [guarded runner](10-intent.md#gates) and swap off.

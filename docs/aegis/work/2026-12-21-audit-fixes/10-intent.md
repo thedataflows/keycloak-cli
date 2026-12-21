@@ -67,7 +67,7 @@ For each batch, work in this order:
 2. Production fix. Tests stay unchanged unless review proves them wrong.
 3. After the last batch: independent `verification-before-completion` and `ponytail-review` agents. They did not write the code under review.
 
-Batches can overlap for read-only work and independent tests. Do not test a file that another agent is changing. Production fixes follow the owner groups. See the [checkpoint](20-checkpoint.md) for current work.
+Batches can overlap for read-only work and independent tests. For batch 5, add tests only after the batch 4 runner takes its source snapshot. Do not test a file that another agent is changing. Production fixes follow the owner groups. See the [checkpoint](20-checkpoint.md) for current work.
 
 ## Gates
 
