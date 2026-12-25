@@ -12,7 +12,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi/internal"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi/internal"
 )
 
 // ResourceIdentity describes how a resource type is identified in manifests and URLs.

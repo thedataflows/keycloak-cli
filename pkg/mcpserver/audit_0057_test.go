@@ -12,8 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // audit0057CreatedID is the id that the fake sends in the Location header of a

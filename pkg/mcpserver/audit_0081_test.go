@@ -10,8 +10,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // TestAudit0081KcInvokePreservesResponseTextAndErrors (ISSUE 0081): through a

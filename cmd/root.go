@@ -13,8 +13,8 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 const (

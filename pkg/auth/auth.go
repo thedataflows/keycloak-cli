@@ -3,7 +3,7 @@ package auth
 import (
 	"context"
 
-	"github.com/thedataflows/keycloak-cli/pkg/auth/internal"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth/internal"
 	"golang.org/x/oauth2"
 )
 

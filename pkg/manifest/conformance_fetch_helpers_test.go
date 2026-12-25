@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // specShapedServer answers each GET with a small body of the shape that the

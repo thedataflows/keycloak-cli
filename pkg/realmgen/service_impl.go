@@ -1,6 +1,6 @@
 package realmgen
 
-import "github.com/thedataflows/keycloak-cli/pkg/realmgen/internal"
+import "github.com/thedataflows/keycloak-cli/v2/pkg/realmgen/internal"
 
 type service struct {
 	inner *internal.Service

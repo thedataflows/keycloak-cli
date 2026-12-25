@@ -3,7 +3,7 @@
 
 package index
 
-import "go.yaml.in/yaml/v4"
+import "github.com/pb33f/go-yaml"
 
 type relativeWalkState struct {
 	foundRelatives map[string]bool
@@ -29,8 +29,15 @@ func newRelativeWalkState(
 	}
 }
 
-func (state relativeWalkState) withNodeBase(resolver *Resolver, node *yaml.Node) relativeWalkState {
-	state.schemaIDBase = resolver.resolveSchemaIdBase(state.schemaIDBase, node)
+func (state relativeWalkState) withNodeBase(resolver *Resolver, ref *Reference, node *yaml.Node) relativeWalkState {
+	// A registry lookup already resolved the resource root's $id. A fragment
+	// within that resource still needs to apply its own relative $id.
+	if state.depth == 0 && state.schemaIDBase != "" && ref != nil && ref.Index != nil {
+		if entry := ref.Index.GetSchemaById(state.schemaIDBase); entry != nil && entry.SchemaNode == node {
+			return state
+		}
+	}
+	state.schemaIDBase = resolver.resolveSchemaIdBase(state.schemaIDBase, node, ref)
 	return state
 }
 

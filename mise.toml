@@ -12,7 +12,5 @@ go = '1.27'
 ## https://github.com/JohannesKaufmann/html-to-markdown/releases
 "github:JohannesKaufmann/html-to-markdown" = "latest"
 
-## The task ci:test (mise-tasks/ci/test.sh) runs all tests through Dagger in a container with a memory limit.
-## Keep the version equal to dagger.io/dagger in ci/go.mod; tags: https://github.com/dagger/dagger/tags
-## The 1.0 betas have no GitHub release assets, so the registry pin ("dagger") cannot install them.
-"http:dagger" = { version = "1.0.0-beta.32", platforms = { linux-x64 = { url = "https://dl.dagger.io/dagger/releases/{{ version }}/dagger_v{{ version }}_linux_amd64.tar.gz" } } }
+## https://github.com/dagger/dagger/releases
+"dagger" = "1"

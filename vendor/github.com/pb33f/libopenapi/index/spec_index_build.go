@@ -11,7 +11,7 @@ import (
 	"sort"
 	"sync"
 
-	"go.yaml.in/yaml/v4"
+	"github.com/pb33f/go-yaml"
 )
 
 const (
@@ -47,6 +47,18 @@ func NewSpecIndexWithConfig(rootNode *yaml.Node, config *SpecIndexConfig) *SpecI
 	return NewSpecIndexWithConfigAndContext(context.Background(), rootNode, config)
 }
 
+// NewSchemaIndex retains a standalone schema source. Its loader registers only
+// schema-bearing positions, since arbitrary instance data can also contain $ref.
+func NewSchemaIndex(rootNode *yaml.Node, config *SpecIndexConfig) *SpecIndex {
+	idx := NewSpecIndexWithConfig(nil, config)
+	idx.root = rootNode
+	if rootNode != nil && (rootNode.Kind != yaml.DocumentNode || len(rootNode.Content) > 0) {
+		idx.nodeMapCompleted = make(chan struct{})
+		idx.MapNodes(rootNode)
+	}
+	return idx
+}
+
 // NewSpecIndex creates a new SpecIndex with default configuration from the given root YAML node.
 func NewSpecIndex(rootNode *yaml.Node) *SpecIndex {
 	index := new(SpecIndex)
@@ -62,7 +74,11 @@ func createNewIndex(ctx context.Context, rootNode *yaml.Node, index *SpecIndex, 
 		return index
 	}
 	index.nodeMapCompleted = make(chan struct{})
-	go index.MapNodes(rootNode)
+	if index.smallDocument() {
+		index.MapNodes(rootNode)
+	} else {
+		go index.MapNodes(rootNode)
+	}
 
 	index.cache = new(sync.Map)
 	results := index.ExtractRefs(ctx, index.root.Content[0], index.root, []string{}, 0, false, "")
@@ -103,34 +119,49 @@ func createNewIndex(ctx context.Context, rootNode *yaml.Node, index *SpecIndex, 
 	return index
 }
 
-// BuildIndex runs all count and extraction functions concurrently to populate the index.
+// Keep the two ordered passes, but avoid scheduling workers for a few KB
+// of input. Indexes created directly from nodes have no source size hint.
+func (index *SpecIndex) smallDocument() bool {
+	if index.config == nil || index.config.SpecInfo == nil {
+		return false
+	}
+	data := index.config.SpecInfo.SpecBytes
+	return data != nil && len(*data) <= 8192
+}
+
+func (index *SpecIndex) runCounts(counts ...func() int) {
+	if index.smallDocument() {
+		for _, count := range counts {
+			count()
+		}
+		return
+	}
+	var group sync.WaitGroup
+	for _, count := range counts {
+		group.Go(func() { count() })
+	}
+	group.Wait()
+}
+
+// BuildIndex runs count and extraction functions to populate the index.
 // This is called automatically during construction unless AvoidBuildIndex is set in the config.
 func (index *SpecIndex) BuildIndex() {
 	if index.built {
 		return
 	}
-	countFuncs := []func() int{
+	index.runCounts(
 		index.GetOperationCount,
 		index.GetComponentSchemaCount,
 		index.GetGlobalTagsCount,
 		index.GetComponentParameterCount,
 		index.GetOperationsParameterCount,
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(len(countFuncs))
-	runIndexFunction(countFuncs, &wg)
-	wg.Wait()
-
-	countFuncs = []func() int{
+	)
+	index.runCounts(
 		index.GetInlineUniqueParamCount,
 		index.GetOperationTagsCount,
 		index.GetGlobalLinksCount,
 		index.GetGlobalCallbacksCount,
-	}
-	wg.Add(len(countFuncs))
-	runIndexFunction(countFuncs, &wg)
-	wg.Wait()
+	)
 
 	index.GetInlineDuplicateParamCount()
 	index.GetAllDescriptionsCount()

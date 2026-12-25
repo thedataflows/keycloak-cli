@@ -6,8 +6,8 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/rs/zerolog/log"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/pkg/output"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/output"
 )
 
 // GraphCmd inspects the resource graph the loaded spec implies: the

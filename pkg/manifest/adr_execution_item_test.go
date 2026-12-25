@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // The flow list gives execution info. The item GET and POST use the execution

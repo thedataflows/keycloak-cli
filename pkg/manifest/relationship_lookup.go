@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // A name under an owner must never resolve to a realm-level object with

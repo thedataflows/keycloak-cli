@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
 )
 
 // defaultTimeout bounds each Keycloak request when Config.Timeout is unset.

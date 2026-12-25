@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // A lookup that fails with anything but 404 says nothing about existence, so

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // An item-only target can be enumerated by following a registered ID

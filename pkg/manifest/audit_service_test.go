@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 func TestAuditConcurrentServiceIdentity(t *testing.T) {

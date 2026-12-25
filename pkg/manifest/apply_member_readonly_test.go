@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // TestApplySkipsReadOnlyMember pins that a member resource (surfaced read-only by

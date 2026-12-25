@@ -8,10 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
 	"golang.org/x/oauth2"
 
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // recordingAuth captures the arguments passed to AccessToken so tests can

@@ -7,13 +7,12 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"sync"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // Build will perform a number of operations.
@@ -41,20 +40,25 @@ import (
 //   - UnevaluatedProperties
 //   - Anchor
 func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecIndex) error {
+	return s.build(ctx, root, idx, true)
+}
+
+func (s *Schema) build(ctx context.Context, root *yaml.Node, idx *index.SpecIndex, trackNodes bool) error {
 	if root == nil {
 		return fmt.Errorf("cannot build schema from a nil node")
 	}
-	root = utils.NodeAlias(root)
-	utils.CheckForMergeNodes(root)
+	root = utils.ResolveMergeNodes(root)
 
 	s.reference = low.Reference{}
 	s.Reference = &s.reference
-	s.nodeStore = sync.Map{}
-	s.Nodes = &s.nodeStore
-	if root != nil && len(root.Content) > 0 {
-		s.NodeMap.ExtractNodes(root, false)
-	} else if root != nil {
-		s.AddNode(root.Line, root)
+	if trackNodes {
+		s.nodeStore = low.NodeLines{}
+		s.Nodes = &s.nodeStore
+		if root != nil && len(root.Content) > 0 {
+			s.NodeMap.ExtractNodes(root, false)
+		} else if root != nil {
+			s.AddNode(root.Line, root)
+		}
 	}
 	s.Index = idx
 	s.RootNode = root
@@ -70,9 +74,9 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 
 	if !isTransformed {
 		if h, _, _ := utils.IsNodeRefValue(root); h {
-			ref, foundIdx, err, fctx := low.LocateRefNodeWithContext(ctx, root, idx)
+			ref, foundIdx, err, fctx := low.LocateRefEnd(ctx, root, idx, 0)
 			if ref != nil {
-				root = ref
+				root = utils.ResolveMergeNodes(ref)
 				if fctx != nil {
 					ctx = fctx
 					s.context = ctx
@@ -99,11 +103,27 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		}
 	}
 
+	if utils.IsNodeBoolValue(root) {
+		var value bool
+		if err := root.Decode(&value); err != nil {
+			return err
+		}
+		s.BooleanSchema = low.NodeReference[bool]{Value: value, ValueNode: utils.NodeAlias(root)}
+		return nil
+	}
+
 	if err := low.BuildModel(root, s); err != nil {
 		return err
 	}
+	// BooleanSchema describes the root shape, never an object keyword.
+	s.BooleanSchema = low.NodeReference[bool]{}
 
-	s.extractExtensions(root)
+	// A temporary hash needs no empty extension map. For schemas made up
+	// only of simple fields, BuildModel and the type decoder below suffice.
+	simple := !trackNodes && onlySimpleFields(root)
+	if !simple {
+		s.extractExtensions(root)
+	}
 
 	if s.Required.Value != nil {
 		for _, r := range s.Required.Value {
@@ -129,8 +149,10 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		if utils.IsNodeArray(typeValue) {
 			refs := make([]low.ValueReference[string], 0, len(typeValue.Content))
 			for r := range typeValue.Content {
+				// An alias keeps the anchor name as its value, so read the node it points to. The node stays the use, so
+				// that it reports its own position.
 				refs = append(refs, low.ValueReference[string]{
-					Value:     typeValue.Content[r].Value,
+					Value:     utils.NodeAlias(typeValue.Content[r]).Value,
 					ValueNode: typeValue.Content[r],
 				})
 			}
@@ -142,6 +164,9 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		}
 	}
 
+	if simple {
+		return nil
+	}
 	_, exMinLabel, exMinValue := utils.FindKeyNodeFullTop(ExclusiveMinimumLabel, root.Content)
 	_, exMaxLabel, exMaxValue := utils.FindKeyNodeFullTop(ExclusiveMaximumLabel, root.Content)
 	if exMinValue != nil || exMaxValue != nil {
@@ -279,13 +304,14 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		if err := ValidateDiscriminatorMappingValueNodes(discNode); err != nil {
 			return err
 		}
+		effective := utils.ResolveMergeNodes(discNode)
 		var discriminator Discriminator
-		_ = low.BuildModel(discNode, &discriminator)
+		_ = low.BuildModel(effective, &discriminator)
 		discriminator.KeyNode = discLabel
-		discriminator.RootNode = discNode
-		discriminator.Nodes = low.ExtractNodes(ctx, discNode)
+		discriminator.RootNode = effective
+		discriminator.Nodes = low.ExtractNodes(ctx, effective)
 		s.Discriminator = low.NodeReference[*Discriminator]{Value: &discriminator, KeyNode: discLabel, ValueNode: discNode}
-		low.AppendRecursiveNodes(&discriminator, discNode)
+		low.AppendRecursiveNodes(&discriminator, effective)
 	}
 
 	_, extDocLabel, extDocNode := utils.FindKeyNodeFullTop(ExternalDocsLabel, root.Content)
@@ -293,7 +319,7 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		var exDoc ExternalDoc
 		_ = low.BuildModel(extDocNode, &exDoc)
 		_ = exDoc.Build(ctx, extDocLabel, extDocNode, idx)
-		exDoc.Nodes = low.ExtractNodes(ctx, extDocNode)
+		exDoc.Nodes = low.ExtractNodes(ctx, exDoc.RootNode)
 		s.ExternalDocs = low.NodeReference[*ExternalDoc]{Value: &exDoc, KeyNode: extDocLabel, ValueNode: extDocNode}
 	}
 
@@ -302,7 +328,7 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		var xml XML
 		_ = low.BuildModel(xmlNode, &xml)
 		_ = xml.Build(xmlNode, idx)
-		xml.Nodes = low.ExtractNodes(ctx, xmlNode)
+		xml.Nodes = low.ExtractNodes(ctx, xml.RootNode)
 		s.XML = low.NodeReference[*XML]{Value: &xml, KeyNode: xmlLabel, ValueNode: xmlNode}
 	}
 
@@ -572,4 +598,23 @@ func (s *Schema) Build(ctx context.Context, root *yaml.Node, idx *index.SpecInde
 		}
 	}
 	return nil
+}
+
+func onlySimpleFields(root *yaml.Node) bool {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		// The model builder and individual keyword decoders handle
+		// aliased keys differently. Run both decoders for those keys.
+		if root.Content[i].Kind != yaml.ScalarNode {
+			return false
+		}
+		switch root.Content[i].Value {
+		case "type", "title", "description", "format", "pattern", "minimum", "maximum",
+			"multipleOf", "minLength", "maxLength", "minItems", "maxItems", "minProperties",
+			"maxProperties", "required", "enum", "readOnly", "writeOnly", "nullable", "deprecated",
+			"default", "const", "uniqueItems":
+		default:
+			return false
+		}
+	}
+	return true
 }

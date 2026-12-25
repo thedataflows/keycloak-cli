@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
 )
 
 func TestTokenFromPtokenFromPassword(t *testing.T) {

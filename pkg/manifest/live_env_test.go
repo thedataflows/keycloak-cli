@@ -22,12 +22,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
-	"github.com/thedataflows/keycloak-cli/pkg/output"
-	"github.com/thedataflows/keycloak-cli/pkg/realmgen"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/output"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/realmgen"
 	"golang.org/x/oauth2"
 )
 

@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
 )
 
 // TestMain limits the memory of the test process: the tests load the spec many times.

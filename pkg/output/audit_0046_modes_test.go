@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
-	"github.com/thedataflows/keycloak-cli/pkg/output"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/output"
 )
 
 func TestAudit0046ForcedDirectoryExportPreservesFileMode(t *testing.T) {

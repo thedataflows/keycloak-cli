@@ -5,12 +5,11 @@ package index
 
 import (
 	"net/url"
-	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 func (resolver *Resolver) buildDefPath(ref *Reference, l string) string {
@@ -21,16 +20,13 @@ func (resolver *Resolver) buildDefPath(ref *Reference, l string) string {
 		if exp[0] != "" {
 			// Has a file/URL portion before the fragment.
 			if !strings.HasPrefix(exp[0], "http") {
-				if !filepath.IsAbs(exp[0]) {
+				if !filepath.IsAbs(exp[0]) || strings.HasPrefix(ref.FullDefinition, "http") {
 					// Relative file path — resolve against the parent ref's location.
 					if strings.HasPrefix(ref.FullDefinition, "http") {
 						// Parent is a remote URL: resolve relative path against the URL's directory.
-						u, _ := url.Parse(ref.FullDefinition)
-						p, _ := filepath.Abs(utils.CheckPathOverlap(path.Dir(u.Path), exp[0], string(filepath.Separator)))
-						u.Path = utils.ReplaceWindowsDriveWithLinuxPath(p)
 						def = l
 						if len(exp[1]) > 0 {
-							def = u.String() + "#/" + exp[1]
+							def = resolveRefWithSchemaBase(l, ref.FullDefinition)
 						}
 					} else {
 						// Parent is a local file path: resolve relative to the parent's directory.
@@ -49,12 +45,9 @@ func (resolver *Resolver) buildDefPath(ref *Reference, l string) string {
 						}
 					}
 				}
-			} else if len(exp[1]) > 0 {
-				// Absolute HTTP URL with a fragment — use as-is.
-				def = l
 			} else {
-				// HTTP URL with no fragment content — use just the URL part.
-				def = exp[0]
+				// Preserve the complete pointer: a trailing slash selects an empty-name member.
+				def = l
 			}
 		} else if strings.HasPrefix(ref.FullDefinition, "http") {
 			// Fragment-only ref (e.g. "#/components/schemas/Foo") with a remote parent.
@@ -74,11 +67,7 @@ func (resolver *Resolver) buildDefPath(ref *Reference, l string) string {
 		def = l
 	} else if strings.HasPrefix(ref.FullDefinition, "http") {
 		// No fragment, relative path with a remote parent — resolve against the URL.
-		u, _ := url.Parse(ref.FullDefinition)
-		abs, _ := filepath.Abs(utils.CheckPathOverlap(path.Dir(u.Path), l, string(filepath.Separator)))
-		u.Path = utils.ReplaceWindowsDriveWithLinuxPath(abs)
-		u.Fragment = ""
-		def = u.String()
+		def = resolveRefWithSchemaBase(l, ref.FullDefinition)
 	} else {
 		// No fragment, local relative path — resolve against the parent's directory.
 		lookupRef := strings.Split(ref.FullDefinition, "#/")
@@ -86,6 +75,35 @@ func (resolver *Resolver) buildDefPath(ref *Reference, l string) string {
 	}
 
 	return def
+}
+
+// baseReferenceForNode returns the reference that a relative $ref read from valueNode resolves against. In-place
+// resolution copies a resolved target's content into the referring node, so a walk of one file can reach a $ref that
+// another file wrote. That $ref is relative to the file that wrote it. When another index holds valueNode, its file is
+// the base, whether it is a local path or a URL; otherwise ref is unchanged.
+func (resolver *Resolver) baseReferenceForNode(ref *Reference, valueNode *yaml.Node) *Reference {
+	if ref == nil || valueNode == nil || resolver.specIndex == nil {
+		return ref
+	}
+	file, _, _ := strings.Cut(ref.FullDefinition, "#/")
+	if file == "" {
+		return ref
+	}
+	base := resolver.nodeBaseFile(valueNode, file)
+	if base == file {
+		return ref
+	}
+	return &Reference{FullDefinition: base}
+}
+
+// Copied content retains the scalar nodes from the file that declared the $ref or $id.
+func (resolver *Resolver) nodeBaseFile(value *yaml.Node, fallback string) string {
+	if rolodex := resolver.specIndex.GetRolodex(); rolodex != nil {
+		if owner := rolodex.indexHoldingNode(value, fallback); owner != nil && owner.specAbsolutePath != "" {
+			return owner.specAbsolutePath
+		}
+	}
+	return fallback
 }
 
 func (resolver *Resolver) resolveLocalRefPath(base, ref string) string {
@@ -106,21 +124,27 @@ func (resolver *Resolver) buildDefPathWithSchemaBase(ref *Reference, l string, s
 	return resolver.buildDefPath(ref, l)
 }
 
-func (resolver *Resolver) resolveSchemaIdBase(parentBase string, node *yaml.Node) string {
-	if node == nil {
+func (resolver *Resolver) resolveSchemaIdBase(parentBase string, node *yaml.Node, ref *Reference) string {
+	if node == nil || node.Kind != yaml.MappingNode {
 		return parentBase
 	}
-	idValue := FindSchemaIdInNode(node)
-	if idValue == "" {
+	id := schemaIDValueNode(node)
+	if id == nil || id.Value == "" {
 		return parentBase
 	}
-	base := parentBase
-	if base == "" && resolver.specIndex != nil {
-		base = resolver.specIndex.specAbsolutePath
-	}
-	resolved, err := ResolveSchemaId(idValue, base)
+	resolved, err := resolveSchemaID(id.Value, func() string {
+		if parentBase != "" || resolver.specIndex == nil {
+			return parentBase
+		}
+		// Most walks already have the declaring index. Copied content can
+		// belong to another file, so verify the pointer before using it.
+		if ref != nil && ref.Index != nil && ref.Index.specAbsolutePath != "" && ref.Index.holdsNode(id) {
+			return ref.Index.specAbsolutePath
+		}
+		return resolver.nodeBaseFile(id, resolver.specIndex.specAbsolutePath)
+	})
 	if err != nil || resolved == "" {
-		return idValue
+		return id.Value
 	}
 	return resolved
 }

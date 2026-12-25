@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // ADR 0005: the generator takes its relationship templates from the registry

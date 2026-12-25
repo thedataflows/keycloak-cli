@@ -7,11 +7,11 @@ import (
 	"reflect"
 	"sync"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	v2 "github.com/pb33f/libopenapi/datamodel/low/v2"
 	v3 "github.com/pb33f/libopenapi/datamodel/low/v3"
 	"github.com/pb33f/libopenapi/orderedmap"
-	"go.yaml.in/yaml/v4"
 )
 
 // PathsChanges represents changes found between two Swagger or OpenAPI Paths Objects.
@@ -64,12 +64,16 @@ func (p *PathsChanges) TotalBreakingChanges() int {
 			c += p.PathItemsChanges[k].TotalBreakingChanges()
 		}
 	}
-	return c
+	return c + p.ExtensionChanges.TotalBreakingChanges()
 }
 
 // ComparePaths compares a left and right Swagger or OpenAPI Paths Object for changes. If found, returns a pointer
 // to a PathsChanges instance. Returns nil if nothing is found.
 func ComparePaths(l, r any) *PathsChanges {
+	return documentComparison{}.comparePaths(l, r)
+}
+
+func (d documentComparison) comparePaths(l, r any) *PathsChanges {
 	var changes []*Change
 
 	pc := new(PathsChanges)
@@ -101,7 +105,9 @@ func ComparePaths(l, r any) *PathsChanges {
 		compare := func(path string, _ map[string]*PathItemChanges, l, r *v2.PathItem, doneChan chan struct{}) {
 			if !low.AreEqual(l, r) {
 				mLock.Lock()
-				pathChanges[path] = ComparePathItems(l, r)
+				if child := d.comparePathItems(l, r); child != nil {
+					pathChanges[path] = child
+				}
 				mLock.Unlock()
 			}
 			doneChan <- struct{}{}
@@ -175,7 +181,9 @@ func ComparePaths(l, r any) *PathsChanges {
 		compare := func(path string, _ map[string]*PathItemChanges, l, r *v3.PathItem, doneChan chan struct{}) {
 			if !low.AreEqual(l, r) {
 				mLock.Lock()
-				pathChanges[path] = ComparePathItems(l, r)
+				if child := d.comparePathItems(l, r); child != nil {
+					pathChanges[path] = child
+				}
 				mLock.Unlock()
 			}
 			doneChan <- struct{}{}
@@ -225,5 +233,14 @@ func ComparePaths(l, r any) *PathsChanges {
 		pc.ExtensionChanges = CompareExtensions(lExt, rExt)
 	}
 	pc.PropertyChanges = NewPropertyChanges(changes)
+	if d.emptyDelegated(pc) {
+		return nil
+	}
 	return pc
+}
+
+// comparisons of references can leave all their edits with the declaration.
+// prune empty branches before storing them in a parent or sibling map.
+func (d documentComparison) emptyDelegated(c interface{ TotalChanges() int }) bool {
+	return d.indexes != nil && c.TotalChanges() == 0
 }

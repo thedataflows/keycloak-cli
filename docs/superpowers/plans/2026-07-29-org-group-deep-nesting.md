@@ -203,8 +203,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/admin"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/admin"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // Walk org -> child -> grandchild via repeated FetchChildren, passing each
@@ -391,7 +391,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/catalog"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/catalog"
 )
 
 // AC #3: nesting under an org CHILD is not special-cased to top-level org groups.

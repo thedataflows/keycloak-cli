@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
 )
 
 // TestAudit0083ClientCredentialsTokenExpiry pins issue 0083: a positive

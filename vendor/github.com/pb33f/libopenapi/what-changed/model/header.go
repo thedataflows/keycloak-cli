@@ -88,7 +88,7 @@ func (h *HeaderChanges) TotalBreakingChanges() int {
 	if h.SchemaChanges != nil {
 		c += h.SchemaChanges.TotalBreakingChanges()
 	}
-	return c
+	return c + h.ExtensionChanges.TotalBreakingChanges()
 }
 
 // shared header properties
@@ -221,12 +221,20 @@ func CompareHeadersV2(l, r *v2.Header) *HeaderChanges {
 // CompareHeadersV3 is an OpenAPI 3+ compatible, typed signature used for other generic functions. It simply
 // wraps CompareHeaders and provides nothing other that a typed interface.
 func CompareHeadersV3(l, r *v3.Header) *HeaderChanges {
-	return CompareHeaders(l, r)
+	return documentComparison{}.compareHeadersV3(l, r)
+}
+
+func (d documentComparison) compareHeadersV3(l, r *v3.Header) *HeaderChanges {
+	return d.compareHeaders(l, r)
 }
 
 // CompareHeaders will compare left and right Header objects (any version of Swagger or OpenAPI) and return
 // a pointer to HeaderChanges with anything that has changed, or nil if nothing changed.
 func CompareHeaders(l, r any) *HeaderChanges {
+	return documentComparison{}.compareHeaders(l, r)
+}
+
+func (d documentComparison) compareHeaders(l, r any) *HeaderChanges {
 	var changes []*Change
 	var props []*PropertyCheck
 	hc := new(HeaderChanges)
@@ -281,21 +289,24 @@ func CompareHeaders(l, r any) *HeaderChanges {
 
 		// header
 		if !lHeader.Schema.IsEmpty() || !rHeader.Schema.IsEmpty() {
-			hc.SchemaChanges = CompareSchemas(lHeader.Schema.Value, rHeader.Schema.Value)
+			hc.SchemaChanges = d.compareSchemas(lHeader.Schema.Value, rHeader.Schema.Value)
 		}
 
 		// examples
-		hc.ExamplesChanges = CheckExampleMapForChangesWithRules(lHeader.Examples.Value, rHeader.Examples.Value,
-			&changes, v3.ExamplesLabel, CompHeader, PropExamples)
+		hc.ExamplesChanges = CheckMapForChangesWithRules(lHeader.Examples.Value, rHeader.Examples.Value,
+			&changes, v3.ExamplesLabel, d.compareExample(CompHeader), CompHeader, PropExamples)
 
 		// content
 		hc.ContentChanges = CheckMapForChanges(lHeader.Content.Value, rHeader.Content.Value,
-			&changes, v3.ContentLabel, CompareMediaTypes)
+			&changes, v3.ContentLabel, d.compareMediaTypes)
 
 		hc.ExtensionChanges = CompareExtensions(lHeader.Extensions, rHeader.Extensions)
 
 	}
 	CheckProperties(props)
 	hc.PropertyChanges = NewPropertyChanges(changes)
+	if d.emptyDelegated(hc) {
+		return nil
+	}
 	return hc
 }

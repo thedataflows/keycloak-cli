@@ -13,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unsafe"
 
+	"github.com/pb33f/go-yaml"
+	"github.com/pb33f/libopenapi/internal/weakcache"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 func (index *SpecIndex) extractDefinitionsAndSchemas(schemasNode *yaml.Node, pathPrefix string) {
@@ -52,11 +54,9 @@ func extractDefinitionRequiredRefProperties(schemaNode *yaml.Node, reqRefProps m
 	}
 
 	// If the node we're looking at is a direct ref to another model without any properties, mark it as required, but still continue to look for required properties
-	isRef, _, defPath := utils.IsNodeRefValue(schemaNode)
+	isRef, _, _ := utils.IsNodeRefValue(schemaNode)
 	if isRef {
-		if _, ok := reqRefProps[defPath]; !ok {
-			reqRefProps[defPath] = []string{}
-		}
+		reqRefProps = extractRequiredReferenceProperties(fulldef, schemaNode, "", reqRefProps)
 	}
 
 	// Check for a required parameters list, and return if none exists, as any properties will be optional
@@ -124,7 +124,10 @@ func extractRequiredReferenceProperties(fulldef string, requiredPropDefNode *yam
 
 	defPath := fulldef
 
-	if strings.HasPrefix(refName, "http") || filepath.IsAbs(refName) {
+	if strings.HasPrefix(refName, "#") {
+		base, _ := SplitRefFragment(fulldef)
+		defPath = base + refName
+	} else if strings.HasPrefix(refName, "http") || filepath.IsAbs(refName) {
 		defPath = refName
 	} else {
 		exp := strings.Split(fulldef, "#/")
@@ -134,13 +137,8 @@ func extractRequiredReferenceProperties(fulldef string, requiredPropDefNode *yam
 					u, _ := url.Parse(exp[0])
 					r := strings.Split(refName, "#/")
 					if len(r) == 2 {
-						var abs string
-						if r[0] == "" {
-							abs = u.Path
-						} else {
-							abs, _ = filepath.Abs(utils.CheckPathOverlap(filepath.Dir(u.Path), r[0],
-								string(os.PathSeparator)))
-						}
+						abs, _ := filepath.Abs(utils.CheckPathOverlap(filepath.Dir(u.Path), r[0],
+							string(os.PathSeparator)))
 
 						u.Path = utils.ReplaceWindowsDriveWithLinuxPath(abs)
 						u.Fragment = ""
@@ -154,16 +152,8 @@ func extractRequiredReferenceProperties(fulldef string, requiredPropDefNode *yam
 				} else {
 					r := strings.Split(refName, "#/")
 					if len(r) == 2 {
-						var abs string
-						if r[0] == "" {
-							abs, _ = filepath.Abs(exp[0])
-						} else {
-							abs, _ = filepath.Abs(utils.CheckPathOverlap(filepath.Dir(exp[0]), r[0],
-								string(os.PathSeparator)))
-
-							// abs, _ = filepath.Abs(filepath.Join(filepath.Dir(exp[0]), r[0],
-							//	string('J')))
-						}
+						abs, _ := filepath.Abs(utils.CheckPathOverlap(filepath.Dir(exp[0]), r[0],
+							string(os.PathSeparator)))
 
 						defPath = fmt.Sprintf("%s#/%s", abs, r[1])
 					} else {
@@ -198,7 +188,9 @@ func extractRequiredReferenceProperties(fulldef string, requiredPropDefNode *yam
 	if _, ok := reqRefProps[defPath]; !ok {
 		reqRefProps[defPath] = []string{}
 	}
-	reqRefProps[defPath] = append(reqRefProps[defPath], propName)
+	if propName != "" {
+		reqRefProps[defPath] = append(reqRefProps[defPath], propName)
+	}
 
 	return reqRefProps
 }
@@ -404,13 +396,38 @@ func (index *SpecIndex) countUniqueInlineDuplicates() int {
 }
 
 func seekRefEnd(ctx context.Context, index *SpecIndex, refName string) *Reference {
-	ref, _, nCtx := index.SearchIndexForReferenceWithContext(ctx, refName)
-	if ref != nil {
-		if ok, _, v := utils.IsNodeRefValue(ref.Node); ok {
-			return seekRefEnd(nCtx, ref.Index, v)
-		}
+	owner := index
+	type target struct {
+		index *SpecIndex
+		node  *yaml.Node
 	}
-	return ref
+	var seen map[target]struct{}
+	for index != nil {
+		ref, nextIndex, nextContext := index.SearchIndexForReferenceWithContext(ctx, refName)
+		if ref == nil {
+			return nil
+		}
+		ok, _, next := utils.IsNodeRefValue(ref.Node)
+		if !ok {
+			return ref
+		}
+		key := target{nextIndex, ref.Node}
+		if _, repeated := seen[key]; repeated {
+			owner.errorLock.Lock()
+			owner.refErrors = append(owner.refErrors, &ResolvingError{
+				ErrorRef: fmt.Errorf("%w while resolving '%s'", ErrReferenceChainCycle, refName),
+				Node:     ref.Node, Path: ref.Path,
+			})
+			owner.errorLock.Unlock()
+			return nil
+		}
+		if seen == nil {
+			seen = make(map[target]struct{})
+		}
+		seen[key] = struct{}{}
+		ctx, index, refName = nextContext, nextIndex, next
+	}
+	return nil
 }
 
 // formatParameterPath creates a consistent JSON path for parameter error messages
@@ -423,14 +440,14 @@ func formatParameterPath(pathValue, method string, index int) string {
 
 func (index *SpecIndex) scanOperationParams(params []*yaml.Node, keyNode, pathItemNode *yaml.Node, method string) {
 	for i, param := range params {
-		// param is ref
-		if len(param.Content) > 0 && param.Content[0].Value == "$ref" {
+		// param is ref ($ref may have siblings in OA 3.1, so it is not always the first key)
+		if refValueNode := utils.GetRefValueNode(param); refValueNode != nil {
 
-			paramRefName := param.Content[1].Value
+			paramRefName := refValueNode.Value
 			paramRef := index.allMappedRefs[paramRefName]
 			if paramRef == nil {
 				// could be in the rolodex
-				searchInIndex := findIndex(index, param.Content[1])
+				searchInIndex := findIndex(index, refValueNode)
 				ctx := context.WithValue(context.Background(), CurrentPathKey, searchInIndex.specAbsolutePath)
 				ctx = context.WithValue(ctx, RootIndexKey, searchInIndex)
 				ref := seekRefEnd(ctx, searchInIndex, paramRefName)
@@ -562,15 +579,6 @@ func findIndex(index *SpecIndex, i *yaml.Node) *SpecIndex {
 	return index
 }
 
-func runIndexFunction(funcs []func() int, wg *sync.WaitGroup) {
-	for _, cFunc := range funcs {
-		go func(wg *sync.WaitGroup, cf func() int) {
-			cf()
-			wg.Done()
-		}(wg, cFunc)
-	}
-}
-
 // GenerateCleanSpecConfigBaseURL builds a cleaned base URL by merging the baseURL path with dir,
 // removing duplicate segments. If includeFile is true, the last path segment is preserved.
 func GenerateCleanSpecConfigBaseURL(baseURL *url.URL, dir string, includeFile bool) string {
@@ -636,28 +644,18 @@ func syncMapToMap[K comparable, V any](sm *sync.Map) map[K]V {
 	return m
 }
 
-// ClearHashCache clears the hash cache - useful for testing and memory management
+// ClearHashCache invalidates the node hash cache, so hashes of nodes modified in place are recalculated. It is
+// not needed to release memory: cached entries never keep a document alive.
 func ClearHashCache() {
 	nodeHashCache.Clear()
 }
 
-// ClearNodePools replaces the sync.Pool instances that hold *yaml.Node pointers
-// with fresh pools. After a document lifecycle ends, pooled slices and maps
-// still reference the parsed YAML tree, preventing GC from collecting it.
-// Call this (via libopenapi.ClearAllCaches) to release those references.
-func ClearNodePools() {
-	stackPool = sync.Pool{
-		New: func() interface{} {
-			s := make([]*yaml.Node, 0, 128)
-			return &s
-		},
-	}
-	visitedPool = sync.Pool{
-		New: func() interface{} {
-			return make(map[*yaml.Node]struct{}, 64)
-		},
-	}
-}
+// ClearNodePools does nothing. Pooled slices and maps are emptied before they are returned to their pools, so
+// they never hold *yaml.Node pointers between uses and there is nothing to release.
+//
+// Deprecated: there is no longer anything to clear. Replacing the pools while other goroutines used them was
+// also a data race.
+func ClearNodePools() {}
 
 // hasherPool pools maphash.Hash instances to avoid allocations.
 // maphash is ~15x faster than SHA256 and has native WriteString support.
@@ -678,17 +676,68 @@ var stackPool = sync.Pool{
 	},
 }
 
-// visitedPool pools visited maps for circular reference detection.
-// avoids allocating ~2KB per HashNode call.
+// Keep the small map bounded so a short traversal never has to clear a
+// table grown by a large document. Only new nodes go into overflow.
+const maxPooledVisited = 1024
+
 var visitedPool = sync.Pool{
-	New: func() interface{} {
-		return make(map[*yaml.Node]struct{}, 64)
-	},
+	New: func() any { return make(map[*yaml.Node]struct{}, 64) },
 }
 
-// nodeHashCache caches hash results by node pointer for repeated lookups.
-// yaml.Node pointers are stable for the document lifetime.
-var nodeHashCache = sync.Map{} // *yaml.Node -> string
+var largeVisitedPool = sync.Pool{
+	New: func() any { return make(map[*yaml.Node]struct{}, maxPooledVisited) },
+}
+
+// hashVisits holds the pooled part of a traversal's visited set.
+type hashVisits struct {
+	small, overflow map[*yaml.Node]struct{}
+	blocks          [4]uint64
+}
+
+// add reports whether this is the first visit to node.
+func (v *hashVisits) add(node *yaml.Node) bool {
+	target := v.small
+	// A clear bit skips the small map. Blocks of 8 KiB can share a bit,
+	// so a set bit still requires an exact pointer match. Like nodeHashCache,
+	// this relies on stable heap addresses during the traversal. The map
+	// keeps its keys live and the filter stores only bits.
+	const blockSize = 8 << 10
+	block := uintptr(unsafe.Pointer(node)) / blockSize
+	word := &v.blocks[block/64%uintptr(len(v.blocks))]
+	bit := uint64(1) << (block % 64)
+	if len(target) < maxPooledVisited {
+		*word |= bit
+	} else {
+		if *word&bit != 0 {
+			if _, seen := target[node]; seen {
+				return false
+			}
+		}
+		if v.overflow == nil {
+			v.overflow = largeVisitedPool.Get().(map[*yaml.Node]struct{})
+		}
+		target = v.overflow
+	}
+	// The size changes only on the first insertion.
+	count := len(target)
+	target[node] = struct{}{}
+	return len(target) != count
+}
+
+func (v *hashVisits) release() {
+	if v.small != nil {
+		clear(v.small)
+		visitedPool.Put(v.small)
+	}
+	if v.overflow != nil {
+		clear(v.overflow)
+		largeVisitedPool.Put(v.overflow)
+	}
+}
+
+// nodeHashCache caches hash results by node identity for repeated lookups. Its keys are weak, so it never keeps
+// a released document alive.
+var nodeHashCache weakcache.Cache[yaml.Node, string]
 
 // hashCacheThreshold determines when to cache hash results.
 // lowered from 200 to 20 for more aggressive caching of repeated patterns.
@@ -708,22 +757,32 @@ func init() {
 	emptyNodeHash = strconv.FormatUint(h.Sum64(), 16)
 }
 
-// writeIntToHash writes a non-negative integer to the hash without heap allocations.
-// Uses a stack-allocated buffer. Line/Column values are always non-negative.
-func writeIntToHash(h *maphash.Hash, n int) {
-	if n == 0 {
-		h.WriteByte('0')
+// writeHashCoordinates preserves the original byte stream of two consecutive
+// decimal integers with no separator. Negative positions contribute no bytes.
+func writeHashCoordinates(h *maphash.Hash, line, column int) {
+	if uint(line) < 10 && uint(column) < 10 {
+		h.WriteByte('0' + byte(line))
+		h.WriteByte('0' + byte(column))
 		return
 	}
-	// max int64 is 19 digits, 20 is safe
-	var buf [20]byte
-	i := len(buf)
+	var buf [2 * 19]byte // Two non-negative int64 values need at most 19 digits each.
+	i := putHashCoordinate(buf[:], len(buf), column)
+	i = putHashCoordinate(buf[:], i, line)
+	h.Write(buf[i:])
+}
+
+// putHashCoordinate writes n backwards, returning the start of its digits.
+func putHashCoordinate(buf []byte, end, n int) int {
+	if n == 0 {
+		end--
+		buf[end] = '0'
+	}
 	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
+		end--
+		buf[end] = '0' + byte(n%10)
 		n /= 10
 	}
-	h.Write(buf[i:])
+	return end
 }
 
 // HashNode returns a fast hash string of the node and its children.
@@ -736,7 +795,7 @@ func HashNode(n *yaml.Node) string {
 
 	// check cache first (by pointer - yaml.Node pointers are stable)
 	if cached, ok := nodeHashCache.Load(n); ok {
-		return cached.(string)
+		return cached
 	}
 
 	// get hasher from pool
@@ -744,47 +803,102 @@ func HashNode(n *yaml.Node) string {
 	h.Reset()
 	defer hasherPool.Put(h)
 
-	// get stack from pool, reset length but keep capacity
-	stackPtr := stackPool.Get().(*[]*yaml.Node)
-	stack := (*stackPtr)[:0]
-	stack = append(stack, n)
+	// a leaf cannot revisit a node, so it needs no traversal storage.
+	// keep this after the cache lookup: callers invalidate cached nodes explicitly.
+	if len(n.Content) == 0 {
+		h.WriteString(n.Tag)
+		writeHashCoordinates(h, n.Line, n.Column)
+		h.WriteString(n.Value)
+		return strconv.FormatUint(h.Sum64(), 16)
+	}
+
+	// small subtrees use local storage; pooled state is acquired only on overflow.
+	// keep pooledStack separate so the local array never escapes through the pool.
+	var localStack [16]*yaml.Node
+	localStack[0] = n
+	pending := 1
+	var stackPtr *[]*yaml.Node
+	var pooledStack []*yaml.Node
+	var localVisited [16]*yaml.Node
+	visitedCount := 0
+	var visited hashVisits
 	defer func() {
-		*stackPtr = stack[:0]
-		stackPool.Put(stackPtr)
+		if stackPtr != nil {
+			clear(pooledStack)
+			*stackPtr = pooledStack[:0]
+			stackPool.Put(stackPtr)
+		}
+		visited.release()
 	}()
 
-	// get visited map from pool, clear entries
-	visited := visitedPool.Get().(map[*yaml.Node]struct{})
-	clear(visited)
-	defer func() {
-		clear(visited)
-		visitedPool.Put(visited)
-	}()
-
-	for len(stack) > 0 {
-		// pop from stack
-		node := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-
+	for pending > 0 || len(pooledStack) > 0 {
+		var node *yaml.Node
+		if stackPtr == nil {
+			pending--
+			node = localStack[pending]
+			localStack[pending] = nil
+		} else {
+			last := len(pooledStack) - 1
+			node = pooledStack[last]
+			pooledStack[last] = nil
+			pooledStack = pooledStack[:last]
+		}
 		if node == nil {
 			continue
 		}
 
-		// skip already visited nodes (handles circular references)
-		if _, seen := visited[node]; seen {
+		// visited-once semantics apply to shared children as well as cycles.
+		if visited.small == nil {
+			seen := false
+			for i := 0; i < visitedCount; i++ {
+				if localVisited[i] == node {
+					seen = true
+					break
+				}
+			}
+			if seen {
+				continue
+			}
+			if visitedCount < len(localVisited) {
+				localVisited[visitedCount] = node
+				visitedCount++
+			} else {
+				// every pooled map is emptied before it is returned.
+				visited.small = visitedPool.Get().(map[*yaml.Node]struct{})
+				for _, previous := range localVisited {
+					visited.add(previous)
+				}
+				clear(localVisited[:])
+				visited.add(node)
+			}
+		} else if !visited.add(node) {
 			continue
 		}
-		visited[node] = struct{}{}
 
-		// hash node content - WriteString for strings, writeIntToHash for ints (zero allocations)
-		h.WriteString(node.Tag)
-		writeIntToHash(h, node.Line)
-		writeIntToHash(h, node.Column)
-		h.WriteString(node.Value)
+		if node.Tag != "" {
+			h.WriteString(node.Tag)
+		}
+		writeHashCoordinates(h, node.Line, node.Column)
+		if node.Value != "" {
+			h.WriteString(node.Value)
+		}
 
-		// push children in reverse order for correct traversal order
-		for i := len(node.Content) - 1; i >= 0; i-- {
-			stack = append(stack, node.Content[i])
+		// preserve pending entries and reverse child order when storage grows.
+		if stackPtr == nil && len(node.Content) > len(localStack)-pending {
+			stackPtr = stackPool.Get().(*[]*yaml.Node)
+			pooledStack = append((*stackPtr)[:0], localStack[:pending]...)
+			clear(localStack[:pending])
+			pending = 0
+		}
+		if stackPtr == nil {
+			for i := len(node.Content) - 1; i >= 0; i-- {
+				localStack[pending] = node.Content[i]
+				pending++
+			}
+		} else {
+			for i := len(node.Content) - 1; i >= 0; i-- {
+				pooledStack = append(pooledStack, node.Content[i])
+			}
 		}
 	}
 

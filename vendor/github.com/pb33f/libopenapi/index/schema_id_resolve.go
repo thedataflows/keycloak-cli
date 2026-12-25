@@ -6,30 +6,39 @@ package index
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // FindSchemaIdInNode looks for a $id key in a mapping node and returns its value.
 // Returns empty string if not found or if the node is not a mapping.
 func FindSchemaIdInNode(node *yaml.Node) string {
+	if id := schemaIDValueNode(node); id != nil {
+		return id.Value
+	}
+	return ""
+}
+
+func schemaIDValueNode(node *yaml.Node) *yaml.Node {
 	if node == nil {
-		return ""
+		return nil
 	}
 	if node.Kind == yaml.DocumentNode && len(node.Content) > 0 {
 		node = node.Content[0]
 	}
 	if node == nil || node.Kind != yaml.MappingNode {
-		return ""
+		return nil
 	}
 	for i := 0; i < len(node.Content)-1; i += 2 {
 		if node.Content[i].Value == "$id" && utils.IsNodeStringValue(node.Content[i+1]) {
-			return node.Content[i+1].Value
+			return node.Content[i+1]
 		}
 	}
-	return ""
+	return nil
 }
 
 // ValidateSchemaId checks if a $id value is valid per JSON Schema 2020-12 spec.
@@ -47,6 +56,11 @@ func ValidateSchemaId(id string) error {
 // ResolveSchemaId resolves a potentially relative $id against a base URI.
 // Returns the fully resolved absolute URI.
 func ResolveSchemaId(id string, baseUri string) (string, error) {
+	return resolveSchemaID(id, func() string { return baseUri })
+}
+
+// Looking up the declaring file is only necessary for a relative identifier.
+func resolveSchemaID(id string, base func() string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("$id cannot be empty")
 	}
@@ -61,18 +75,16 @@ func ResolveSchemaId(id string, baseUri string) (string, error) {
 		return id, nil
 	}
 
-	// Relative $id without base - return as-is for later resolution
+	baseUri := base()
 	if baseUri == "" {
 		return id, nil
 	}
 
-	parsedBase, err := url.Parse(baseUri)
+	resolved, err := resolveSchemaURI(baseUri, parsedId)
 	if err != nil {
 		return "", fmt.Errorf("invalid base URI: %s: %w", baseUri, err)
 	}
-
-	resolved := parsedBase.ResolveReference(parsedId)
-	return resolved.String(), nil
+	return resolved, nil
 }
 
 // ResolveRefAgainstSchemaId resolves a $ref value against the current $id scope.
@@ -95,13 +107,89 @@ func ResolveRefAgainstSchemaId(ref string, scope *SchemaIdScope) (string, error)
 		return ref, nil
 	}
 
-	parsedBase, err := url.Parse(scope.BaseUri)
+	resolved, err := resolveSchemaURI(scope.BaseUri, parsedRef)
 	if err != nil {
 		return "", fmt.Errorf("invalid base URI in scope: %s: %w", scope.BaseUri, err)
 	}
+	return resolved, nil
+}
 
-	resolved := parsedBase.ResolveReference(parsedRef)
-	return resolved.String(), nil
+// A native drive path is opaque to net/url. Resolve its path as a hierarchy,
+// then restore the native separators without changing the query or fragment.
+func resolveSchemaURI(base string, relative *url.URL) (string, error) {
+	drive := ""
+	if len(base) >= 3 && base[1] == ':' && base[2] == '\\' {
+		drive, base = base[:2], base[2:]
+	}
+	windows := drive != "" || strings.HasPrefix(base, `\\`)
+	if windows {
+		base = strings.ReplaceAll(base, `\`, "/")
+	}
+	// The local base is already a file name. Protect literal percent signs
+	// so a second resolution cannot turn an encoded slash into a directory.
+	local := windows || (strings.HasPrefix(base, "/") && !strings.HasPrefix(base, "//") && relative.Host == "")
+	if local {
+		if strings.Contains(base, "%") {
+			end := strings.IndexAny(base, "?#")
+			if end < 0 {
+				end = len(base)
+			}
+			base = strings.ReplaceAll(base[:end], "%", "%25") + base[end:]
+		}
+		if relative.RawPath != "" || strings.ContainsAny(relative.Path, "#?%") {
+			path := relative.RawPath
+			if path == "" {
+				path = relative.EscapedPath()
+			}
+			relative.Path = localSchemaPath(path, relative.Path)
+			relative.RawPath = ""
+		}
+	}
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	resolved := parsed.ResolveReference(relative)
+	if !local {
+		return resolved.String(), nil
+	}
+	// Local indexes use native Unicode and spaces in their keys.
+	path := resolved.Path
+	if windows {
+		if resolved.Host != "" {
+			drive = `\\` + resolved.Host
+		}
+		path = drive + strings.ReplaceAll(path, "/", `\`)
+	}
+	resolved.Host, resolved.Path, resolved.RawPath = "", "", ""
+	return path + resolved.String(), nil
+}
+
+// Local registry keys use native spaces and UTF-8, even alongside escaped
+// delimiters. net/url has already validated each escape and decoded its byte.
+func localSchemaPath(raw, decoded string) string {
+	var path strings.Builder
+	start := 0
+	for i, j := 0, 0; i < len(raw); j++ {
+		if raw[i] != '%' {
+			i++
+			continue
+		}
+		if c := decoded[j]; c == ' ' || c >= utf8.RuneSelf {
+			if start == 0 {
+				path.Grow(len(raw))
+			}
+			path.WriteString(raw[start:i])
+			path.WriteByte(c)
+			start = i + 3
+		}
+		i += 3
+	}
+	if start == 0 {
+		return raw
+	}
+	path.WriteString(raw[start:])
+	return path.String()
 }
 
 // resolveRefWithSchemaBase resolves a ref against a base URI if provided.
@@ -149,8 +237,13 @@ func buildSchemaIdResolvedReference(index *SpecIndex, entry *SchemaIdEntry, orig
 
 	node := entry.SchemaNode
 	if fragment != "" && entry.SchemaNode != nil {
-		if fragmentNode := navigateToFragment(entry.SchemaNode, fragment); fragmentNode != nil {
-			node = fragmentNode
+		decodedFragment, err := url.PathUnescape(fragment)
+		if err != nil {
+			return nil
+		}
+		node = navigateToFragment(entry.SchemaNode, decodedFragment)
+		if node == nil {
+			return nil
 		}
 	}
 
@@ -220,6 +313,8 @@ func (index *SpecIndex) resolveRefViaSchemaIdPath(path string) *Reference {
 		return nil
 	}
 
+	originalRef := path
+	path, fragment := SplitRefFragment(path)
 	entries := index.GetAllSchemaIds()
 	if index.rolodex != nil {
 		global := index.rolodex.GetAllGlobalSchemaIds()
@@ -249,7 +344,7 @@ func (index *SpecIndex) resolveRefViaSchemaIdPath(path string) *Reference {
 	}
 
 	baseUri := match.GetKey()
-	return buildSchemaIdResolvedReference(index, match, path, baseUri, "")
+	return buildSchemaIdResolvedReference(index, match, originalRef, baseUri, fragment)
 }
 
 // navigateToFragment navigates to a JSON pointer fragment within a YAML node.
@@ -260,7 +355,7 @@ func navigateToFragment(root *yaml.Node, fragment string) *yaml.Node {
 	}
 
 	path := strings.TrimPrefix(fragment, "#")
-	if path == "" || path == "/" {
+	if path == "" {
 		return root
 	}
 
@@ -272,14 +367,14 @@ func navigateToFragment(root *yaml.Node, fragment string) *yaml.Node {
 	}
 
 	for _, segment := range segments {
-		if segment == "" {
-			continue
-		}
-
 		// Decode JSON pointer escapes (~1 = /, ~0 = ~)
 		segment = strings.ReplaceAll(segment, "~1", "/")
 		segment = strings.ReplaceAll(segment, "~0", "~")
 
+		current = utils.ResolveMergeNodes(current)
+		if current == nil {
+			return nil
+		}
 		found := false
 		if current.Kind == yaml.MappingNode {
 			for i := 0; i < len(current.Content)-1; i += 2 {
@@ -290,17 +385,15 @@ func navigateToFragment(root *yaml.Node, fragment string) *yaml.Node {
 				}
 			}
 		} else if current.Kind == yaml.SequenceNode {
-			idx := 0
-			for _, c := range segment {
-				if c < '0' || c > '9' {
-					return nil
-				}
-				idx = idx*10 + int(c-'0')
+			if len(segment) > 1 && segment[0] == '0' {
+				return nil
 			}
-			if idx < len(current.Content) {
-				current = current.Content[idx]
-				found = true
+			idx, err := strconv.ParseUint(segment, 10, 64)
+			if err != nil || idx >= uint64(len(current.Content)) {
+				return nil
 			}
+			current = current.Content[idx]
+			found = true
 		}
 
 		if !found {
@@ -308,5 +401,5 @@ func navigateToFragment(root *yaml.Node, fragment string) *yaml.Node {
 		}
 	}
 
-	return current
+	return utils.ResolveMergeNodes(current)
 }

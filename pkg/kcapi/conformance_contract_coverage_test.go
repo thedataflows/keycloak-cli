@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
 )
 
 // Derive the inventory from the OpenAPI document, not the resolver. A

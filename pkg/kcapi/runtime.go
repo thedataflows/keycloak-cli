@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
 	"golang.org/x/oauth2"
 )
 

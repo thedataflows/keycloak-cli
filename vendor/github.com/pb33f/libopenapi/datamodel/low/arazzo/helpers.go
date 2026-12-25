@@ -9,11 +9,11 @@ import (
 	"hash/maphash"
 	"strconv"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // arazzoBase bundles the common fields found in every Arazzo low-level struct
@@ -32,9 +32,8 @@ type arazzoBase struct {
 // It returns the resolved root node (after alias/merge processing) for further extraction.
 func initBuild(b *arazzoBase, ctx context.Context, keyNode, root *yaml.Node, idx *index.SpecIndex) *yaml.Node {
 	*b.KeyNode = keyNode
-	root = utils.NodeAlias(root)
+	root = utils.ResolveMergeNodes(root)
 	*b.RootNode = root
-	utils.CheckForMergeNodes(root)
 	*b.Reference = new(low.Reference)
 	b.NodeMap.Nodes = low.ExtractNodes(ctx, root)
 	ext := low.ExtractExtensions(root)

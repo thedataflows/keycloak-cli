@@ -5,7 +5,7 @@ import (
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi/internal"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi/internal"
 )
 
 type Spec struct {

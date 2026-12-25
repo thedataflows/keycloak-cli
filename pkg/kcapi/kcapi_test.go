@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
 )
 
 func testClient(t *testing.T) *Client {

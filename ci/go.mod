@@ -1,4 +1,4 @@
-module github.com/thedataflows/keycloak-cli/ci
+module github.com/thedataflows/keycloak-cli/v2/ci
 
 go 1.27
 

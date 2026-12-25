@@ -4,7 +4,7 @@ import (
 	"os"
 
 	"github.com/rs/zerolog/log"
-	"github.com/thedataflows/keycloak-cli/cmd"
+	"github.com/thedataflows/keycloak-cli/v2/cmd"
 )
 
 var version = "dev"

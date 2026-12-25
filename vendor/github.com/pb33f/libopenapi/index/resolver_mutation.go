@@ -3,7 +3,7 @@
 
 package index
 
-import "go.yaml.in/yaml/v4"
+import "github.com/pb33f/go-yaml"
 
 func (resolver *Resolver) visitReferenceShortCircuit(ref *Reference, resolve bool) ([]*yaml.Node, bool) {
 	if ref == nil {
@@ -32,8 +32,8 @@ func (resolver *Resolver) collectReferenceRelatives(
 	journey []*Reference,
 	resolve bool,
 ) []*Reference {
-	base := resolver.resolveSchemaIdBase(ref.SchemaIdBase, ref.Node)
-	return resolver.extractRelatives(ref, ref.Node, nil, seen, journey, resolve, 0, base)
+	// The walk applies the node's own $id when it enters the mapping.
+	return resolver.extractRelatives(ref, ref.Node, nil, seen, journey, resolve, 0, ref.SchemaIdBase)
 }
 
 func (resolver *Resolver) visitReferenceRelatives(

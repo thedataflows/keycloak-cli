@@ -2,13 +2,12 @@ package base
 
 import (
 	"context"
-	"sync"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // SchemaDynamicValue is used to hold multiple possible types for a schema property. There are two values, a left
@@ -48,6 +47,10 @@ func (s *SchemaDynamicValue[A, B]) IsB() bool {
 //   - v3 schema: https://swagger.io/specification/#schema-object
 //   - v3.1 schema: https://spec.openapis.org/oas/v3.1.0#schema-object
 type Schema struct {
+	// BooleanSchema is present when the entire schema is a JSON Schema boolean.
+	// True accepts every instance; false rejects every instance.
+	BooleanSchema low.NodeReference[bool]
+
 	// Reference to the '$schema' dialect setting (3.1 only)
 	SchemaTypeRef low.NodeReference[string]
 
@@ -161,7 +164,7 @@ type Schema struct {
 	refIndex *index.SpecIndex
 
 	context   context.Context
-	nodeStore sync.Map
+	nodeStore low.NodeLines
 	reference low.Reference
 	*low.Reference
 	low.NodeMap

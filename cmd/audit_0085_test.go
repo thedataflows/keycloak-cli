@@ -12,8 +12,8 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // TestAudit0085InvokeAcceptsVerbsDeclaredInExtendedSpec (ISSUE 0085): a copy

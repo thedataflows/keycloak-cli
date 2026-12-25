@@ -7,14 +7,13 @@ import (
 	"context"
 	"fmt"
 	"hash/maphash"
-	"sync"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // Paths represents a high-level OpenAPI 3+ Paths object, that is backed by a low-level one.
@@ -30,7 +29,7 @@ type Paths struct {
 	RootNode   *yaml.Node
 	index      *index.SpecIndex
 	context    context.Context
-	nodeStore  sync.Map
+	nodeStore  low.NodeLines
 	reference  low.Reference
 	*low.Reference
 	low.NodeMap
@@ -93,11 +92,11 @@ func (p *Paths) GetExtensions() *orderedmap.Map[low.KeyReference[string], low.Va
 func (p *Paths) Build(ctx context.Context, keyNode, root *yaml.Node, idx *index.SpecIndex) error {
 	root = utils.NodeAlias(root)
 	p.KeyNode = keyNode
+	root = utils.ResolveMergeNodes(root)
 	p.RootNode = root
-	utils.CheckForMergeNodes(root)
 	p.reference = low.Reference{}
 	p.Reference = &p.reference
-	p.nodeStore = sync.Map{}
+	p.nodeStore = low.NodeLines{}
 	p.Nodes = &p.nodeStore
 	if keyNode != nil {
 		p.AddNode(keyNode.Line, keyNode)
@@ -158,16 +157,14 @@ func extractPathItemsMap(ctx context.Context, root *yaml.Node, idx *index.SpecIn
 	skip := false
 	var currentNode *yaml.Node
 	for i, pathNode := range root.Content {
-		if len(pathNode.Value) >= 2 && (pathNode.Value[0] == 'x' || pathNode.Value[0] == 'X') && pathNode.Value[1] == '-' {
-			skip = true
+		if i%2 == 0 {
+			// only a key decides whether its entry is skipped; an extension value such as
+			// `x-note: x-internal` must not skip the path that follows it.
+			skip = len(pathNode.Value) >= 2 && (pathNode.Value[0] == 'x' || pathNode.Value[0] == 'X') && pathNode.Value[1] == '-'
+			currentNode = pathNode
 			continue
 		}
 		if skip {
-			skip = false
-			continue
-		}
-		if i%2 == 0 {
-			currentNode = pathNode
 			continue
 		}
 		inputs = append(inputs, buildInput{

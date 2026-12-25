@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 type Config struct {

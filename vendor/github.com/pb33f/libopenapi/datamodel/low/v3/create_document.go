@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/datamodel/low/base"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 type documentTopLevelNode struct {
@@ -49,7 +49,7 @@ func selectDocumentNode(root *yaml.Node, preferred documentTopLevelNode, label s
 	if root == nil {
 		return documentTopLevelNode{}
 	}
-	utils.CheckForMergeNodes(root)
+	root = utils.ResolveMergeNodes(root)
 	if topOnly {
 		_, key, value := utils.FindKeyNodeFullTop(label, root.Content)
 		return documentTopLevelNode{key: key, value: value}
@@ -64,7 +64,7 @@ func collectDocumentTopLevelNodes(root *yaml.Node) documentTopLevelNodes {
 	if root == nil {
 		return nodes
 	}
-	utils.CheckForMergeNodes(root)
+	root = utils.ResolveMergeNodes(root)
 
 	content := root.Content
 	for i := 0; i+1 < len(content); i += 2 {
@@ -135,7 +135,7 @@ func CreateDocumentFromConfig(info *datamodel.SpecInfo, config *datamodel.Docume
 }
 
 func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfiguration) (*Document, error) {
-	rootNode := utils.NodeAlias(info.RootNode.Content[0])
+	rootNode := utils.ResolveMergeNodes(info.RootNode.Content[0])
 	topNodes := collectDocumentTopLevelNodes(rootNode)
 	versionNodeRef := selectDocumentNode(rootNode, topNodes.version, OpenAPILabel, false)
 	labelNode, versionNode := versionNodeRef.key, versionNodeRef.value
@@ -157,6 +157,7 @@ func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfigur
 	idxConfig.AllowUnknownExtensionContentDetection = config.AllowUnknownExtensionContentDetection
 	idxConfig.TransformSiblingRefs = config.TransformSiblingRefs
 	idxConfig.SkipExternalRefResolution = config.SkipExternalRefResolution
+	idxConfig.AllowExcessiveAliases = config.AllowExcessiveAliases
 	idxConfig.ResolveNestedRefsWithDocumentContext = config.ResolveNestedRefsWithDocumentContext
 	idxConfig.AvoidCircularReferenceCheck = true
 
@@ -196,6 +197,14 @@ func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfigur
 			} else {
 				baseURL = selfURL
 			}
+		}
+	}
+
+	// a retrieval URL supplies a resolution base without overriding remote hosts.
+	if baseURL == nil {
+		if sourceURL, err := url.Parse(config.SpecFilePath); err == nil && sourceURL.Host != "" && (sourceURL.Scheme == "http" || sourceURL.Scheme == "https") {
+			idxConfig.SpecAbsolutePath = sourceURL.String()
+			baseURL = sourceURL.ResolveReference(&url.URL{Path: "."})
 		}
 	}
 
@@ -251,8 +260,11 @@ func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfigur
 	// Only create a remote filesystem when the caller explicitly allows remote references.
 	if config.AllowRemoteReferences {
 
-		// create a remote filesystem
-		remoteFS, _ := index.NewRemoteFSWithConfig(idxConfig)
+		// $self resolves relative references; only an explicit BaseURL overrides remote hosts.
+		remoteConfig := *idxConfig
+		remoteConfig.BaseURL = config.BaseURL
+		remoteFS, _ := index.NewRemoteFSWithConfig(&remoteConfig)
+		remoteFS.SetIndexConfig(idxConfig)
 		if config.RemoteURLHandler != nil {
 			remoteFS.RemoteHandlerFunc = config.RemoteURLHandler
 		}
@@ -301,8 +313,12 @@ func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfigur
 
 	// set root index.
 	doc.Index = rolodex.GetRootIndex()
-	var wg sync.WaitGroup
-
+	for _, err := range roloErrs {
+		var resolvingErr *index.ResolvingError
+		if errors.As(err, &resolvingErr) && errors.Is(resolvingErr.ErrorRef, index.ErrReferenceChainCycle) {
+			return &doc, errors.Join(errs...)
+		}
+	}
 	var cacheMap sync.Map
 	modelContext := base.ModelContext{SchemaCache: &cacheMap}
 	ctx := context.WithValue(context.Background(), "modelCtx", &modelContext)
@@ -339,23 +355,32 @@ func createDocument(info *datamodel.SpecInfo, config *datamodel.DocumentConfigur
 		extractWebhooks,
 	}
 
-	wg.Add(len(extractionFuncs))
-	var errsMu sync.Mutex
 	if config.Logger != nil {
 		config.Logger.Debug("running extractions")
 	}
 	now = time.Now()
-	for _, f := range extractionFuncs {
-		go func(runFunc func(ctx context.Context, root *yaml.Node, n documentTopLevelNodes, d *Document, idx *index.SpecIndex) error) {
-			defer wg.Done()
-			if er := runFunc(ctx, rootNode, topNodes, &doc, rolodex.GetRootIndex()); er != nil {
-				errsMu.Lock()
-				errs = append(errs, er)
-				errsMu.Unlock()
+	// Worker handoff costs more than these short walks on small inputs.
+	if info.SpecBytes != nil && len(*info.SpecBytes) <= 8192 {
+		for _, f := range extractionFuncs {
+			if err := f(ctx, rootNode, topNodes, &doc, doc.Index); err != nil {
+				errs = append(errs, err)
 			}
-		}(f)
+		}
+	} else {
+		var wg sync.WaitGroup
+		results := make([]error, len(extractionFuncs))
+		for i, f := range extractionFuncs {
+			wg.Go(func() {
+				results[i] = f(ctx, rootNode, topNodes, &doc, doc.Index)
+			})
+		}
+		wg.Wait()
+		for _, err := range results {
+			if err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
-	wg.Wait()
 	done = time.Duration(time.Since(now).Milliseconds())
 	if config.Logger != nil {
 		config.Logger.Debug("extractions complete", "time", done)

@@ -8,9 +8,9 @@ func TestAudit0067LiveResults(t *testing.T) {
 	const missingChild = "--- PASS: TestLive_ExportMatchesItsRealm (0.63s)\n" +
 		"testing: warning: no tests to run\nPASS\n" +
 		"peak memory of the test process: 100532 kB\n" +
-		"ok  \tgithub.com/thedataflows/keycloak-cli/pkg/manifest\t0.635s [no tests to run]\n"
+		"ok  \tgithub.com/thedataflows/keycloak-cli/v2/pkg/manifest\t0.635s [no tests to run]\n"
 	const missingParent = "testing: warning: no tests to run\nPASS\n" +
-		"ok  \tgithub.com/thedataflows/keycloak-cli/pkg/manifest\t0.002s [no tests to run]\n"
+		"ok  \tgithub.com/thedataflows/keycloak-cli/v2/pkg/manifest\t0.002s [no tests to run]\n"
 	const master = "--- PASS: TestLive_ExportMatchesItsRealm (70.51s)\n" +
 		"    --- PASS: TestLive_ExportMatchesItsRealm/master (69.84s)\n"
 

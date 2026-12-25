@@ -16,8 +16,8 @@ import (
 
 	"github.com/goccy/go-yaml"
 	"github.com/pelletier/go-toml/v2"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 // CheckDestination reports whether Destination or PublishFile would refuse

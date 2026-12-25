@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // referenceCollections holds complete lists for one Fetch, keyed by realm and

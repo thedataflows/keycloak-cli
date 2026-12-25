@@ -13,9 +13,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
-	"github.com/thedataflows/keycloak-cli/pkg/mcpserver"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/mcpserver"
 )
 
 // startHTTP runs RunHTTP on a loopback listener pinned by the test and returns

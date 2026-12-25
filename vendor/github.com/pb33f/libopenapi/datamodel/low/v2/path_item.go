@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/datamodel/low"
 	"github.com/pb33f/libopenapi/index"
 	"github.com/pb33f/libopenapi/orderedmap"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 var buildPathItemOperationModel = low.BuildModel
@@ -51,8 +51,7 @@ func (p *PathItem) GetExtensions() *orderedmap.Map[low.KeyReference[string], low
 // Build will extract extensions, parameters and operations for all methods. Every method is handled
 // asynchronously, in order to keep things moving quickly for complex operations.
 func (p *PathItem) Build(ctx context.Context, _, root *yaml.Node, idx *index.SpecIndex) error {
-	root = utils.NodeAlias(root)
-	utils.CheckForMergeNodes(root)
+	root = utils.ResolveMergeNodes(root)
 	p.Extensions = low.ExtractExtensions(root)
 	skip := false
 	var currentNode *yaml.Node
@@ -73,29 +72,25 @@ func (p *PathItem) Build(ctx context.Context, _, root *yaml.Node, idx *index.Spe
 	}
 
 	for i, pathNode := range root.Content {
-		if len(pathNode.Value) >= 2 && (pathNode.Value[0] == 'x' || pathNode.Value[0] == 'X') && pathNode.Value[1] == '-' {
-			skip = true
+		if i%2 == 0 {
+			// only a key decides whether its entry is skipped. A value that starts with `x-` or
+			// mentions `$ref` must not skip the entry that follows it, or be taken for a key.
+			skip = len(pathNode.Value) >= 2 && (pathNode.Value[0] == 'x' || pathNode.Value[0] == 'X') && pathNode.Value[1] == '-'
+			currentNode = pathNode
+			continue
+		}
+		if skip {
 			continue
 		}
 		// because (for some reason) the spec for swagger docs allows for a '$ref' property for path items.
 		// this is kinda nuts, because '$ref' is a reserved keyword for JSON references, which is ALSO used
 		// in swagger. Why this choice was made, I do not know.
-		if strings.Contains(strings.ToLower(pathNode.Value), "$ref") {
-			rn := root.Content[i+1]
+		if strings.Contains(strings.ToLower(currentNode.Value), "$ref") {
 			p.Ref = low.NodeReference[string]{
-				Value:     rn.Value,
-				ValueNode: rn,
-				KeyNode:   pathNode,
+				Value:     pathNode.Value,
+				ValueNode: pathNode,
+				KeyNode:   currentNode,
 			}
-			skip = true
-			continue
-		}
-		if skip {
-			skip = false
-			continue
-		}
-		if i%2 == 0 {
-			currentNode = pathNode
 			continue
 		}
 
@@ -110,6 +105,12 @@ func (p *PathItem) Build(ctx context.Context, _, root *yaml.Node, idx *index.Spe
 		case OptionsLabel:
 		default:
 			continue // ignore everything else.
+		}
+
+		// an operation is a mapping. `get:`, `get: null` or any other non-mapping value
+		// holds no operation, so don't build an empty one for it.
+		if !utils.IsNodeMap(pathNode) {
+			continue
 		}
 
 		var op Operation

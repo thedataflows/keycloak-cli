@@ -1,7 +1,7 @@
 package realmgen
 
 import (
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
 )
 
 type Options struct {

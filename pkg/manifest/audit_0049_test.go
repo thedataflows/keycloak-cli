@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/thedataflows/keycloak-cli/pkg/manifest"
-	"github.com/thedataflows/keycloak-cli/pkg/output"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/manifest"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/output"
 )
 
 // TestAudit0049UserKeysNamedLikeWriteOnlyFieldsSurvive is the acceptance test

@@ -4,8 +4,8 @@
 package index
 
 import (
+	"github.com/pb33f/go-yaml"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 // FindNodeOriginWithValue searches all indexes for the origin of a node with a specific value. If the node is found, a NodeOrigin
@@ -21,6 +21,13 @@ func (r *Rolodex) FindNodeOriginWithValue(key, value, refNode *yaml.Node, refVal
 	if value != nil {
 		if keyOrigin != nil && keyOrigin.AbsoluteLocation == r.GetRootIndex().specAbsolutePath {
 			valueOrigin = r.GetRootIndex().FindNodeOrigin(value)
+			if valueOrigin != nil && valueOrigin.Node == value {
+				// only cache-eligible nodes benefit from warming an identity match.
+				if len(value.Content) >= hashCacheThreshold {
+					HashNode(value)
+				}
+				return keyOrigin
+			}
 			valueHash = HashNode(value)
 			if refNode != nil && refValue != "" {
 				return keyOrigin
@@ -52,10 +59,10 @@ func (r *Rolodex) FindNodeOriginWithValue(key, value, refNode *yaml.Node, refVal
 						return keyOrigin
 					}
 
-					valueHash = HashNode(value)
-					nHash := HashNode(n.Node)
-
-					if valueHash == nHash {
+					if n.Node != value || len(value.Content) >= hashCacheThreshold {
+						valueHash = HashNode(value)
+					}
+					if n.Node == value || valueHash == HashNode(n.Node) {
 						if keyOrigin.AbsoluteLocation != n.AbsoluteLocation {
 							if refNode == nil && refValue == "" {
 								keyOrigin.AbsoluteLocationValue = n.AbsoluteLocation
@@ -159,6 +166,15 @@ type originCheck struct {
 }
 
 func checkHash(node, foundNode *yaml.Node) bool {
+	if node == foundNode {
+		return true
+	}
+	// Nodes from different files can share a source position. Compare the
+	// root fields first to avoid hashing two obviously different subtrees.
+	if node == nil || foundNode == nil || node.Line != foundNode.Line || node.Column != foundNode.Column ||
+		node.Tag != foundNode.Tag || node.Value != foundNode.Value {
+		return false
+	}
 	nodeHash := HashNode(node)
 	foundNodeHash := HashNode(foundNode)
 	if nodeHash == foundNodeHash {
@@ -197,4 +213,43 @@ func checkOrigin(check originCheck) (*NodeOrigin, bool) {
 		}
 	}
 	return nil, false
+}
+
+// indexHoldingNode returns the index whose own parse placed node at its line and column, checking the index for the
+// file at hint first. It returns nil when no index holds that exact node, for example when a parent node shares the
+// node's position.
+func (r *Rolodex) indexHoldingNode(node *yaml.Node, hint string) *SpecIndex {
+	if node == nil {
+		return nil
+	}
+	root := r.GetRootIndex()
+	if hint != "" {
+		hinted := root
+		if root == nil || root.specAbsolutePath != hint {
+			r.indexLock.Lock()
+			hinted = r.indexMap[hint]
+			r.indexLock.Unlock()
+		}
+		if hinted.holdsNode(node) {
+			return hinted
+		}
+	}
+	if root.holdsNode(node) {
+		return root
+	}
+	for _, idx := range r.GetIndexes() {
+		if idx.holdsNode(node) {
+			return idx
+		}
+	}
+	return nil
+}
+
+// holdsNode reports whether node is the node this index's own parse placed at its line and column.
+func (index *SpecIndex) holdsNode(node *yaml.Node) bool {
+	if index == nil || node == nil {
+		return false
+	}
+	held, _ := index.GetNode(node.Line, node.Column)
+	return held == node
 }

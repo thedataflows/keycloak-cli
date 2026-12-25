@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // Compare reads from the realm what the manifest holds (its types, its nested

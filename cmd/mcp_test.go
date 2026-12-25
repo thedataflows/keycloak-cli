@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/thedataflows/keycloak-cli/internal/testutil"
+	"github.com/thedataflows/keycloak-cli/v2/internal/testutil"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"

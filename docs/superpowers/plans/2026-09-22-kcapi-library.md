@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- Module path: `github.com/thedataflows/keycloak-cli`. New code lives in package `kcapi` at `pkg/kcapi/`.
+- Module path: `github.com/thedataflows/keycloak-cli/v2`. New code lives in package `kcapi` at `pkg/kcapi/`.
 - No generated typed models: `pkg/models/models.gen.go` is deleted in Task 1 and stays deleted.
 - Every new behavior is written test-first (TDD). Existing tests are migrated, not rewritten, wherever possible.
 - All commands run from the repo root. Build gate: `go build ./...`; test gate: `go test ./...` (integration tests env-gated, skipped by default — keep it that way).
@@ -69,11 +69,11 @@ git commit -m "delete dead code: generated models, gen-rel-schema tool, stale re
 
 **Files:**
 - Move: every file in `pkg/catalog/` (including `pkg/catalog/internal/`) → `pkg/kcapi/`
-- Modify: all importers of `github.com/thedataflows/keycloak-cli/pkg/catalog` (16 files across `cmd/`, `pkg/admin/`, `pkg/admin/internal/`, `pkg/realmgen/internal/` — `cmd/gen-rel-schema` is gone after Task 1).
+- Modify: all importers of `github.com/thedataflows/keycloak-cli/v2/pkg/catalog` (16 files across `cmd/`, `pkg/admin/`, `pkg/admin/internal/`, `pkg/realmgen/internal/` — `cmd/gen-rel-schema` is gone after Task 1).
 
 **Interfaces:**
 - Consumes: the catalog API unchanged (`catalog.Spec`, `NewSpec`, `NewSpecFromBytes`, `OperationContract`, `ResourceContract`, `ResourceIdentity`, `ForEachOperation`, `OperationContract(path, method)`, `ResourceContracts()`, `ValidateSchema`, `ValidateOperationRequest/Response`, `ResourceIdentities`, `PlaceholderToResourceType`, `VolatileFields`, `WriteOnlyFields`).
-- Produces: identical API with package name `kcapi`, import path `github.com/thedataflows/keycloak-cli/pkg/kcapi`. All later tasks build in this package. `pkg/catalog` no longer exists.
+- Produces: identical API with package name `kcapi`, import path `github.com/thedataflows/keycloak-cli/v2/pkg/kcapi`. All later tasks build in this package. `pkg/catalog` no longer exists.
 
 - [ ] **Step 1: Move files and rename the package**
 
@@ -473,7 +473,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/thedataflows/keycloak-cli/pkg/auth"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/auth"
 )
 
 type Client struct {
@@ -1385,7 +1385,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 func TestGraphFilterFromFlags(t *testing.T) {
@@ -1417,7 +1417,7 @@ import (
 	"fmt"
 
 	"github.com/alecthomas/kong"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 type GraphCmd struct {

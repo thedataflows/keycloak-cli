@@ -55,6 +55,8 @@ type DocumentConfiguration struct {
 	BasePath string // set the Base Path for resolving relative references if the spec is exploded.
 
 	// SpecFilePath is the name of the root specification file (usually named "openapi.yaml").
+	// For OpenAPI 3, an absolute HTTP(S) URL supplies the root retrieval identity and
+	// relative-reference base when neither BaseURL nor $self supplies a base.
 	SpecFilePath string
 
 	// FileFilter is a list of specific files to be included by the rolodex when looking up references. If this value
@@ -80,6 +82,11 @@ type DocumentConfiguration struct {
 	// it will suck in and index everything from the current working directory, down... so be warned
 	// FileFilter should be used to limit the scope of the rolodex.
 	AllowFileReferences bool
+
+	// AllowExcessiveAliases disables the YAML alias expansion limit during indexing.
+	// Use it for trusted documents with large amounts of shared YAML content.
+	// The limit remains enabled by default; cycle detection is always enabled.
+	AllowExcessiveAliases bool
 
 	// SkipExternalRefResolution will skip resolving external $ref references (those not starting with #).
 	// When enabled, external references will be left as-is during model building. Schema proxies will
@@ -173,22 +180,10 @@ type DocumentConfiguration struct {
 	// will be kept, any collisions will be resolved by appending a number to the name
 	RecomposeRefs bool
 
-	// UseSchemaQuickHash will use a quick hash to determine if a schema is the same as another schema if its a reference.
-	// This is important when a root / entry document does not have a components/schemas node, and schemas are defined in
-	// external documents. Enabling this will allow the what-changed module to perform deeper schema reference checks.
-	///
-	// -- IMPORTANT --
-	///
-	// Enabling this (default is false) will stop changes from being detected if a schema is circular.
-	// As identified in https://github.com/pb33f/libopenapi/pull/441
-	//
-	// In the edge case where you have circular references in your root / entry components/schemas and you also
-	// want changes in them to be picked up, then you should not enable this.
-	//
-	// If your schemas are in external documents, and you want changes in them to be picked up, then you should enable this.
-	//
-	// By default schemas as references are ignored and only the root / entry document's components/schemas are
-	// used to determine changes.
+	// UseSchemaQuickHash hashes the target of a non-circular schema reference
+	// instead of the reference text. The default is false. CompareDocuments
+	// also compares retained, loaded external schemas independently of this
+	// option. Quick hashing can miss changes in circular schemas (see #441).
 	UseSchemaQuickHash bool
 
 	// AllowUnknownExtensionContentDetection will enable content detection for remote URLs that don't have

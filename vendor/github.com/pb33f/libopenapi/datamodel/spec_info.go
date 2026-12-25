@@ -14,14 +14,18 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/pb33f/go-yaml"
+	"github.com/pb33f/libopenapi/internal/jsonnode"
 	"github.com/pb33f/libopenapi/utils"
-	"go.yaml.in/yaml/v4"
 )
 
 const (
 	JSONFileType = "json"
 	YAMLFileType = "yaml"
 )
+
+// ErrUnsupportedSpecType indicates a well-formed document with no API version marker.
+var ErrUnsupportedSpecType = errors.New("spec type not supported by libopenapi, sorry")
 
 // SpecInfo represents a 'ready-to-process' OpenAPI Document. The RootNode is the most important property
 // used by the library, this contains the top of the document tree that every single low model is based off.
@@ -181,14 +185,18 @@ func extractSpecInfoInternal(spec []byte, bypass bool, skipJSON bool) (*SpecInfo
 
 	specInfo.NumLines = bytes.Count(spec, []byte{'\n'}) + 1
 
-	// Pre-process JSON escapes that YAML parsers do not accept even though
-	// they are valid JSON, while preserving the existing YAML-node parse path.
-	parseBytes := spec
+	// Keep JSON source coordinates and the authored number tokens.
+	var err error
 	if specInfo.SpecFileType == JSONFileType {
-		parseBytes = normalizeJSONForYAMLParser(spec)
+		if doc, ok := jsonnode.ParseDocument(spec); ok {
+			parsedSpec = *doc
+		} else {
+			err = yaml.Unmarshal(normalizeJSONForYAMLParser(spec), &parsedSpec)
+		}
+	} else {
+		err = yaml.Unmarshal(spec, &parsedSpec)
 	}
 
-	err := yaml.Unmarshal(parseBytes, &parsedSpec)
 	if err != nil {
 		if !bypass {
 			return nil, fmt.Errorf("unable to parse specification: %s", err.Error())
@@ -364,8 +372,8 @@ func extractSpecInfoInternal(spec []byte, bypass bool, skipJSON bool) (*SpecInfo
 		}
 		parsed = true
 
-		// so far there is only 2 as a major release of AsyncAPI
-		if majorVersion > 2 {
+		// Detect supported AsyncAPI versions; model construction belongs to libasyncapi.
+		if majorVersion > 3 {
 			if !bypass {
 				specInfo.Error = errors.New("spec is defined as asyncapi, but has a major version that is invalid")
 				return specInfo, specInfo.Error
@@ -381,7 +389,7 @@ func extractSpecInfoInternal(spec []byte, bypass bool, skipJSON bool) (*SpecInfo
 					return nil, err
 				}
 			}
-			specInfo.Error = errors.New("spec type not supported by libopenapi, sorry")
+			specInfo.Error = ErrUnsupportedSpecType
 			return specInfo, specInfo.Error
 		}
 	}
@@ -410,7 +418,7 @@ func ExtractSpecInfo(spec []byte) (*SpecInfo, error) {
 }
 
 // checkDuplicateMappingKeys walks a parsed node tree and reports duplicate mapping
-// keys using the exact equality semantics of the go.yaml.in/yaml/v4 decoder: two keys
+// keys using the exact equality semantics of the github.com/pb33f/go-yaml decoder: two keys
 // in the same mapping collide when their node Kind and raw Value match (no tag or
 // alias resolution). The collected construct errors are normalized onto the
 // public one-line error shape, and children of an offending mapping are not
@@ -422,7 +430,7 @@ func ExtractSpecInfo(spec []byte) (*SpecInfo, error) {
 // artifact of construction order, not extra information, so the walker does
 // not replicate it. TestCheckDuplicateMappingKeys_MatchesDecoder pins parity
 // for everything else (and TestCheckDuplicateMappingKeys_AliasedAnchorDivergence
-// pins this exception); revisit both when go.yaml.in/yaml/v4 leaves rc.
+// pins this exception); revisit both if the decoder changes how it reports duplicates.
 func checkDuplicateMappingKeys(node *yaml.Node) error {
 	var errs []string
 	walkDuplicateMappingKeys(node, &errs)
@@ -471,7 +479,7 @@ func parseVersionTypeData(d interface{}) (string, int, error) {
 }
 
 // normalizeJSONForYAMLParser rewrites the small set of JSON escapes accepted by
-// RFC 8259 but rejected by go.yaml.in/yaml/v4. It returns the original slice
+// RFC 8259 but rejected by github.com/pb33f/go-yaml. It returns the original slice
 // without allocation unless a rewrite is required.
 func normalizeJSONForYAMLParser(jsonBytes []byte) []byte {
 	if bytes.IndexByte(jsonBytes, '\\') < 0 {

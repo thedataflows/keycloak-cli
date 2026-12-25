@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
-	"github.com/thedataflows/keycloak-cli/pkg/kcapi"
+	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
 )
 
 // Resource and RelationshipOperation are owned by pkg/kcapi since the
