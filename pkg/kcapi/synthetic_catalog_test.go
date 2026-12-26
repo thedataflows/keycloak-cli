@@ -7,17 +7,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi"
-	"github.com/thedataflows/keycloak-cli/v2/pkg/kcapi/internal"
 )
 
-//go:embed testdata/minimal-spec.json
+//go:embed internal/testdata/minimal-spec.json
 var minimalSpecJSON []byte
 
 func loadMinimalSpec(t *testing.T) *kcapi.Spec {
 	t.Helper()
-	loaded, err := internal.NewSpecFromBytes(minimalSpecJSON)
+	spec, err := kcapi.NewSpecFromBytes(minimalSpecJSON)
 	require.NoError(t, err)
-	return kcapi.WrapSpec(loaded)
+	return spec
 }
 
 func TestMinimalSpecLoads(t *testing.T) {
@@ -44,19 +43,9 @@ func TestMinimalSpecDiscoversClientDTOAsClient(t *testing.T) {
 func TestMinimalSpecDiscoversUserOrganizationsRelationship(t *testing.T) {
 	spec := loadMinimalSpec(t)
 
-	patterns, err := spec.DiscoverRelationshipPatterns()
-	require.NoError(t, err)
-
-	var found *kcapi.RelationshipOperationPattern
-	for i := range patterns {
-		if patterns[i].Path == "/admin/realms/{realm}/users/{user-id}/organizations" {
-			found = &patterns[i]
-			break
-		}
-	}
-	require.NotNil(t, found, "expected user/organizations relationship to be discovered")
-	assert.Equal(t, "user", found.ResourceA)
-	assert.Equal(t, "organization", found.ResourceB)
+	path, _, ok := spec.ScopedChildCollection("user", "", "organization")
+	require.True(t, ok, "expected user/organizations relationship to be discovered")
+	assert.Equal(t, "/admin/realms/{realm}/users/{user-id}/organizations", path)
 }
 
 func TestMinimalSpecResourceIdentity(t *testing.T) {

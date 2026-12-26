@@ -175,6 +175,7 @@ func TestNeighborsFetchesChildCollection(t *testing.T) {
 	require.NotEmpty(t, edges)
 	assert.Equal(t, "users", edges[0].Parent)
 	assert.Equal(t, "groups", edges[0].Child)
+	assert.Equal(t, "user-group-membership", edges[0].Display)
 	// The walk instantiates the edge's collection prefix (the real spec path
 	// the edge hangs under), not the edge's own item path.
 	assert.True(t, rec.hit("/groups"), "the users->groups collection must be fetched")

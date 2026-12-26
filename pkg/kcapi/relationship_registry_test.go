@@ -30,11 +30,18 @@ func TestEveryRegistryReadPathResolvesAgainstSpec(t *testing.T) {
 		}
 	})
 
-	for _, kind := range defaultsSpec().Registry().Kinds() {
+	kinds := spec.Registry().Kinds()
+	require.NotEmpty(t, kinds)
+	for _, kind := range kinds {
 		normalized := readPathKey(kind.ReadPath)
 		if _, ok := specGetPaths[normalized]; !ok {
 			t.Errorf("relationship kind %q read path %q does not resolve to any GET path in the spec", kind.Name, kind.ReadPath)
 		}
+	}
+	for _, kind := range defaultsSpec().Registry().Kinds() {
+		_, hasRead := specGetPaths[readPathKey(kind.ReadPath)]
+		_, active := spec.Registry().ByName(kind.Name)
+		assert.Equal(t, hasRead, active, "registration of %q for GET %s", kind.Name, kind.ReadPath)
 	}
 }
 

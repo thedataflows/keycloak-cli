@@ -30,10 +30,8 @@ timestamp: 2026-12-21T00:00:00Z
   directly before the child's placeholder (e.g. `/admin/realms/{realm}/users/{user-id}/groups`) —
   rather than the edge's own path, so the walk lists collections instead of having to guess child
   ids the parent cannot know.
-- The legacy curated relationship registry was **retained in full** inside `kcapi`
-  (`relationship_registry.go`: kinds, path matching, param types, delete-operation building), not
-  reduced to display-name-only overrides; it still powers the manifest relationship flows pending
-  a successor design. The registry also holds field rules (`FieldRule`, roles `reference`,
+- Manifest flows use the relationship registry in `kcapi` for kinds, path matching, parameter
+  types and delete operations. The registry also holds field rules (`FieldRule`, roles `reference`,
   `deferred`, `owned-parent`, `owner`, `parent-address`, `id-alias`, `unordered`, `not-portable`,
   `full-representation`, `omit-on-create`, `merged`, `server-default`), the names of the paging
   and filter query parameters, and the path preferences. The keys `fieldRules`, `queryParams`
@@ -122,6 +120,28 @@ timestamp: 2026-12-21T00:00:00Z
   that already expired on entry. A live caller deadline can still cut requests short.
   Explicit caller cancellation stops further writes even with `ContinueOnError`.
   Check the returned error and `ApplyReport.Failed`. Earlier writes are not rolled back.
+
+## Risks
+
+- **Spec drift.** After a successful `Client.Reload`, `Invoke` validates new calls against
+  the new spec. For a path and method that the spec no longer lists, `Invoke` returns
+  `ErrValidation` without sending a request. A failed reload leaves the previous spec and
+  runtime in use. In-flight calls and earlier snapshots keep their original pair. To check
+  and send a call against one spec, take a `Client.Snapshot`. Pass its `Spec()` to
+  `ValidateCall` and call `Invoke` on the same snapshot.
+- **Graph inference.** Spec paths determine edge direction and cardinality. A collection
+  prefix that supports only `DELETE`, such as the login-failure reset for all users,
+  does not establish a relationship. `CascadeOwner` is a hint, not a deletion policy.
+  It is true when the spec has no standalone
+  `DELETE /<child>/{id}` relative to the realm path. Inspect edges with `kc_edges` and
+  operations with `kc_operations`. The `edgeNames` overrides change only the display names
+  in `Edges` and on the edges that `Neighbors` walks. They cannot change direction.
+  Manifest relationships that the spec does not describe still use the `kcapi` registry
+  under [ADR 0005](../adr/0005-deduced-relationships-from-admin-guide.md).
+- **Migration regressions.** `90a0092` moved `pkg/catalog` into `pkg/kcapi`. `5fe9b42`
+  moved the runtime client there. `765ae70` moved the remaining `pkg/admin` flows into
+  `pkg/manifest`. Go skipped the five `TestMinimalSpec*` tests under `internal/testdata`.
+  They now run in `pkg/kcapi`. Run `mise run ci:test unit` to check for regressions.
 
 ## Original design (historical)
 
@@ -261,11 +281,3 @@ wraps Keycloak's `first`/`max` list parameters.
   only way to run the tests is `mise run ci:test [unit] [e2e]`, in a container with a memory
   limit. `e2e` runs the `TestLive_*` tests against a new Keycloak server. See the README.
 - TDD throughout per repo conventions (acceptance tests first for each plan task).
-
-## Risks
-
-- Spec drift: guarded by catalog-driven validation (unknown ops fail loudly) and reload.
-- Relationship inference noise: curated overrides table bounds display naming; edge direction is
-  structural, so wrong inferences are visible in `kc_operations`/tests and fixable in one table.
-- Migration regression risk: behavior-preservation is enforced by migrating existing tests
-  unchanged where possible before refactoring their subjects.

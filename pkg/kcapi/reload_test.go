@@ -37,6 +37,48 @@ func TestReloadSwapsCatalog(t *testing.T) {
 	assert.Empty(t, after)
 }
 
+func TestReloadValidatesInvokeAgainstCurrentSpec(t *testing.T) {
+	var specBody atomic.Value
+	specBody.Store(duplicateOpSpec)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/spec" {
+			_, _ = w.Write([]byte(specBody.Load().(string)))
+			return
+		}
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{
+		BaseURL: srv.URL,
+		Spec:    SpecSource{URL: srv.URL + "/spec"},
+		Auth:    staticTokenProvider("test-token"),
+	})
+	require.NoError(t, err)
+	call := Call{Path: "/admin/realms/{realm}/clients/{id}", Verb: Get, Realm: "demo", Params: P{"id": "c-1"}}
+	_, err = c.Invoke(t.Context(), call)
+	require.NoError(t, err)
+	pinned := c.Snapshot()
+
+	specBody.Store("invalid")
+	require.Error(t, c.Reload(t.Context()))
+	_, err = c.Invoke(t.Context(), call)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), calls.Load())
+
+	specBody.Store(syntheticSpec)
+	require.NoError(t, c.Reload(t.Context()))
+	_, err = c.Invoke(t.Context(), call)
+	assert.ErrorIs(t, err, ErrValidation)
+	assert.Equal(t, int32(2), calls.Load())
+
+	_, err = pinned.Invoke(t.Context(), call)
+	require.NoError(t, err)
+	assert.Equal(t, int32(3), calls.Load())
+}
+
 // TestReloadFailureKeepsOldPair pins the atomicity contract: a reload that
 // fails at fetch time must leave the previously loaded spec/runtime pair in
 // place, so discovery keeps working on the old catalog.

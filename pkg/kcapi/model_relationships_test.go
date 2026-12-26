@@ -43,7 +43,10 @@ func TestDiscoverRelationshipPatterns_FindsEveryRegisteredKind(t *testing.T) {
 	require.NoError(t, err)
 	byKind := patternsByKind(t, spec)
 
-	for _, kind := range defaultsSpec().Registry().Kinds() {
+	kinds := spec.Registry().Kinds()
+	require.NotEmpty(t, kinds)
+	assert.Len(t, byKind, len(kinds))
+	for _, kind := range kinds {
 		assert.Contains(t, byKind, kind.Name)
 	}
 	assert.Equal(t, "/admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/composites", byKind["client-role-composite"].Path)

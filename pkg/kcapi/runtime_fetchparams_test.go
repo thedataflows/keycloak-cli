@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,10 +48,8 @@ func TestFetchResourcesSendsOnlyDeclaredQueryParams(t *testing.T) {
 		"undeclared query parameter must not reach the wire")
 }
 
-// GET .../organizations/{org-id}/members declares briefRepresentation, max
-// and search but not q (the ${KEYCLOAK_VERSION} spec): a child collection fetch keeps the
-// declared parameters and drops q.
 func TestFetchPathCollectionSendsOnlyDeclaredQueryParams(t *testing.T) {
+	const path = "/admin/realms/{realm}/organizations/{org-id}/members"
 	var gotQuery map[string][]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query()
@@ -59,14 +58,26 @@ func TestFetchPathCollectionSendsOnlyDeclaredQueryParams(t *testing.T) {
 	defer srv.Close()
 
 	c := newFetchClient(t, srv.URL)
-	_, err := c.FetchPathCollection(context.Background(),
-		"/admin/realms/{realm}/organizations/{org-id}/members",
+	op, item, err := c.Spec().Operation(path, http.MethodGet)
+	require.NoError(t, err)
+	declaresBrief := false
+	for _, p := range slices.Concat(item.Parameters, op.Parameters) {
+		if p.In == "query" && p.Name == "briefRepresentation" {
+			declaresBrief = true
+			break
+		}
+	}
+
+	_, err = c.FetchPathCollection(context.Background(), path,
 		map[string]string{"realm": "demo", "org-id": "o1"},
 		map[string]string{"briefRepresentation": "false", "max": "5", "q": "acme"})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"false"}, gotQuery["briefRepresentation"],
-		"declared query parameter must reach the wire")
+	if declaresBrief {
+		assert.Equal(t, []string{"false"}, gotQuery["briefRepresentation"])
+	} else {
+		assert.NotContains(t, gotQuery, "briefRepresentation")
+	}
 	assert.Equal(t, []string{"5"}, gotQuery["max"],
 		"declared query parameter must reach the wire")
 	assert.NotContains(t, gotQuery, "q",

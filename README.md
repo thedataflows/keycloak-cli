@@ -506,7 +506,7 @@ all, err := client.ListAll(ctx, kcapi.Call{Resource: "users", Verb: kcapi.Get, R
 // Graph queries. Types speak the same plural path-segment vocabulary as Call.Resource.
 node, err := client.Resolve(ctx, kcapi.Ref{Type: "users", Name: "alice", Realm: "demo"})
 neighbors, walked, err := client.Neighbors(ctx, node, kcapi.EdgeFilter{Child: "groups"})
-edges := client.Edges() // every parent→child edge the spec implies (230 edges / 35 pairs on the bundled spec)
+edges := client.Edges() // every parent→child edge the spec implies
 
 // Hot-swap the spec from its configured source; in-flight calls keep the spec they started with.
 err = client.Reload(ctx)
@@ -603,7 +603,7 @@ Library functions that need the tables take a `*kcapi.Spec`:
 | `fieldRules`  | List of field rules to add, change or disable. Fields: `role`, `type`, `field`, `key`, `target`, `byId`, `mapValues`, `when`, `nameField`, `path`, `disabled`. |
 | `queryParams` | Map from a role to the name of the query parameter that has this role. An empty name disables the rule. |
 | `pathPreferences` | List that replaces the default path preferences. A path preference says which of several operations of the spec is the main operation of a resource type. Fields: `contains` (list of path parts, with `{}` for each placeholder) and `score`. An operation whose path holds one of the parts gets `score` added. The operation with the highest score is the main one. |
-| `edgeNames`   | Map from a structural edge, written as `parent->child` (for example `users->groups`), to the name of the edge in `graph edges`. |
+| `edgeNames`   | Map from `parent->child`, for example `users->groups`, to the display name in `graph edges`, `Client.Edges` and the edges that `Client.Neighbors` walks. This changes the name only, not the direction. |
 
 A field rule is in use only when the spec agrees with it: the schema of `type` has `field` and `when`, and the spec has the type `target` and the path `path`.
 

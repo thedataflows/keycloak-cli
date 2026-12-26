@@ -1,6 +1,7 @@
 package kcapi
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,6 +42,8 @@ func TestEdgesInferredFromSpec(t *testing.T) {
 		assert.True(t, e.Cardinality == "one" || e.Cardinality == "many",
 			"cardinality must be one|many, got %q on %v", e.Cardinality, e)
 	}
+	assert.NotContains(t, seen, "realms->users /admin/realms/{realm}/attack-detection/brute-force/users/{userId}",
+		"the collection only clears login failures")
 
 	for i := 1; i < len(edges); i++ {
 		prev := edges[i-1].Parent + edges[i-1].Child + edges[i-1].Path
@@ -89,6 +92,24 @@ func TestEdgeCardinalityAndCascade(t *testing.T) {
 	assert.Equal(t, "default-client-scopes", e.Child)
 	assert.Equal(t, "one", e.Cardinality)
 	assert.True(t, e.CascadeOwner, "child %q has no standalone top-level DELETE", e.Child)
+}
+
+func TestEdgeCascadeOwnerWithDeeperAdminPrefix(t *testing.T) {
+	raw := bytes.ReplaceAll(realSpecBytes(t), []byte(`"/admin/realms`), []byte(`"/auth/admin/realms`))
+	raw = bytes.ReplaceAll(raw, []byte("/{realm}/users"), []byte("/{realm}/Users"))
+	c := newInvokeClient(t, "http://test", raw)
+	byKey := map[string]Edge{}
+	for _, e := range c.Edges() {
+		byKey[e.Parent+"->"+e.Child+" "+e.Path] = e
+	}
+
+	user, ok := byKey["realms->users /auth/admin/realms/{realm}/Users/{user-id}"]
+	require.True(t, ok, "expected the user item edge")
+	assert.False(t, user.CascadeOwner, "users have a standalone DELETE")
+
+	scope, ok := byKey["clients->default-client-scopes /auth/admin/realms/{realm}/clients/{client-uuid}/default-client-scopes/{clientScopeId}"]
+	require.True(t, ok, "expected the client default scope edge")
+	assert.True(t, scope.CascadeOwner, "default client scopes have only a nested DELETE")
 }
 
 func TestEdgeDisplayOverride(t *testing.T) {

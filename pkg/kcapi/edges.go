@@ -66,21 +66,25 @@ func inferEdges(spec *Spec) []Edge {
 	}
 
 	_, placeholderTypes, _ := spec.placeholderTypes() // on error: no typed placeholder, so no edge
-	realmSegment := "{" + spec.RealmParam() + "}"
+	realmPrefix := spec.RealmPath() + "/"
 
 	// First pass: the set of spec paths (for the parent-collection check) and
 	// the collections that have a standalone top-level DELETE item
 	// (/admin/realms/{realm}/<collection>/{id}).
-	allPaths := make(map[string]struct{})
+	collectionPaths := make(map[string]struct{})
 	standaloneDeletes := make(map[string]struct{})
 	spec.ForEachOperation(func(path, method string, _ *v3.Operation, _ *v3.PathItem) {
-		allPaths[path] = struct{}{}
 		if method != http.MethodDelete {
+			collectionPaths[path] = struct{}{}
 			return
 		}
-		segments := strings.Split(path, "/")
-		if len(segments) == 6 && segments[3] == realmSegment && isPathPlaceholderSegment(segments[5]) {
-			standaloneDeletes[segments[4]] = struct{}{}
+		relative, ok := strings.CutPrefix(path, realmPrefix)
+		if !ok {
+			return
+		}
+		segments := strings.Split(relative, "/")
+		if len(segments) == 2 && isPathPlaceholderSegment(segments[1]) {
+			standaloneDeletes[strings.ToLower(segments[0])] = struct{}{}
 		}
 	})
 
@@ -116,7 +120,7 @@ func inferEdges(spec *Spec) []Edge {
 			if parentName == "" || childName == "" || parentName == childName {
 				continue
 			}
-			if _, ok := allPaths[strings.Join(segments[:child.index], "/")]; !ok {
+			if _, ok := collectionPaths[strings.Join(segments[:child.index], "/")]; !ok {
 				continue // the child has no parent-collection path in the spec
 			}
 

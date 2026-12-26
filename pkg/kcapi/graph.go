@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
@@ -195,11 +194,7 @@ func (c *Client) resolveByName(ctx context.Context, spec *Spec, ref Ref, identit
 func (c *Client) Neighbors(ctx context.Context, node Node, filter EdgeFilter) ([]Node, []Edge, error) {
 	c = c.Snapshot()
 	spec := c.spec
-	edges := inferEdges(spec)
-	sort.Slice(edges, func(i, j int) bool {
-		a, b := edges[i], edges[j]
-		return a.Parent+a.Child+a.Path < b.Parent+b.Child+b.Path
-	})
+	edges := c.Edges()
 	specPaths := make(map[string]struct{})
 	spec.ForEachOperation(func(path, _ string, _ *v3.Operation, _ *v3.PathItem) {
 		specPaths[path] = struct{}{}
