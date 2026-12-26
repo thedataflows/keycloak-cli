@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,49 @@ func TestServiceClientCredentialsToken(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, "cc-access-token", token.AccessToken)
+		})
+	}
+}
+
+func TestServiceClientCredentialsTokenRedactsErrorBody(t *testing.T) {
+	tests := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		wantCode    bool
+	}{
+		{"plain text", http.StatusUnauthorized, "text/plain", "SECRET-MARKER", false},
+		{"known code", http.StatusUnauthorized, "application/json", `{"error":"invalid_client","error_description":"SECRET-MARKER"}`, true},
+		{"unknown code", http.StatusBadRequest, "application/json", `{"error":"custom_error"}`, false},
+		{"HTML", http.StatusBadGateway, "text/html", "<html>SECRET-MARKER</html>", false},
+		{"malformed JSON", http.StatusBadRequest, "application/json", `{"error":"invalid_client","error_description":"SECRET-MARKER"`, false},
+	}
+
+	service := auth.New()
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, err := w.Write([]byte(tc.body))
+				assert.NoError(t, err)
+			}))
+			defer server.Close()
+
+			_, err := service.ClientCredentialsToken(context.Background(), server.URL, "master", "my-client", "secret")
+			require.Error(t, err)
+			message := err.Error()
+			assert.Contains(t, message, strconv.Itoa(tc.status))
+			assert.NotContains(t, message, "SECRET-MARKER")
+			assert.NotContains(t, message, "error_description")
+			assert.NotContains(t, message, "custom_error")
+			assert.NotContains(t, message, "<html>")
+			assert.Equal(t, tc.wantCode, strings.Contains(message, "invalid_client"), message)
+
+			var grant interface{ TokenEndpointStatus() int }
+			require.ErrorAs(t, err, &grant)
+			assert.Equal(t, tc.status, grant.TokenEndpointStatus())
 		})
 	}
 }

@@ -106,6 +106,11 @@ timestamp: 2026-12-21T00:00:00Z
   status from `InvokeResponse`’s returned `Response`. A token endpoint HTTP 400 is an
   authentication failure, not an Admin API validation error. Grant errors display the
   status without the response body.
+- If the token endpoint returns a status other than HTTP 200, use `errors.As` on the
+  error from `auth.New().ClientCredentialsToken` to find an
+  `interface{ TokenEndpointStatus() int }`. The message shows the HTTP status.
+  It includes only allowlisted OAuth error codes such as `invalid_client` from the
+  response body.
 - Without `Config.Auth`, `Config.Credentials` only validates the grant shape. The default
   service reads process tokens. The CLI loads environment files; `kcapi.New` does not.
   With `Config.Auth`, the client calls the supplied service’s `AccessToken` method.

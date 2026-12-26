@@ -111,11 +111,22 @@ func (s *Service) ClientCredentialsToken(ctx context.Context, baseURL, realm, cl
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		failure := &grantError{status: resp.StatusCode}
+		var response struct {
+			Code string `json:"error"`
+		}
+		if err == nil && json.Unmarshal(body, &response) == nil {
+			switch response.Code {
+			case "invalid_request", "invalid_client", "invalid_grant",
+				"unauthorized_client", "unsupported_grant_type", "invalid_scope":
+				return oauth2.Token{}, fmt.Errorf("client credentials token: %w: %s", failure, response.Code)
+			}
+		}
+		return oauth2.Token{}, fmt.Errorf("client credentials token: %w", failure)
+	}
 	if err != nil {
 		return oauth2.Token{}, fmt.Errorf("client credentials token: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return oauth2.Token{}, fmt.Errorf("client credentials token: %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var token oauth2.Token
